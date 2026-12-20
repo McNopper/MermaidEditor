@@ -58,10 +58,10 @@ tests). No ticket store.
 - [x] `embedded-flowchart.mmd` fixture rewritten: mermaid 13 rejects an
       embedded-diagram block whose id is also an edge endpoint (duplicate
       id) — the block stands alone
-- [x] Toolchain: canonical UI-test target dir is `target-ui-test/` at the
-      repo root (`--target-dir` resolves against the CWD, not the manifest
-      dir — the old `src-tauri\target-ui-test` exe went stale unnoticed);
-      `ui-run.mjs` default exe path aligned
+- [x] Toolchain: canonical UI-test exe is the gate's own
+      `src-tauri/target/release/MermaidEditor.exe` (`tools/ui-run.mjs`
+      launches it directly; the earlier separate `target-ui-test` tree went
+      stale unnoticed — one build, one artifact);
 
 ## v0.1.2 — drag with connected-element follow
 

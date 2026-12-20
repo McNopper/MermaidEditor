@@ -51,7 +51,7 @@ jobs:
       - name: npm ci
         run: npm ci
 
-      - name: Gate (frontend build, typecheck, eslint, engine tests, fmt, clippy, build, tests)
+      - name: Gate (frontend build, typecheck, eslint, engine tests, fmt, clippy, build, tests, credits freshness)
         run: node tools/verify.mjs
 
       # The gate writes each step's full output to gate-logs/ - capture it

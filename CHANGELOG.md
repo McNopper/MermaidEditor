@@ -29,11 +29,12 @@ general, proven with real pointer input.
 - **Cancelled drags commit nothing** and leave no DOM drift; the live
   selection rect and connect-source marker no longer double-count the pin
   offset; subgraph members land exactly where dropped (pins are
-  root-space).
+  root-space), and clicks inside a subgraph reach the member — group hit
+  rects now sit below node/edge hit rects.
 
 ### Added
 
-- `tools/ui-run.mjs dragtest`: 24 real-pointer checks (live follow
+- `tools/ui-run.mjs dragtest`: 30 real-pointer checks (live follow
   mid-drag, commit, re-drag, self-loop, label, parallel, both-ends-pinned,
   cancel, ghost sync, overlay alignment, mapping completeness, subgraph
   member).

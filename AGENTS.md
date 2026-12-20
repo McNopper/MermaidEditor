@@ -55,10 +55,15 @@ exposes are experimental and may change in any release.
 
 ## The verification gate
 
-`npm run gate` — steps: frontend build · typecheck · ESLint · engine tests ·
-`cargo fmt --check` · `cargo clippy -D warnings` · `cargo build --release` ·
-`cargo test`. The gate exits non-zero unless **every** step exits 0.
-A run that passes by suppressing diagnostics does not count as done.
+`npm run gate` — steps: frontend build (also regenerates the About credits) ·
+typecheck · ESLint · engine tests · `cargo fmt --check` ·
+`cargo clippy -D warnings` · `cargo build --release` · `cargo test` ·
+About-credits freshness. The gate exits non-zero unless **every** step exits
+0. A run that passes by suppressing diagnostics does not count as done.
+
+Real-pointer UI checks (`node tools/ui-run.mjs <phase>`) launch the built
+exe themselves — never start test instances any other way, and never kill
+by name (see the rule above).
 
 ## What "done" means
 

@@ -29,13 +29,18 @@ structured model behind the canvas:
   for sequence, entities for ER, …)
 - **Connect** tool: click source, then target — creates edges, messages,
   relations or transitions per diagram family
-- **Drag** flowchart nodes freely. Positions persist as **official mermaid
-  v13 pin syntax** (`A@{ x: 40, y: 120 }`), so the file stays portable.
-  Edges are re-anchored live while you drag (path surgery).
+- **Drag** flowchart nodes freely — the node follows the pointer live and
+  **connected arrows follow the drag** (endpoints re-anchor, edge labels
+  ride along; self-loops and parallel edges included). Positions persist as
+  **official mermaid v13 pin syntax** (`A@{ x: 40, y: 120 }`), so the file
+  stays portable.
 - **Rename** by double-click; **delete** with the Del key (deleting a node
   removes its edges)
 - A properties panel edits labels, shapes, arrowheads, cardinalities,
   members/attributes
+- **Help → About** shows the app info, the bundled engine versions and
+  every third-party dependency with its license (MIT for the editor
+  itself)
 
 ### Everything else (tier "preview")
 
@@ -60,7 +65,7 @@ WebView2 Evergreen (preinstalled on Windows 10/11).
 
 ```bash
 npm install        # once, with network
-npm run build      # bundles the frontend into dist/
+npm run build      # regenerates the About credits + bundles the frontend into dist/
 cargo build --release   # produces the self-contained binary
 ```
 
@@ -75,13 +80,26 @@ before any cargo command (a fresh checkout compiles against the committed
 npm run gate       # the verification gate (see below)
 ```
 
-The gate runs, in order: frontend build · `tsc --noEmit` · ESLint · the
-headless engine test suite (72 tests: parse/serialize round-trips for every
-diagram family, visual ops, path surgery, plus a **render smoke test that
+The gate runs, in order: frontend build (which also regenerates the About
+credits) · `tsc --noEmit` · ESLint · the headless engine test suite (188
+tests: parse/serialize round-trips for every diagram family, visual ops,
+path surgery incl. self-loop congruence, plus a **render smoke test that
 renders every New-diagram template through mermaid 13 in Node**) · `cargo
 fmt --check` · `cargo clippy -D warnings` · `cargo build --release` ·
-`cargo test`. It exits non-zero unless every step exits 0. Full output lands
-in `gate-logs/`.
+`cargo test` · the **About-credits freshness check** (regenerates
+`src-tauri/credits.txt` in memory and compares). It exits non-zero unless
+every step exits 0. Full output lands in `gate-logs/`.
+
+Real-pointer UI tests run against the built executable (CDP-driven; they
+wipe the WebView cache and launch the app themselves):
+
+```bash
+node tools/ui-run.mjs phase1     # boot, palette add/drag, panels, rename, delete
+node tools/ui-run.mjs phase3     # connect + delete on flowchart/sequence/class
+node tools/ui-run.mjs deltest    # cascade deletions
+node tools/ui-run.mjs dragtest   # drag with arrow-follow (30 checks)
+node tools/ui-run.mjs renderall  # all 38 fixture diagrams render error-free
+```
 
 Individual commands: `npm test` (engine), `npm run lint`, `npm run
 typecheck`, `cargo test` (in `src-tauri/`).
@@ -95,7 +113,7 @@ typecheck`, `cargo test` (in `src-tauri/`).
 | `frontend/editor/` | The DOM layer: canvas (mermaid render + interaction overlay + pins), text pane (highlighting, gutter), output pane, properties panel, sync controller, app shell. |
 | `frontend/bridge/` | The only module allowed to import `@tauri-apps/*`. |
 | `frontend/contract/` | The IPC wire types (mirror of the shell commands). |
-| `tools/` | Frontend bundler, engine bundler, icon generator, gate driver. |
+| `tools/` | Frontend bundler, engine bundler, icon generator, About-credits generator, verification-gate driver, CDP UI-test runner/driver. |
 | `tests/` | Headless engine tests (Node's test runner). |
 | `dist/` | The built static tree the binary embeds (placeholder committed). |
 
