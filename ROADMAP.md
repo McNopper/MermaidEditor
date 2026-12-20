@@ -63,6 +63,35 @@ tests). No ticket store.
       dir — the old `src-tauri\target-ui-test` exe went stale unnoticed);
       `ui-run.mjs` default exe path aligned
 
+## v0.1.2 — drag with connected-element follow
+
+- [x] Arrows follow dragged elements, in general: render-time edge
+      re-anchoring (`applyPinOffsetsToEdges` — mermaid draws edges to the
+      dagre position, pins move nodes; each edge anchor now shifts by its
+      node's pin offset), and model-based live anchoring during drag (every
+      `model.edges` entry with from/to === the dragged key; dragged end
+      composes pin offset + live delta, far end its own offset — over the
+      pure dagre `baseD`, so consecutive drags never compound)
+- [x] First drag of an unpinned node moves the node live (pin wrap created
+      on the fly, marked `data-me-pin-wrap` — `buildGeom` never mistakes
+      mermaid's own dagre translate for a pin offset anymore)
+- [x] Self-loops (`A --> A`): both path anchors ride the dragged node live
+      and at render; congruence covered headless in `tests/engine.test.mjs`
+- [x] Edge labels follow (midpoint rule; label base discovered even when
+      mermaid 13 puts the position transform on an inner `g` or none at all)
+- [x] Parallel edges (`A --> B` twice) each map to their own DOM path
+      (per-occurrence consumption in `mapEntities`; previously the
+      second instance silently dropped out of drag/hit mapping and broke the
+      label zip)
+- [x] Cancelled drag commits nothing and leaves no DOM drift; live
+      selection rect and connect-source marker no longer double-count the
+      pin offset (`bbox` is pin-inclusive)
+- [x] Proven: new `tools/ui-run.mjs dragtest` — 24/24 checks with real CDP
+      pointer input (live follow mid-drag, commit, re-drag, self-loop,
+      label, parallel, both-ends-pinned, cancel, ghost sync, overlay
+      alignment, mapping completeness); phase1/phase3/deltest green;
+      renderall 38/38; full gate PASS
+
 ## v0.2 — layout quality
 
 - [ ] Validated diagram fixture corpus (`testdata/diagrams/`, one file per

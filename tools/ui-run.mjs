@@ -15,7 +15,7 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const phase = process.argv[2] ?? "phase1";
 const exe =
   process.argv[3] ??
-  join(root, "target-ui-test", "release", "MermaidEditor.exe");
+  join(root, "src-tauri", "target", "release", "MermaidEditor.exe");
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));

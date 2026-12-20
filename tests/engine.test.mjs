@@ -357,6 +357,18 @@ test("shiftPathD moves the start and end anchors", () => {
   assert.equal(s3, "M11 11C11 31 60 30 60 10");
 });
 
+test("shiftPathD keeps self-loops congruent (both anchors ride one node)", () => {
+  // A self-loop's first and last anchor are the SAME point on the node
+  // border; dragging the node shifts start AND end by the same delta, so
+  // the whole loop must translate as a congruent shape.
+  const d = "M 60 120 C 20 120, 20 160, 60 160";
+  const shifted = shiftPathD(d, { start: { x: 7, y: 9 }, end: { x: 7, y: 9 } });
+  assert.equal(shifted, "M67 129C27 129 27 169 67 169");
+  // distinct point objects: shifting only the end must not move the start
+  const half = shiftPathD(d, { end: { x: 7, y: 9 } });
+  assert.equal(half, "M60 120C20 120 27 169 67 169");
+});
+
 test("pointInBox with slack", () => {
   const box = { x: 10, y: 10, w: 20, h: 10 };
   assert.ok(pointInBox({ x: 12, y: 12 }, box));

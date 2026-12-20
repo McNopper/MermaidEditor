@@ -4,11 +4,7 @@
 // select, drag (with live edge surgery), connect, inline rename, delete.
 
 import mermaid from "mermaid";
-import {
-  pointInBox,
-  pathEndpoints,
-  shiftPathD,
-} from "../engine/pathsurgery";
+import { shiftPathD } from "../engine/pathsurgery";
 import { mapEntities } from "./adapters";
 import { ensureMermaid } from "./themes";
 import type { MeDoc, MeOp, Pt } from "../engine/types";
@@ -109,8 +105,11 @@ export class Canvas {
     startX: number;
     startY: number;
     basePin: Pt;
-    baseBBox: { x: number; y: number };
-    startAnchorEdges: { key: string; start: boolean; end: boolean }[];
+    /** The dragged node's pin offset at drag start (the wrap translate). */
+    baseDelta: Pt;
+    /** Model edges anchored at this node; both ends recompose from offsets.
+     *  `otherOffset: null` = self-loop — both anchors ride the live offset. */
+    anchoredEdges: { key: string; atStart: boolean; otherOffset: Pt | null }[];
     moved: boolean;
   } | null = null;
   private panning: { startX: number; startY: number; baseX: number; baseY: number } | null = null;
@@ -157,6 +156,10 @@ export class Canvas {
       this.sizeSvgForGeom(svgEl);
       this.applyPins(doc, svgEl);
       this.buildGeom(doc, svgEl);
+      // Edges must re-anchor AFTER buildGeom (it snapshots each path's dagre
+      // `baseD`, which drag surgery composes on) and BEFORE buildOverlay
+      // (its hit ghosts clone the adjusted path data).
+      this.applyPinOffsetsToEdges();
       this.buildOverlay(svgEl);
       this.errorEl.hidden = true;
       this.emptyEl.hidden = doc.model.kind !== "text" || text.trim().length > 0;
@@ -236,6 +239,10 @@ export class Canvas {
       if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
       const wrap = document.createElementNS(SVG_NS, "g");
       wrap.setAttribute("transform", `translate(${dx}, ${dy})`);
+      // Marker: OUR pin wrap. buildGeom must never mistake mermaid's own
+      // dagre translate on the mapped element for a pin offset — it reads
+      // exactly this marker.
+      wrap.setAttribute("data-me-pin-wrap", "");
       el.parentNode?.insertBefore(wrap, el);
       wrap.appendChild(el);
     }
@@ -271,13 +278,17 @@ export class Canvas {
     for (const [key, el] of mapping.nodes) {
       let wrap: SVGGElement | null = null;
       let baseDelta: Pt = { x: 0, y: 0 };
-      const attr = el.getAttribute("transform");
-      if (attr) {
-        const m = /translate\(\s*(-?[\d.]+)[ ,]+(-?[\d.]+)/.exec(attr);
+      // The pin wrap is the marked parent `<g data-me-pin-wrap>` inserted by
+      // applyPins (or the lazily created drag wrap). NEVER read the mapped
+      // element's own transform: mermaid puts its dagre position translate
+      // there, which is not a pin offset.
+      const parentEl = el.parentElement;
+      if (parentEl instanceof SVGGElement && parentEl.hasAttribute("data-me-pin-wrap")) {
+        wrap = parentEl;
+        const m = /translate\(\s*(-?[\d.]+)[ ,]+(-?[\d.]+)/.exec(
+          wrap.getAttribute("transform") ?? "",
+        );
         if (m) {
-          // Pin wrapper created by applyPins: geometry must be the UNWRAPPED
-          // bbox, so measure the child instead.
-          wrap = el;
           baseDelta = { x: parseFloat(m[1] ?? "0"), y: parseFloat(m[2] ?? "0") };
         }
       }
@@ -327,18 +338,79 @@ export class Canvas {
         pathEl.tagName.toLowerCase() === "path"
           ? (pathEl.getAttribute("d") ?? "")
           : "";
+      // The label's position may live on the mapped g itself OR on an inner
+      // transformed g (mermaid 13 varies); use whichever carries the
+      // transform as the shift target, so label follow always has a base.
+      let labelEl: SVGGElement | null = entry.label;
       let labelBase: Pt | null = null;
-      if (entry.label) {
-        const t = entry.label.getAttribute("transform");
-        if (t) {
-          const m = /translate\(\s*(-?[\d.]+)[ ,]+(-?[\d.]+)/.exec(t);
-          if (m) labelBase = { x: parseFloat(m[1] ?? "0"), y: parseFloat(m[2] ?? "0") };
+      const parseTranslate = (el: Element): Pt | null => {
+        const m = /translate\(\s*(-?[\d.]+)[ ,]+(-?[\d.]+)/.exec(
+          el.getAttribute("transform") ?? "",
+        );
+        return m
+          ? { x: parseFloat(m[1] ?? "0"), y: parseFloat(m[2] ?? "0") }
+          : null;
+      };
+      if (labelEl) {
+        labelBase = parseTranslate(labelEl);
+        if (!labelBase) {
+          const inner = labelEl.querySelector("g[transform]");
+          const innerBase = inner ? parseTranslate(inner) : null;
+          if (inner && innerBase) {
+            labelEl = inner as SVGGElement;
+            labelBase = innerBase;
+          } else {
+            // No positional transform anywhere: the label sits at origin by
+            // its own layout — we own the shift transform from (0,0).
+            labelBase = { x: 0, y: 0 };
+          }
         }
       }
-      edges.set(key, { key, pathEl, baseD, labelEl: entry.label, labelBase });
+      edges.set(key, { key, pathEl, baseD, labelEl, labelBase });
     }
 
     this.geom = { svg, nodes, edges, userW: this.userW, userH: this.userH };
+  }
+
+  /** Pin offset of a node: the translate its wrap applies on top of the
+   *  dagre layout position (zero when the node sits where dagre put it). */
+  private pinOffsetOf(id: string): Pt {
+    const n = this.geom?.nodes.get(id);
+    return n ? n.baseDelta : { x: 0, y: 0 };
+  }
+
+  /**
+   * Route edges to pinned nodes. mermaid draws every edge to the dagre
+   * layout position, but applyPins moves pinned nodes away from it — left
+   * alone, arrows visibly detach from any manually placed node. This shifts
+   * each edge's start/end anchor by its node's pin offset so the arrow
+   * attaches to the node's actual position. `baseD` keeps the dagre
+   * original: drag surgery composes the live delta on top of it.
+   */
+  private applyPinOffsetsToEdges(): void {
+    if (!this.doc || !this.geom || this.doc.model.kind !== "flowchart") return;
+    for (const edge of this.doc.model.edges) {
+      const g = this.geom.edges.get(edge.id);
+      if (!g || !(g.pathEl instanceof SVGPathElement) || !g.baseD) continue;
+      const start = this.pinOffsetOf(edge.from);
+      const end = this.pinOffsetOf(edge.to);
+      const hasStart = start.x !== 0 || start.y !== 0;
+      const hasEnd = end.x !== 0 || end.y !== 0;
+      if (!hasStart && !hasEnd) continue;
+      g.pathEl.setAttribute(
+        "d",
+        shiftPathD(g.baseD, {
+          start: hasStart ? start : undefined,
+          end: hasEnd ? end : undefined,
+        }),
+      );
+      if (g.labelEl && g.labelBase) {
+        g.labelEl.setAttribute(
+          "transform",
+          `translate(${g.labelBase.x + (start.x + end.x) / 2} ${g.labelBase.y + (start.y + end.y) / 2})`,
+        );
+      }
+    }
   }
 
   // ----------------------------------------------------------- overlay
@@ -358,6 +430,7 @@ export class Canvas {
     this.hitInfo.clear();
     this.selRect = null;
     this.connectFromEl = null;
+    this.edgeGhosts.clear();
     if (!this.geom) return;
 
     const addHit = (
@@ -376,6 +449,20 @@ export class Canvas {
       this.hitInfo.set(rect, { kind, key });
     };
 
+    // Z-order matters: group (subgraph) hit rects first, so node and edge
+    // hit rects appended after them WIN wherever they overlap — a click on
+    // a member inside a cluster must reach the member, not the cluster.
+    for (const key of this.geom_groups()) {
+      const el = this.geom_groups_get(key);
+      if (!el) continue;
+      let bbox: DOMRect;
+      try {
+        bbox = el.getBBox();
+      } catch {
+        continue;
+      }
+      addHit("group", key, { x: bbox.x, y: bbox.y, w: bbox.width, h: bbox.height });
+    }
     for (const node of this.geom.nodes.values()) {
       // node.bbox is the VISIBLE box (pin transform included) — never add
       // baseDelta on top.
@@ -394,17 +481,7 @@ export class Canvas {
       ghost.style.pointerEvents = "stroke";
       edge.pathEl.parentNode?.appendChild(ghost);
       this.hitInfo.set(ghost, { kind: "edge", key: edge.key });
-    }
-    for (const key of this.geom_groups()) {
-      const el = this.geom_groups_get(key);
-      if (!el) continue;
-      let bbox: DOMRect;
-      try {
-        bbox = el.getBBox();
-      } catch {
-        continue;
-      }
-      addHit("group", key, { x: bbox.x, y: bbox.y, w: bbox.width, h: bbox.height });
+      this.edgeGhosts.set(edge.key, ghost);
     }
   }
 
@@ -424,6 +501,10 @@ export class Canvas {
   private geom_groups_get(key: string): SVGGElement | null {
     return this.groupMap?.get(key) ?? null;
   }
+
+  /** Edge-key -> hit-ghost path, rebuilt by buildOverlay; drag keeps the
+   *  ghost's `d` in sync with the live path so hit-testing follows. */
+  private edgeGhosts = new Map<string, SVGPathElement>();
 
   private applyTransform(): void {
     // Comma-separated arguments: this WebView2's CSS parser rejects the
@@ -648,30 +729,44 @@ export class Canvas {
     const modelNode = model.nodes.find((n) => n.id === key);
     if (!modelNode) return;
 
-    const nodeBox = {
-      x: node.contentBox.x - 6,
-      y: node.contentBox.y - 6,
-      w: node.contentBox.w + 12,
-      h: node.contentBox.h + 12,
-    };
-    const startAnchorEdges: { key: string; start: boolean; end: boolean }[] = [];
-    for (const edge of this.geom?.edges.values() ?? []) {
-      const ends = edge.baseD ? pathEndpoints(edge.baseD) : null;
-      if (!ends) continue;
-      const start = pointInBox(ends.first, nodeBox);
-      const end = pointInBox(ends.last, nodeBox);
-      if (start || end) startAnchorEdges.push({ key: edge.key, start, end });
+    // Model-based edge anchoring (general, not geometry-guessed): every
+    // edge whose from/to is the dragged node follows it. During the drag,
+    // the dragged end shifts by the node's pin offset plus the live delta,
+    // the far end by that node's own pin offset — both relative to the same
+    // dagre `baseD` the render-time re-anchoring uses, so the arrow stays
+    // attached to the node's actual position at all times. A self-loop
+    // (from === to === key) carries `otherOffset: null`: BOTH ends take the
+    // dragged node's live offset (a frozen far-end offset would tear the
+    // loop's return anchor off the node mid-drag).
+    const anchoredEdges: {
+      key: string;
+      atStart: boolean;
+      otherOffset: Pt | null;
+    }[] = [];
+    for (const e of model.edges) {
+      if (!this.geom?.edges.has(e.id)) continue;
+      if (e.from === key && e.to === key) {
+        anchoredEdges.push({ key: e.id, atStart: true, otherOffset: null });
+      } else if (e.from === key) {
+        anchoredEdges.push({ key: e.id, atStart: true, otherOffset: this.pinOffsetOf(e.to) });
+      } else if (e.to === key) {
+        anchoredEdges.push({ key: e.id, atStart: false, otherOffset: this.pinOffsetOf(e.from) });
+      }
     }
 
     this.dragging = {
       key,
       startX: ev.clientX,
       startY: ev.clientY,
+      // Pin semantics: the node's visible top-left in svg-root user space
+      // (types.ts). For an unpinned node that is its current VISIBLE box —
+      // NOT contentBox + baseDelta, which is cluster-LOCAL for a subgraph
+      // member and would make the node jump on the post-drop re-render.
       basePin: modelNode.pin
         ? { ...modelNode.pin }
-        : { x: node.contentBox.x + node.baseDelta.x, y: node.contentBox.y + node.baseDelta.y },
-      baseBBox: { x: node.contentBox.x + node.baseDelta.x, y: node.contentBox.y + node.baseDelta.y },
-      startAnchorEdges,
+        : { x: node.bbox.x, y: node.bbox.y },
+      baseDelta: node.baseDelta,
+      anchoredEdges,
       moved: false,
     };
 
@@ -682,27 +777,46 @@ export class Canvas {
       const dx = (e.clientX - d.startX) / scale;
       const dy = (e.clientY - d.startY) / scale;
       if (Math.abs(dx) > 2 || Math.abs(dy) > 2) d.moved = true;
+      // Under the move threshold nothing may touch the DOM: a click that
+      // ends in selection must leave node and edges at their exact
+      // pre-gesture position (no sub-threshold drift to revert).
+      if (!d.moved) return;
       const node2 = this.geom.nodes.get(d.key);
-      if (node2?.wrap) {
-        node2.wrap.setAttribute(
+      // Live-follow the node itself. Unpinned nodes have no wrap yet —
+      // create one on the fly so the FIRST drag also moves the node.
+      if (node2) {
+        if (!node2.wrap && node2.el.parentNode) {
+          const wrap = document.createElementNS(SVG_NS, "g");
+          wrap.setAttribute(
+            "transform",
+            `translate(${node2.baseDelta.x}, ${node2.baseDelta.y})`,
+          );
+          wrap.setAttribute("data-me-pin-wrap", "");
+          node2.el.parentNode.insertBefore(wrap, node2.el);
+          wrap.appendChild(node2.el);
+          node2.wrap = wrap;
+        }
+        node2.wrap?.setAttribute(
           "transform",
-          `translate(${node2.baseDelta.x + dx} ${node2.baseDelta.y + dy})`,
+          `translate(${node2.baseDelta.x + dx}, ${node2.baseDelta.y + dy})`,
         );
       }
-      for (const linked of d.startAnchorEdges) {
+      const myOffset = { x: d.baseDelta.x + dx, y: d.baseDelta.y + dy };
+      for (const linked of d.anchoredEdges) {
         const edge = this.geom.edges.get(linked.key);
         if (!edge || !(edge.pathEl instanceof SVGPathElement)) continue;
-        edge.pathEl.setAttribute(
-          "d",
-          shiftPathD(edge.baseD, {
-            start: linked.start ? { x: dx, y: dy } : undefined,
-            end: linked.end ? { x: dx, y: dy } : undefined,
-          }),
-        );
+        // Self-loop: otherOffset === null means BOTH anchors ride the
+        // dragged node's live offset.
+        const start = linked.atStart ? myOffset : (linked.otherOffset ?? myOffset);
+        const end = linked.atStart ? (linked.otherOffset ?? myOffset) : myOffset;
+        const liveD = shiftPathD(edge.baseD, { start, end });
+        edge.pathEl.setAttribute("d", liveD);
+        const ghost = this.edgeGhosts.get(linked.key);
+        ghost?.setAttribute("d", liveD);
         if (edge.labelEl && edge.labelBase) {
           edge.labelEl.setAttribute(
             "transform",
-            `translate(${edge.labelBase.x + dx / 2} ${edge.labelBase.y + dy / 2})`,
+            `translate(${edge.labelBase.x + (start.x + end.x) / 2} ${edge.labelBase.y + (start.y + end.y) / 2})`,
           );
         }
       }
@@ -735,9 +849,11 @@ export class Canvas {
     if (!this.geom) return;
     const node = this.geom.nodes.get(key);
     if (!node) return;
+    // node.bbox is the pin-inclusive visible box — the live delta is the
+    // ONLY offset on top (adding baseDelta would double-count the pin).
     const box = {
-      x: node.bbox.x + node.baseDelta.x + dx,
-      y: node.bbox.y + node.baseDelta.y + dy,
+      x: node.bbox.x + dx,
+      y: node.bbox.y + dy,
       w: node.bbox.w,
       h: node.bbox.h,
     };
@@ -758,9 +874,10 @@ export class Canvas {
       this.connectFrom = hit.key;
       const el = this.geom?.nodes.get(hit.key);
       if (el) {
+        // el.bbox is pin-inclusive — never add baseDelta on top.
         const box = {
-          x: el.bbox.x + el.baseDelta.x,
-          y: el.bbox.y + el.baseDelta.y,
+          x: el.bbox.x,
+          y: el.bbox.y,
           w: el.bbox.w,
           h: el.bbox.h,
         };

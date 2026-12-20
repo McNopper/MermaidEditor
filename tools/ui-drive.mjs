@@ -16,7 +16,7 @@
 //   astfc      flowchart data-ast dump (diagnostic)
 //   probe      canvas state dump (diagnostic)
 
-import { writeFileSync, readFileSync, readdirSync } from "node:fs";
+import { writeFileSync, readFileSync, readdirSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -86,6 +86,7 @@ const evalJs = async (expression) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function screenshot(name) {
+  mkdirSync(outDir, { recursive: true });
   const r = await send("Page.captureScreenshot", { format: "png" });
   writeFileSync(join(outDir, name), Buffer.from(r.data, "base64"));
 }
@@ -891,6 +892,432 @@ if (phase === "probe") {
     };
   })()`);
   console.log("DUMP-C " + JSON.stringify(dumpC, null, 1));
+  process.exit(0);
+}
+
+// ---------------------------------------------------------------- dragtest
+//
+// Drag & connected-element follow, proven with real CDP pointer input
+// against the spec's acceptance matrix: live edge follow, render-time
+// re-anchor, pinned re-drag, self-loops, labels, parallel edges, both ends
+// pinned, cancelled drag, ghost sync, overlay alignment, mapping
+// completeness.
+
+/** Node center in screen px via its hit rect. */
+async function nodeCenter(key) {
+  return evalJs(`(() => {
+    const c = window.__meCanvas;
+    const entry = [...(c?.hitInfo ?? new Map()).entries()]
+      .find(([, i]) => i.kind === "node" && i.key === ${JSON.stringify(key)});
+    if (!entry) return null;
+    const r = entry[0].getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  })()`);
+}
+
+/** Canonical endpoints-inside-node assertion (svg user units). The node's
+ *  box is its LIVE visual box (screen rect -> root user units), so mid-drag
+ *  comparisons track the wrap, not a stale snapshot. The slack covers
+ *  mermaid's arrowhead marker gap (~12px between path end and border). */
+async function endpointsInside(edgeKey, nodeKey) {
+  return evalJs(`(() => {
+    const c = window.__meCanvas, g = c.geom;
+    const e = g.edges.get(${JSON.stringify(edgeKey)});
+    const n = g.nodes.get(${JSON.stringify(nodeKey)});
+    if (!e || !(e.pathEl instanceof SVGPathElement) || !n) return null;
+    const toRoot = (p) => {
+      const m = e.pathEl.getScreenCTM(), sm = g.svg.getScreenCTM();
+      if (!m || !sm) return p;
+      const pt = new DOMPoint(p.x, p.y).matrixTransform(m).matrixTransform(sm.inverse());
+      return { x: pt.x, y: pt.y };
+    };
+    const p1 = toRoot(e.pathEl.getPointAtLength(0));
+    const p2 = toRoot(e.pathEl.getPointAtLength(e.pathEl.getTotalLength()));
+    const sm = g.svg.getScreenCTM();
+    const inv = sm ? sm.inverse() : null;
+    const r = n.el.getBoundingClientRect();
+    const tl = inv ? new DOMPoint(r.left, r.top).matrixTransform(inv) : { x: r.left, y: r.top };
+    const br = inv ? new DOMPoint(r.right, r.bottom).matrixTransform(inv) : { x: r.right, y: r.bottom };
+    const b = { x: tl.x, y: tl.y, w: br.x - tl.x, h: br.y - tl.y }, s = 16;
+    const inB = (p) => p.x >= b.x - s && p.x <= b.x + b.w + s && p.y >= b.y - s && p.y <= b.y + b.h + s;
+    return { firstIn: inB(p1), lastIn: inB(p2),
+      p1: { x: Math.round(p1.x), y: Math.round(p1.y) },
+      p2: { x: Math.round(p2.x), y: Math.round(p2.y) } };
+  })()`);
+}
+
+/** Drag a node by a screen-px delta with real pointer events. Mid-gesture
+ *  probe: opts.atStep (1-based) + opts.probe (async closure) capture state
+ *  while the pointer is down. */
+async function dragNode(key, dxScreen, dyScreen, opts = {}) {
+  const from = await nodeCenter(key);
+  if (!from) {
+    fail(`dragtest: node '${key}' has no hit rect`);
+    return null;
+  }
+  const steps = opts.steps ?? 8;
+  await send("Input.dispatchMouseEvent", {
+    type: "mousePressed", x: from.x, y: from.y, button: "left", clickCount: 1,
+  });
+  let mid = null;
+  for (let i = 1; i <= steps; i++) {
+    await send("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: from.x + (dxScreen * i) / steps,
+      y: from.y + (dyScreen * i) / steps,
+      button: "left",
+    });
+    await sleep(12);
+    if (opts.atStep === i && opts.probe) mid = await opts.probe();
+  }
+  if (opts.release !== false) {
+    await send("Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      x: from.x + dxScreen, y: from.y + dyScreen,
+      button: "left", clickCount: 1,
+    });
+    await settle();
+    await sleep(250);
+  }
+  return mid;
+}
+
+if (phase === "dragtest") {
+  let booted = false;
+  for (let i = 0; i < 40; i++) {
+    booted = await evalJs(
+      "!!document.querySelector('#me-canvas svg') && document.readyState === 'complete'",
+    );
+    if (booted) break;
+    await sleep(250);
+  }
+  assert(booted, "boot: canvas rendered");
+
+  // AC-3: render-time re-anchor — a pin in the TEXT alone must pull the
+  // incident edge's endpoints to the pinned node.
+  await evalJs(
+    `window.__meSync.loadText(${JSON.stringify(
+      "flowchart TD\nA[Start] --> B[End]\nB@{ x: 300, y: 40 }",
+    )}); "loaded"`,
+  );
+  await settle();
+  await sleep(400);
+  const r1 = await endpointsInside("E1", "B");
+  const r1a = await endpointsInside("E1", "A");
+  assert(
+    r1 && r1.lastIn && r1a && r1a.firstIn,
+    "AC-3 render-time re-anchor (B-end on B, A-end on A)",
+    JSON.stringify({ r1, r1a }),
+  );
+
+  // AC-1 + AC-2: unpinned first drag — node moves live, edge follows live,
+  // commit writes exactly one pin line, edge stays anchored.
+  assert(await newDiagramViaMenu("Flowchart"), "new flowchart via menu");
+  await clickElement("#tb-fit");
+  await settle();
+  await sleep(400);
+  const edgeIds = await evalJs(
+    "window.__meSync.doc.model.edges.map((e) => e.id + '|' + e.from + '>' + e.to)",
+  );
+  console.log("DRAG-EDGES " + JSON.stringify(edgeIds));
+  const a2b = (edgeIds.find((x) => x.includes("|A>B")) ?? "").split("|")[0] ?? "E1";
+  const mid2 = await dragNode("B", 120, 80, {
+    steps: 10,
+    atStep: 6,
+    probe: () => endpointsInside(a2b, "B"),
+  });
+  assert(mid2 && mid2.lastIn, "AC-2 edge follows live mid-drag", JSON.stringify(mid2));
+  await screenshot("30-drag-follow.png");
+  const txt2 = await textOf();
+  assert(/B@\{\s*x:\s*-?\d+,\s*y:\s*-?\d+\s*\}/.test(txt2), "AC-1 pin committed in text");
+  assert((txt2.match(/B@\{/g) ?? []).length === 1, "AC-1 exactly one pin line");
+  const r2 = await endpointsInside(a2b, "B");
+  const r2a = await endpointsInside(a2b, "A");
+  assert(
+    r2 && r2.lastIn && r2a && r2a.firstIn,
+    "AC-1 edge anchored after commit (B-end on B, A-end on A)",
+    JSON.stringify({ r2, r2a }),
+  );
+
+  // AC-4: pinned re-drag — pin replaced (no duplicate), x moves by the
+  // drag delta DIVIDED BY the live zoom (the pin is in user units).
+  const pinBefore = Number((txt2.match(/B@\{\s*x:\s*(-?\d+)/) ?? [])[1] ?? 0);
+  const scale4 = await evalJs(
+    "window.__meCanvas.geom.svg.getScreenCTM().a",
+  );
+  await dragNode("B", 50, 0);
+  const txt3 = await textOf();
+  const pinAfter = Number((txt3.match(/B@\{\s*x:\s*(-?\d+)/) ?? [])[1] ?? 0);
+  assert(
+    (txt3.match(/B@\{/g) ?? []).length === 1,
+    "AC-4 re-drag keeps exactly one pin line",
+  );
+  const expectedDx = Math.round(50 / scale4);
+  assert(
+    Math.abs(pinAfter - (pinBefore + expectedDx)) <= 1,
+    "AC-4 pin x moved by the drag delta (zoom-corrected)",
+    `${pinBefore} -> ${pinAfter} (scale ${scale4.toFixed(2)}, expected +${expectedDx})`,
+  );
+  const r3 = await endpointsInside(a2b, "B");
+  assert(r3 && r3.lastIn, "AC-4 edge still anchored after re-drag", JSON.stringify(r3));
+
+  // AC-7: self-loop — BOTH anchors ride the node live and after commit.
+  await evalJs(
+    `window.__meSync.loadText(${JSON.stringify("flowchart TD\nL[Loop] --> L")}); "loaded"`,
+  );
+  await settle();
+  await sleep(400);
+  const mid4 = await dragNode("L", 90, 40, {
+    steps: 8,
+    atStep: 5,
+    probe: () => endpointsInside("E1", "L"),
+  });
+  assert(
+    mid4 && mid4.firstIn && mid4.lastIn,
+    "AC-7 self-loop both anchors follow live",
+    JSON.stringify(mid4),
+  );
+  const r4 = await endpointsInside("E1", "L");
+  assert(r4 && r4.firstIn && r4.lastIn, "AC-7 self-loop anchored after commit", JSON.stringify(r4));
+
+  // AC-8: edge label follows the midpoint rule (half the moved end's shift).
+  await evalJs(
+    `window.__meSync.loadText(${JSON.stringify("flowchart LR\nA -->|Yes| B")}); "loaded"`,
+  );
+  await settle();
+  await sleep(400);
+  // AC-8: edge label follows the midpoint rule. Measured as a screen delta:
+  // a 60 screen-px drag moves one edge end by 60/scale user units, so the
+  // midpoint shifts by 30/scale user units = exactly 30 screen px, at any
+  // zoom.
+  const labelBefore = await evalJs(
+    `(() => {
+      const l = window.__meCanvas.geom.edges.get("E1")?.labelEl;
+      return l ? { exists: true, left: l.getBoundingClientRect().left } : { exists: false };
+    })()`,
+  );
+  assert(labelBefore?.exists === true, "AC-8 edge label element mapped");
+  await dragNode("A", 60, 0);
+  const labelAfter = await evalJs(
+    `(() => {
+      const l = window.__meCanvas.geom.edges.get("E1")?.labelEl;
+      return l ? { exists: true, left: l.getBoundingClientRect().left } : { exists: false };
+    })()`,
+  );
+  assert(
+    labelAfter?.exists === true &&
+      Math.abs(labelAfter.left - labelBefore.left - 30) <= 3,
+    "AC-8 label shifted by half the moved end (screen px)",
+    `${labelBefore.left?.toFixed(1)} -> ${labelAfter.left?.toFixed(1)} (expected +30)`,
+  );
+
+  // AC-15: parallel edges both mapped (no first-match collapse).
+  await evalJs(
+    `window.__meSync.loadText(${JSON.stringify("flowchart TD\nA --> B\nA --> B")}); "loaded"`,
+  );
+  await settle();
+  await sleep(400);
+  const counts = await evalJs(
+    "({ mapped: window.__meCanvas.geom.edges.size, model: window.__meSync.doc.model.edges.length })",
+  );
+  assert(
+    counts.mapped === counts.model && counts.model === 2,
+    "AC-15 parallel edges both mapped",
+    JSON.stringify(counts),
+  );
+
+  // AC-6: both ends pinned — each end follows its own node, no compounding.
+  await dragNode("A", 60, 0);
+  await dragNode("B", -40, 20);
+  const r6a = await endpointsInside("E1", "A");
+  const r6b = await endpointsInside("E1", "B");
+  assert(r6a && r6a.firstIn, "AC-6 both-pinned: A end on A", JSON.stringify(r6a));
+  assert(r6b && r6b.lastIn, "AC-6 both-pinned: B end on B", JSON.stringify(r6b));
+
+  // AC-9: cancelled drag (1px move) commits nothing and leaves no drift.
+  await evalJs(
+    `window.__meSync.loadText(${JSON.stringify("flowchart TD\nA --> B")}); "loaded"`,
+  );
+  await settle();
+  await sleep(400);
+  await dragNode("B", 1, 0, { steps: 1 });
+  assert(!/B@\{/.test(await textOf()), "AC-9 cancelled drag commits no pin");
+  const sel9 = await evalJs(
+    "window.__meCanvas.selection ? window.__meCanvas.selection.kind + ':' + window.__meCanvas.selection.key : null",
+  );
+  assert(sel9 === "node:B", "AC-9 cancelled drag selects the node", String(sel9));
+
+  // AC-16: the moved edge's hit ghost stays in sync — clicking its midpoint
+  // selects the edge.
+  const ghostMid = await evalJs(`(() => {
+    const c = window.__meCanvas;
+    const entry = [...(c?.hitInfo ?? new Map()).entries()].find(([, i]) => i.kind === "edge");
+    if (!entry) return null;
+    const ghost = entry[0];
+    const p = ghost.getPointAtLength(ghost.getTotalLength() / 2);
+    const m = ghost.getScreenCTM();
+    return m ? { x: m.a * p.x + m.e, y: m.d * p.y + m.f, key: entry[1].key } : null;
+  })()`);
+  assert(ghostMid, "AC-16 edge ghost found", JSON.stringify(ghostMid));
+  await clickAt(ghostMid.x, ghostMid.y);
+  await settle();
+  await sleep(200);
+  const sel16 = await evalJs(
+    "window.__meCanvas.selection ? window.__meCanvas.selection.kind + ':' + window.__meCanvas.selection.key : null",
+  );
+  assert(
+    sel16 === "edge:" + ghostMid.key,
+    "AC-16 ghost click selects the edge",
+    `${sel16} (want edge:${ghostMid.key})`,
+  );
+
+  // AC-18: live selection rect tracks the dragged (pinned) node.
+  await evalJs(
+    `window.__meSync.loadText(${JSON.stringify(
+      "flowchart TD\nA[Start] --> B[End]\nB@{ x: 300, y: 40 }",
+    )}); "loaded"`,
+  );
+  await settle();
+  await sleep(400);
+  await clickElement("#tb-fit"); // bring the pinned node on-screen
+  await settle();
+  await sleep(300);
+  const sel18 = await dragNode("B", 60, 40, {
+    steps: 6,
+    atStep: 4,
+    probe: () =>
+      evalJs(`(() => {
+      const rect = document.querySelector(".me-sel-rect");
+      const el = document.querySelector('#me-canvas svg [data-ast="n:B"]');
+      const svg = document.querySelector("#me-canvas svg");
+      if (!rect || !el || !svg) return { found: false };
+      const ctm = svg.getScreenCTM();
+      const rr = el.getBoundingClientRect();
+      return {
+        found: true,
+        errX: Math.abs(ctm.a * rect.x + ctm.e + 4 * ctm.a - rr.left),
+        errY: Math.abs(ctm.d * rect.y + ctm.f + 4 * ctm.d - rr.top),
+      };
+    })()`),
+  });
+  assert(
+    sel18 && sel18.errX <= 3 && sel18.errY <= 3,
+    "AC-18 live selection rect tracks the node",
+    JSON.stringify(sel18),
+  );
+
+  // AC-19: connect-source marker aligns on a pinned node.
+  await clickElement("#tb-fit");
+  await settle();
+  await sleep(300);
+  await connectModeOn();
+  assert(await clickNodeByKey("B"), "AC-19 pinned node clicked in connect mode");
+  await sleep(250);
+  const marker19 = await evalJs(`(() => {
+    const rect = document.querySelector(".me-connect-src");
+    const el = document.querySelector('#me-canvas svg [data-ast="n:B"]');
+    const svg = document.querySelector("#me-canvas svg");
+    if (!rect || !el || !svg) return null;
+    const ctm = svg.getScreenCTM();
+    const rr = el.getBoundingClientRect();
+    return {
+      errX: Math.abs(ctm.a * rect.x + ctm.e + 5 * ctm.a - rr.left),
+      errY: Math.abs(ctm.d * rect.y + ctm.f + 5 * ctm.d - rr.top),
+    };
+  })()`);
+  await exitConnect2();
+  assert(
+    marker19 && marker19.errX <= 3 && marker19.errY <= 3,
+    "AC-19 connect-source marker aligns on pinned node",
+    JSON.stringify(marker19),
+  );
+
+  // AC-21: mapping completeness on a mixed document.
+  await evalJs(
+    `window.__meSync.loadText(${JSON.stringify(
+      "flowchart TD\nL[Loop] --> L\nA -->|Yes| B\nA --> B\nsubgraph SG [Box]\nM[Inside]\nend\nM --> N[Next]",
+    )}); "loaded"`,
+  );
+  await settle();
+  await sleep(400);
+  const complete = await evalJs(
+    `(() => {
+      const g = window.__meCanvas.geom;
+      const m = window.__meSync.doc.model;
+      return {
+        mapped: g.edges.size,
+        model: m.edges.length,
+        allBaseD: [...g.edges.values()].every((e) => e.baseD.length > 0),
+      };
+    })()`,
+  );
+  assert(
+    complete.mapped === complete.model && complete.allBaseD,
+    "AC-21 edge mapping complete (self-loop + parallel + labeled + subgraph)",
+    JSON.stringify(complete),
+  );
+
+  // AC-13: a subgraph member lands exactly where dropped (pins are
+  // root-space; the old cluster-local basePin made members jump on the
+  // post-drop re-render).
+  await evalJs(
+    `window.__meSync.loadText(${JSON.stringify(
+      "flowchart TD\nsubgraph SG [Box]\nM1[Inside]\nend\nM1 --> N[Next]",
+    )}); "loaded"`,
+  );
+  await settle();
+  await sleep(400);
+  await clickElement("#tb-fit");
+  await settle();
+  await sleep(300);
+  const from13 = await nodeCenter("M1");
+  assert(from13, "AC-13 subgraph member on canvas");
+  // Contract: the committed pin equals the start position plus the
+  // zoom-corrected delta, and the post-render ink-box top-left equals the
+  // committed pin (applyPins aligns rect.top-left to the pin exactly). The
+  // old cluster-local basePin broke this for subgraph members.
+  const pre13 = await evalJs(
+    `(() => {
+      const n = window.__meCanvas.geom.nodes.get("M1");
+      const a = window.__meCanvas.geom.svg.getScreenCTM().a;
+      return { bx: Math.round(n.bbox.x), by: Math.round(n.bbox.y), scale: a };
+    })()`,
+  );
+  await dragNode("M1", 150, 60);
+  const text13 = await textOf();
+  assert(/M1@\{\s*x:\s*-?\d+/.test(text13), "AC-13 pin committed for member");
+  const landed = await evalJs(`(() => {
+    const c = window.__meCanvas, g = c.geom;
+    const n = g.nodes.get("M1");
+    const svg = g.svg;
+    const sm = svg.getScreenCTM();
+    const inv = sm ? sm.inverse() : null;
+    const r = n.el.getBoundingClientRect();
+    const tl = inv ? new DOMPoint(r.left, r.top).matrixTransform(inv) : null;
+    const pinMatch = (document.getElementById("me-text").value.match(/M1@\\{\\s*x:\\s*(-?\\d+),\\s*y:\\s*(-?\\d+)/) ?? []).slice(1).map(Number);
+    return { tl: tl ? { x: Math.round(tl.x), y: Math.round(tl.y) } : null, pin: pinMatch };
+  })()`);
+  const expectedX = Math.round(pre13.bx + 150 / pre13.scale);
+  const expectedY = Math.round(pre13.by + 60 / pre13.scale);
+  assert(
+    landed && landed.pin.length === 2 &&
+      Math.abs(landed.pin[0] - expectedX) <= 1.5 &&
+      Math.abs(landed.pin[1] - expectedY) <= 1.5,
+    "AC-13 committed pin = start + zoom-corrected delta",
+    JSON.stringify({ pin: landed.pin, expected: [expectedX, expectedY], pre: pre13 }),
+  );
+  assert(
+    landed && landed.tl && landed.pin.length === 2 &&
+      Math.abs(landed.tl.x - landed.pin[0]) <= 1 &&
+      Math.abs(landed.tl.y - landed.pin[1]) <= 1,
+    "AC-13 member lands exactly at its committed pin",
+    JSON.stringify(landed),
+  );
+  const r13 = await endpointsInside("E1", "M1");
+  assert(r13 && r13.firstIn, "AC-13 member's edge re-anchored after drop", JSON.stringify(r13));
+  await screenshot("31-drag-subgraph.png");
+
+  console.log("DRAGTEST DONE");
   process.exit(0);
 }
 

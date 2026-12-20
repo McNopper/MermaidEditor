@@ -4,6 +4,40 @@ All notable changes to MermaidEditor, newest first. Versions follow
 [Semantic Versioning](https://semver.org/); each release is a portable
 one-file build per platform (`npx tauri build`, no installer).
 
+## [0.1.2] - 2026-12-20
+
+Drag with connected-element follow — arrows follow dragged elements in
+general, proven with real pointer input.
+
+### Fixed
+
+- **Edges follow dragged nodes**: render-time re-anchoring shifts every
+  edge's start/end by its node's pin offset (mermaid draws edges to the
+  dagre position, pins move nodes away from it), and the drag itself
+  re-anchors model-based — the dragged end composes pin offset + live
+  delta, the far end its own offset, both over the pure dagre path so
+  consecutive drags never compound.
+- **First drag of an unpinned node moves the node live** (pin wrap created
+  on the fly). The wrap is marked `data-me-pin-wrap`; `buildGeom` never
+  mistakes mermaid's own dagre translate for a pin offset anymore.
+- **Self-loops** (`A --> A`): both path anchors ride the dragged node live
+  and at render; headless congruence test added.
+- **Edge labels follow** the midpoint rule — including labels whose
+  position mermaid 13 puts on an inner `g` or none at all.
+- **Parallel edges** (`A --> B` twice) each map to their own DOM path;
+  previously the second instance silently dropped out of drag/hit mapping.
+- **Cancelled drags commit nothing** and leave no DOM drift; the live
+  selection rect and connect-source marker no longer double-count the pin
+  offset; subgraph members land exactly where dropped (pins are
+  root-space).
+
+### Added
+
+- `tools/ui-run.mjs dragtest`: 24 real-pointer checks (live follow
+  mid-drag, commit, re-drag, self-loop, label, parallel, both-ends-pinned,
+  cancel, ghost sync, overlay alignment, mapping completeness, subgraph
+  member).
+
 ## [0.1.1] - 2026-12-20
 
 The real-UI interaction campaign: every editing gesture verified with

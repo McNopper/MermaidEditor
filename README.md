@@ -113,10 +113,10 @@ mapping rides mermaid 13's `data-ast` attributes.
 
 ## Status
 
-v0.1.1 - the project is 0.x software. Manual-layout edge routing is
-approximate (endpoints re-anchor; routes otherwise keep mermaid's shape);
-group-relative pins, drag for non-flowchart families, and a pin-aware layout
-plugin are on the roadmap.
+v0.1.2 - the project is 0.x software. Manual-layout edge re-anchoring now
+follows dragged nodes (anchors only; routes keep mermaid's shape). Group-relative
+pins, subgraph borders following members, drag for non-flowchart families, and a
+pin-aware layout plugin are on the roadmap.
 
 ## License
 

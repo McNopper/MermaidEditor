@@ -89,6 +89,19 @@ export function mapEntities(doc: MeDoc, svg: SVGSVGElement): EntityMap {
   };
   const tagged = svg.querySelectorAll("[data-ast]");
   const edgeMatches = new Map<string, EdgeElements>();
+  // Parallel edges (the same from/to twice) produce identical data-ast
+  // tokens; consume model edges per DOM occurrence in order, so every
+  // parallel instance maps to its own path (first-match-by-pair would
+  // collapse them and silently drop the extras from drag/hit mapping).
+  const edgeQueues = new Map<string, string[]>();
+  if (doc.model.kind === "flowchart") {
+    for (const e of doc.model.edges) {
+      const k = `${e.from}>${e.to}`;
+      const q = edgeQueues.get(k) ?? [];
+      q.push(e.id);
+      edgeQueues.set(k, q);
+    }
+  }
 
   for (const el of tagged) {
     const raw = el.getAttribute("data-ast") ?? "";
@@ -107,9 +120,10 @@ export function mapEntities(doc: MeDoc, svg: SVGSVGElement): EntityMap {
           if (host) map.groups.set(ast.name, host as SVGGElement);
         }
       } else if (ast.kind === "e") {
-        const [from, to] = ast.name.split(">");
-        const edge = m.edges.find((e) => e.from === from && e.to === to);
-        if (edge && !edgeMatches.has(edge.id)) {
+        const pair = ast.name;
+        const q = edgeQueues.get(pair);
+        const edgeId = q?.shift();
+        if (edgeId && !edgeMatches.has(edgeId)) {
           // v13 puts the data-ast on the g.edge group; the path is a child.
           const path =
             el.tagName.toLowerCase() === "path"
@@ -117,7 +131,7 @@ export function mapEntities(doc: MeDoc, svg: SVGSVGElement): EntityMap {
               : (el.querySelector("path") ??
                 nearest(el, (e) => e.tagName.toLowerCase() === "path"));
           if (path) {
-            edgeMatches.set(edge.id, {
+            edgeMatches.set(edgeId, {
               path: path as SVGPathElement,
               label: null,
             });
