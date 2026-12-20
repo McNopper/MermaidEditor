@@ -10,6 +10,12 @@ updates:
       interval: "weekly"
       day: "monday"
     open-pull-requests-limit: 5
+    ignore:
+      # TypeScript 7 is the Go-based compiler: a deliberate migration, not
+      # a bump (the gate fails on every platform with it). Minors/patches
+      # of the 5.x line still come in.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
     groups:
       npm-minor-and-patch:
         update-types: ["minor", "patch"]
