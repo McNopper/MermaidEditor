@@ -27,9 +27,24 @@ tests). No ticket store.
       gate; `data-ast` click-to-source mapping; .md fence import/export;
       SVG/PNG/text export
 - [x] Verification gate green end to end
+- [x] Classical **native** menu bar (established Tauri menu API — File /
+      Edit / View / Diagram / Help with fresh checkmarks on every open)
+- [x] Draggable element palette (drag chips onto the canvas; the drop point
+      pins new flowchart nodes), visible minor/major dot grid
+- [x] Close handling owned Rust-side (dirty flag in the shell,
+      `prevent_close` + in-page confirm, explicit close) — verified via
+      WM_CLOSE automation (clean close) after the initial JS-only approach
+      proved unreliable
+- [x] Established-library cross-check adopted as a convention (AGENTS.md):
+      native menus replaced the hand-rolled HTML menubar; `base64` crate
+      fixed PNG export writing text instead of bytes; further candidates
+      (svg-pan-zoom, interact.js, lucide, CodeMirror + language-service)
+      tracked below
 
 ## v0.2 — layout quality
 
+- [ ] Validated diagram fixture corpus (`testdata/diagrams/`, one file per
+      mermaid 13 family, render-checked) wired into the gate
 - [ ] Pin-aware layout plugin implementing mermaid 13's `LayoutEngine`
       contract (`supports: ['pin']`): hand pinned nodes' centers + routes to
       mermaid so edges route *properly* around manual positions

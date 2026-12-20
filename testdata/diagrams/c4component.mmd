@@ -1,0 +1,7 @@
+C4Component
+    title Component diagram
+    Container(api, "API", "node", "Serves the data")
+    Component(router, "Router", "express", "Routes requests")
+    Component(repo, "Repository", "pg", "Reads and writes data")
+    Rel(api, router, "Uses")
+    Rel(router, repo, "Queries")

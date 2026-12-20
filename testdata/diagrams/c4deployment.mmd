@@ -1,0 +1,9 @@
+C4Deployment
+    title Deployment diagram
+    Deployment_Node(cl, "Client", "browser", "User browser") {
+        Container(web, "Web app", "react", "Delivers the UI")
+    }
+    Deployment_Node(dn, "Server", "linux", "A cloud server") {
+        Container(api, "API", "node", "Serves the data")
+    }
+    Rel(web, api, "Calls")

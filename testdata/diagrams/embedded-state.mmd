@@ -1,0 +1,8 @@
+stateDiagram
+    [*] --> Idle
+    Idle --> checkout : Begin order
+    mermaid checkout["Checkout Pipeline"] {
+      flowchart LR
+        Cart --> Pay --> Receipt
+    }
+    checkout --> [*] : Complete

@@ -23,6 +23,8 @@ export function parseStateDiagram(
   const extras: string[] = [];
   let counter = 0;
   let composite: StEntity | null = null;
+  let embeddedLines: string[] | null = null;
+  let embeddedDepth = 0;
 
   const ensure = (id: string, n: number): StEntity => {
     const existing = byId.get(id);
@@ -40,6 +42,26 @@ export function parseStateDiagram(
     const n = line.n;
 
     if (/^stateDiagram(-v2)?$/.test(t)) continue;
+
+    // Embedded diagram block (v13): capture verbatim until braces close.
+    if (embeddedLines !== null) {
+      embeddedLines.push(line.raw);
+      if (/\{\s*$/.test(t)) embeddedDepth += 1;
+      if (t.startsWith("}")) {
+        embeddedDepth -= 1;
+        if (embeddedDepth <= 0) {
+          extras.push(embeddedLines.join("\n"));
+          embeddedLines = null;
+          embeddedDepth = 0;
+        }
+      }
+      continue;
+    }
+    if (/^mermaid\s+\S.*\{\s*$/.test(t)) {
+      embeddedLines = [line.raw];
+      embeddedDepth = 1;
+      continue;
+    }
 
     if (composite) {
       if (t === "}") {

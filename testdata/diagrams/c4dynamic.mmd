@@ -1,0 +1,6 @@
+C4Dynamic
+    title Dynamic diagram
+    Container(api, "API", "node", "Serves the data")
+    ContainerDb(db, "Database", "postgres", "Stores data")
+    RelIndex(1, api, db, "Reads settings")
+    RelIndex(2, api, db, "Writes results")

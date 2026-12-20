@@ -1,0 +1,5 @@
+flowchart TD
+    A[Order received] --> B{In stock?}
+    B -- Yes --> C[Ship package]
+    B -- No --> D[Backorder]
+    C --> E[Done]

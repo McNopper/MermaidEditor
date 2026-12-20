@@ -1,0 +1,11 @@
+requirementDiagram
+    requirement req_1 {
+        id: 1
+        text: The system shall work.
+        risk: low
+        verifymethod: test
+    }
+    element test_entity {
+        type: simulation
+    }
+    test_entity - satisfies -> req_1

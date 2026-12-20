@@ -1,0 +1,79 @@
+# Diagram test fixtures
+
+One small, representative `.mmd` fixture per mermaid diagram type, covering all
+types supported by the pinned **mermaid 13.0.0** (`frontend/` + this repo
+target v13; AST and keywords are version-sensitive — see root `AGENTS.md`).
+
+Every file here was validated by headless rendering through mermaid 13.0.0
+(`mermaid.initialize({ startOnLoad: false })` + `mermaid.render(id, text)` in
+Node, same mechanism as `tests/templates.test.mjs`). **All 36 fixtures render
+OK.** Where a keyword has a `-beta` and a bare variant, the variant that
+renders under 13.0.0 is used (bare `treeView`/`venn`/`wardley`/`railroad-ebnf`
+are canonical in v13; `-beta` forms remain aliases).
+
+## Files
+
+| File                | Keyword               | Description |
+| ------------------- | --------------------- | ----------- |
+| `agentflow.mmd`     | `agentflow TB`        | Agent flow with input/task shapes and one edge. |
+| `architecture.mmd`  | `architecture-beta`   | Cloud group with API and database services, one connection. |
+| `block.mmd`         | `block-beta`          | Two-column block layout with four labeled blocks. |
+| `c4component.mmd`   | `C4Component`         | API container with router and repository components. |
+| `c4container.mmd`   | `C4Container`         | System boundary with web app and API containers. |
+| `c4context.mmd`     | `C4Context`           | Person using a system with one relationship. |
+| `c4deployment.mmd`  | `C4Deployment`        | Client and server deployment nodes holding containers. |
+| `c4dynamic.mmd`     | `C4Dynamic`           | Ordered `RelIndex` calls from API to database. |
+| `class.mmd`         | `classDiagram`        | `Vehicle` class with member and `Car` inheritance. |
+| `cynefin.mmd`       | `cynefin`             | Clear and complex domains with one cross-domain link. |
+| `er.mmd`            | `erDiagram`           | Customer-to-order relationship with attribute blocks. |
+| `eventmodeling.mmd` | `eventmodeling`       | UI → command → event timeline (compact `tf` frames). |
+| `flowchart.mmd`     | `flowchart TD`        | Decision flow with labeled branches to endpoints. |
+| `gantt.mmd`         | `gantt`               | Two sections with chained and dated tasks. |
+| `gitgraph.mmd`      | `gitGraph`            | Main branch with a `develop` branch and merge. |
+| `ishikawa.mmd`      | `ishikawa`            | Fishbone: problem with Process and User cause branches. |
+| `journey.mmd`       | `journey`             | User journey with two sections and scored tasks. |
+| `kanban.mmd`        | `kanban`              | Todo / in-progress / done columns with one card each. |
+| `mindmap.mmd`       | `mindmap`             | Root node with idea and task sub-branches. |
+| `packet.mmd`        | `packet-beta`         | 32-bit packet with source and destination fields. |
+| `pie.mmd`           | `pie`                 | Three-slice share chart with a title. |
+| `quadrant.mmd`      | `quadrantChart`       | Four quadrants with two plotted tasks. |
+| `radar.mmd`         | `radar-beta`          | Two axes with one scored curve. |
+| `railroad.mmd`      | `railroad-ebnf`       | EBNF grammar rule rendered as a railroad diagram. |
+| `requirement.mmd`   | `requirementDiagram`  | Requirement block linked with `satisfies` to an element. |
+| `sankey.mmd`        | `sankey-beta`         | CSV flows splitting income into spending and saving. |
+| `sequence.mmd`      | `sequenceDiagram`     | Two participants, request/response, and a note. |
+| `state.mmd`         | `stateDiagram-v2`     | On/off machine states with labeled transitions. |
+| `timeline.mmd`      | `timeline`            | Three yearly milestones with a title. |
+| `treemap.mmd`       | `treemap-beta`        | Root split into two weighted leaves. |
+| `treeview.mmd`      | `treeView`            | Indented directory tree with folders and files. |
+| `usecase.mmd`       | `usecase`             | Actor associated with one use case. |
+| `venn.mmd`          | `venn`                | Two sets with a labeled intersection. |
+| `wardley.mmd`       | `wardley`             | Tea-shop value chain with anchor and dependency links. |
+| `xychart.mmd`       | `xychart-beta`        | Bar and line series over a three-month x-axis. |
+| `zenuml.mmd`        | `zenuml`              | Minimal two-party message exchange. |
+
+## Known failures
+
+None — all 36 fixtures render with mermaid 13.0.0 as committed.
+
+## Maintenance
+
+- Keep each fixture small (a few elements, one representative label); these
+  feed editor tests and visual checks, not showcase demos.
+- When bumping the mermaid pin, re-render every fixture headlessly before
+  committing keyword or syntax changes (see `tests/templates.test.mjs` for the
+  render mechanism).
+- Diagram keywords are detected by the engine registry
+  (`frontend/engine/registry.ts`); adding a new diagram type means a fixture
+  here plus a registry entry.
+
+## Embedded diagrams (multi-diagram documents)
+
+| File | Host keyword | Description |
+| --- | --- | --- |
+| embedded-flowchart.mmd | lowchart LR | Flowchart hosting an embedded sequenceDiagram block (mermaid <id> { ... }) |
+| embedded-state.mmd | stateDiagram | State diagram hosting an embedded lowchart block |
+
+Embedded blocks are captured verbatim by the flowchart/state parsers: the
+host stays structured (canvas ops on outer nodes work), the inner diagram
+never leaks into the host model.

@@ -1,0 +1,9 @@
+C4Container
+    title Container diagram
+    Person(user, "User", "A person")
+    System_Boundary(app, "The system") {
+        Container(web, "Web app", "react", "Delivers the UI")
+        Container(api, "API", "node", "Serves the data")
+    }
+    Rel(user, web, "Uses")
+    Rel(web, api, "Calls")

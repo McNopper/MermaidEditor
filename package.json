@@ -11,7 +11,7 @@
     "build": "node tools/build-frontend.mjs",
     "lint": "eslint . --max-warnings=0",
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/engine.test.mjs tests/templates.test.mjs",
+    "test": "node tools/build-engine.mjs && node --test tests/engine.test.mjs tests/templates.test.mjs tests/fixtures.test.mjs",
     "gate": "node tools/verify.mjs"
   },
   "dependencies": {

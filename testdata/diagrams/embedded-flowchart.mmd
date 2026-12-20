@@ -1,0 +1,8 @@
+flowchart LR
+    Start([Request]) --> auth
+    mermaid auth["Auth Handshake"] {
+      sequenceDiagram
+        Client->>IdP: Credentials
+        IdP-->>Client: Signed JWT
+    }
+    auth --> Dashboard([App])

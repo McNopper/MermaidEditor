@@ -358,6 +358,10 @@ export function parseFlowchart(
   let edgeCounter = 0;
   let sgCounter = 0;
   let headerSeen = false;
+  // Embedded diagram block (v13 `mermaid <id>[..] {`): captured verbatim so
+  // inner diagram syntax never corrupts the host model.
+  let embeddedLines: string[] | null = null;
+  let embeddedDepth = 0;
 
   const addEdge = (
     from: string,
@@ -400,6 +404,26 @@ export function parseFlowchart(
         if (m[2] && FC_DIRECTIONS.has(m[2])) direction = m[2];
         continue;
       }
+    }
+
+    // Embedded diagram block (v13): capture verbatim until braces close.
+    if (embeddedLines !== null) {
+      embeddedLines.push(raw);
+      if (/\{\s*$/.test(t)) embeddedDepth += 1;
+      if (t.startsWith("}")) {
+        embeddedDepth -= 1;
+        if (embeddedDepth <= 0) {
+          extras.push(embeddedLines.join("\n"));
+          embeddedLines = null;
+          embeddedDepth = 0;
+        }
+      }
+      continue;
+    }
+    if (/^mermaid\s+\S.*\{\s*$/.test(t)) {
+      embeddedLines = [raw];
+      embeddedDepth = 1;
+      continue;
     }
 
     if (t === "end") {

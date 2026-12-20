@@ -380,6 +380,7 @@ const DETECT: Array<[string, DiagramType]> = [
   ["eventmodeling", "eventmodeling"],
   ["ishikawa", "ishikawa"],
   ["railroad", "railroad"],
+  ["railroad-ebnf", "railroad"],
   ["treeview-beta", "treeview"],
   ["treeview", "treeview"],
   ["venn-beta", "venn"],
