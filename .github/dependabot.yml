@@ -1,0 +1,20 @@
+# GitHub's built-in dependency PRs; no external service, nothing published
+# anywhere. npm bumps weekly (the bundled engines' home: mermaid and friends),
+# Cargo monthly; every PR runs the gate CI before it can merge, and the
+# release cadence stays the owner's.
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    groups:
+      npm-minor-and-patch:
+        update-types: ["minor", "patch"]
+  - package-ecosystem: "cargo"
+    directory: "/src-tauri"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 5
