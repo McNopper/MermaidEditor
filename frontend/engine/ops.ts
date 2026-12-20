@@ -35,6 +35,19 @@ function asClsKind(kind: string | undefined): ClsRelKind {
 
 export function applyOp(doc: MeDoc, op: MeOp): MeDoc {
   const d: MeDoc = structuredClone(doc);
+  switch (op.op) {
+    case "setPinComment": {
+      const next = d.pins.filter((p) => p.key !== op.key);
+      next.push({ key: op.key, x: op.pt.x, y: op.pt.y });
+      d.pins = next.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+      return d;
+    }
+    case "removePinComment":
+      d.pins = d.pins.filter((p) => p.key !== op.key);
+      return d;
+    default:
+      break;
+  }
   switch (d.model.kind) {
     case "flowchart":
       applyFlowchart(d, d.model, op);
@@ -60,7 +73,32 @@ export function applyOp(doc: MeDoc, op: MeOp): MeDoc {
     case "text":
       break;
   }
+  prunePins(d);
   return d;
+}
+
+/** Drop comment pins whose element no longer exists (deletes cascade their
+ *  positions); keeps the list sorted by key for deterministic output. */
+function prunePins(d: MeDoc): void {
+  if (d.pins.length === 0) return;
+  const live = new Set<string>();
+  const m = d.model;
+  if (m.kind === "sequence") {
+    for (const p of m.participants) live.add(p.id);
+  } else if (m.kind === "class" || m.kind === "er") {
+    for (const e of m.entities) live.add(e.id);
+  } else if (m.kind === "state") {
+    for (const e of m.entities) live.add(e.id);
+  } else if (m.kind === "mindmap") {
+    const walk = (n: MindmapModel["root"]): void => {
+      live.add(n.key);
+      for (const c of n.children) walk(c);
+    };
+    walk(m.root);
+  } else {
+    return; // flowchart carries its own pins; text/pie have nothing to pin
+  }
+  d.pins = d.pins.filter((p) => live.has(p.key));
 }
 
 // ---------------------------------------------------------------- flowchart

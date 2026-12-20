@@ -16,6 +16,7 @@ import type {
   MeDoc,
   MeOp,
   ParseResult,
+  PinComment,
   Pt,
 } from "./types";
 import { applyOp } from "./ops";
@@ -25,6 +26,8 @@ import { docStats } from "./ops";
 export { applyOp, docStats };
 export { detectType, tierFor, templateFor, DIAGRAM_TYPES } from "./registry";
 export { shiftPathD, pointInBox, pathEndpoints } from "./pathsurgery";
+export { routeEdge, borderAnchor, boxCenter, unionBox, shiftBox } from "./routing";
+export type { Box, RouteEnd } from "./routing";
 export { findMermaidFence } from "./mdfence";
 export { parseAstId, baseAstId, astNode, astEdge, astGroup } from "./astmap";
 export { splitLines } from "./text";
@@ -87,10 +90,29 @@ export function parseDiagram(text: string): ParseResult {
       afterFrontmatter.unshift(...initLines);
     }
 
-    // 3. Detect + parse. Positions persist as official mermaid v13 pin
-    //    syntax (`A@{ x: 40, y: 120 }`), so no editor-only directives exist.
-    const type = detectType(afterFrontmatter.join("\n"));
-    const body = maskComments(afterFrontmatter);
+    // Layout pins for families without official position syntax travel as
+    // plain mermaid comment lines (`%% me-pin key@{ x, y }`): extracted here
+    // so no family parser ever sees them, re-emitted sorted by the
+    // serializer. Last occurrence of a key wins.
+    const pins: PinComment[] = [];
+    const contentLines: string[] = [];
+    for (const line of afterFrontmatter) {
+      const pin = parsePinComment(line);
+      if (pin) {
+        const at = pins.findIndex((p) => p.key === pin.key);
+        if (at >= 0) pins[at] = pin;
+        else pins.push(pin);
+      } else {
+        contentLines.push(line);
+      }
+    }
+    pins.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+
+    // 3. Detect + parse. Flowchart positions persist as official mermaid
+    //    v13 pin syntax (`A@{ x: 40, y: 120 }`); every other visual family
+    //    persists them as the comment pins extracted above.
+    const type = detectType(contentLines.join("\n"));
+    const body = maskComments(contentLines);
 
     let model: MeDoc["model"];
     let degraded = false;
@@ -155,6 +177,7 @@ export function parseDiagram(text: string): ParseResult {
       init,
       model,
       degraded,
+      pins,
     };
     return { ok: true, doc };
   } catch (e) {
@@ -163,6 +186,25 @@ export function parseDiagram(text: string): ParseResult {
       error: { message: e instanceof Error ? e.message : String(e) },
     };
   }
+}
+
+const PIN_COMMENT_RE =
+  /^\s*%%\s*me-pin\s+([^\s@]+)@\{\s*x:\s*(-?\d+)\s*,\s*y:\s*(-?\d+)\s*\}\s*$/;
+
+/** Parse one `%% me-pin key@{ x, y }` line; null when it is not one. */
+export function parsePinComment(line: string): PinComment | null {
+  const m = PIN_COMMENT_RE.exec(line);
+  if (!m) return null;
+  return {
+    key: m[1] ?? "",
+    x: Number(m[2]),
+    y: Number(m[3]),
+  };
+}
+
+/** The canonical text form of a comment pin (deterministic). */
+export function pinCommentLine(pin: PinComment): string {
+  return `%% me-pin ${pin.key}@{ x: ${pin.x}, y: ${pin.y} }`;
 }
 
 /** Serialize the document back to editor text. Deterministic. */export function serializeDiagram(doc: MeDoc): string {
@@ -198,6 +240,8 @@ export function parseDiagram(text: string): ParseResult {
       out.push(...serializeGeneric(doc.model));
       break;
   }
+  // Comment-carried layout pins follow the body, sorted by key.
+  for (const pin of doc.pins) out.push(pinCommentLine(pin));
 
   // No unconditional trailing newline: round-trip identity holds for text
   // with or without one (file writes add it when saving).

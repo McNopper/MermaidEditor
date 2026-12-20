@@ -1086,29 +1086,25 @@ if (phase === "dragtest") {
   );
   await settle();
   await sleep(400);
-  // AC-8: edge label follows the midpoint rule. Measured as a screen delta:
-  // a 60 screen-px drag moves one edge end by 60/scale user units, so the
-  // midpoint shifts by 30/scale user units = exactly 30 screen px, at any
-  // zoom.
-  const labelBefore = await evalJs(
-    `(() => {
-      const l = window.__meCanvas.geom.edges.get("E1")?.labelEl;
-      return l ? { exists: true, left: l.getBoundingClientRect().left } : { exists: false };
-    })()`,
-  );
-  assert(labelBefore?.exists === true, "AC-8 edge label element mapped");
+  // AC-8: the edge label sits on the re-routed curve's midpoint (measured
+  // in screen px: label center vs the path's point at half its length).
+  const labelProbe = `(() => {
+    const e = window.__meCanvas.geom.edges.get("E1");
+    const l = e?.labelEl;
+    if (!l || !(e.pathEl instanceof SVGPathElement)) return null;
+    const p = e.pathEl.getPointAtLength(e.pathEl.getTotalLength() / 2);
+    const m = e.pathEl.getScreenCTM();
+    const r = l.getBoundingClientRect();
+    return { moved: p.x !== 0, labelX: r.left + r.width / 2, pathX: m.a * p.x + m.e };
+  })()`;
+  const labelBefore = await evalJs(labelProbe);
+  assert(labelBefore && labelBefore.pathX !== undefined, "AC-8 edge label element mapped");
   await dragNode("A", 60, 0);
-  const labelAfter = await evalJs(
-    `(() => {
-      const l = window.__meCanvas.geom.edges.get("E1")?.labelEl;
-      return l ? { exists: true, left: l.getBoundingClientRect().left } : { exists: false };
-    })()`,
-  );
+  const labelAfter = await evalJs(labelProbe);
   assert(
-    labelAfter?.exists === true &&
-      Math.abs(labelAfter.left - labelBefore.left - 30) <= 3,
-    "AC-8 label shifted by half the moved end (screen px)",
-    `${labelBefore.left?.toFixed(1)} -> ${labelAfter.left?.toFixed(1)} (expected +30)`,
+    labelAfter && Math.abs(labelAfter.labelX - labelAfter.pathX) <= 6,
+    "AC-8 label sits on the re-routed curve's midpoint",
+    JSON.stringify({ labelAfter }),
   );
 
   // AC-15: parallel edges both mapped (no first-match collapse).
@@ -1318,6 +1314,410 @@ if (phase === "dragtest") {
   await screenshot("31-drag-subgraph.png");
 
   console.log("DRAGTEST DONE");
+  process.exit(0);
+}
+
+if (phase === "domprobe") {
+  // Dump the rendered svg structure of every visual-tier family (tags,
+  // classes, transforms, data-ast) so drag adapters are built on facts.
+  let booted = false;
+  for (let i = 0; i < 40; i++) {
+    booted = await evalJs(
+      "!!document.querySelector('#me-canvas svg') && document.readyState === 'complete'",
+    );
+    if (booted) break;
+    await sleep(250);
+  }
+  assert(booted, "boot: canvas rendered");
+  const kinds = ["classDiagram", "stateDiagram-v2", "erDiagram", "mindmap", "sequenceDiagram"];
+  for (const kind of kinds) {
+    const label = {
+      classDiagram: "Class diagram",
+      "stateDiagram-v2": "State diagram",
+      erDiagram: "Entity relationship",
+      mindmap: "Mindmap",
+      sequenceDiagram: "Sequence diagram",
+    }[kind];
+    assert(await newDiagramViaMenu(label), `new ${label} via menu`);
+    await clickElement("#tb-fit");
+    await settle();
+    await sleep(500);
+    const outline = await evalJs(`(() => {
+      const svg = document.querySelector("#me-canvas svg");
+      const out = [];
+      const walk = (el, depth) => {
+        if (out.length > 140 || depth > 7) return;
+        const tag = el.tagName.toLowerCase();
+        if (["defs", "style", "marker", "pattern", "foreignobject"].includes(tag)) {
+          out.push("  ".repeat(depth) + tag + (el.getAttribute("class") ? "." + el.getAttribute("class") : "") + " [skipped]");
+          return;
+        }
+        const attrs = [];
+        if (el.getAttribute("class")) attrs.push("." + el.getAttribute("class"));
+        if (el.getAttribute("id")) attrs.push("#" + el.getAttribute("id"));
+        if (el.getAttribute("transform")) attrs.push("[" + el.getAttribute("transform") + "]");
+        if (el.getAttribute("data-ast")) attrs.push("ast=" + el.getAttribute("data-ast"));
+        if (el.getAttribute("data-id")) attrs.push("did=" + el.getAttribute("data-id"));
+        for (const a of ["x", "y", "x1", "y1", "x2", "y2", "width", "height", "rx", "d"]) {
+          const v = el.getAttribute(a);
+          if (v !== null && v !== "") attrs.push(a + "=" + (v.length > 40 ? v.slice(0, 40) + "…" : v));
+        }
+        const txt = tag === "text" ? " '" + (el.textContent || "").trim().slice(0, 20) + "'" : "";
+        out.push("  ".repeat(depth) + tag + attrs.join(" ") + txt);
+        for (const c of el.children) walk(c, depth + 1);
+      };
+      walk(svg, 0);
+      return out.join("\\n");
+    })()`);
+    console.log(`DOM-PROBE ${kind}\n${outline}\n`);
+  }
+  const sub = "flowchart TD\n    subgraph SG [Box]\n      M1[Inside]\n      M2[Also]\n    end\n    M1 --> N[Next]\n";
+  await evalJs(`window.__meSync.loadText(${JSON.stringify(sub)}); "loaded"`);
+  await clickElement("#tb-fit");
+  await settle();
+  await sleep(500);
+  const subOutline = await evalJs(`(() => {
+    const svg = document.querySelector("#me-canvas svg");
+    const out = [];
+    const walk = (el, depth) => {
+      if (out.length > 120 || depth > 7) return;
+      const tag = el.tagName.toLowerCase();
+      if (["defs", "style", "marker", "pattern"].includes(tag)) return;
+      const attrs = [];
+      if (el.getAttribute("class")) attrs.push("." + el.getAttribute("class"));
+      if (el.getAttribute("transform")) attrs.push("[" + el.getAttribute("transform") + "]");
+      if (el.getAttribute("data-ast")) attrs.push("ast=" + el.getAttribute("data-ast"));
+      if (el.getAttribute("data-id")) attrs.push("did=" + el.getAttribute("data-id"));
+      for (const a of ["x", "y", "width", "height", "rx"]) {
+        const v = el.getAttribute(a);
+        if (v !== null && v !== "") attrs.push(a + "=" + v);
+      }
+      out.push("  ".repeat(depth) + tag + attrs.join(" "));
+      for (const c of el.children) walk(c, depth + 1);
+    };
+    walk(svg, 0);
+    return out.join("\\n");
+  })()`);
+  console.log(`DOM-PROBE flowchart-subgraph\n${subOutline}\n`);
+  console.log("DOMPROBE DONE");
+  process.exit(0);
+}
+
+if (phase === "commentprobe") {
+  let booted = false;
+  for (let i = 0; i < 40; i++) {
+    booted = await evalJs(
+      "!!document.querySelector('#me-canvas svg') && document.readyState === 'complete'",
+    );
+    if (booted) break;
+    await sleep(250);
+  }
+  assert(booted, "boot: canvas rendered");
+  const cases = {
+    classDiagram: "classDiagram\n    class Animal {\n        +String name\n    }\n    class Dog\n    Animal <|-- Dog\n",
+    "stateDiagram-v2": "stateDiagram-v2\n    [*] --> Idle\n    Idle --> Running : start\n",
+    "erDiagram": "erDiagram\n    CUSTOMER ||--o{ ORDER : places\n",
+    "mindmap": "mindmap\n  root((Mindmap))\n    Ideas\n",
+    "sequenceDiagram": "sequenceDiagram\n    participant U as User\n    participant S as System\n    U->>S: Request\n",
+    "flowchart": "flowchart TD\n    A[Start] --> B[End]\n",
+  };
+  for (const [kind, body] of Object.entries(cases)) {
+    const text = body + "%% me-pin probe@{ x: 10, y: 20 }\n";
+    await evalJs(`window.__meSync.loadText(${JSON.stringify(text)}); "loaded"`);
+    await settle();
+    await sleep(700);
+    const r = await evalJs(`({
+      err: !document.getElementById("me-canvas-error").hidden,
+      msg: document.getElementById("me-canvas-error").textContent.slice(0, 60),
+      text: document.getElementById("me-text").value,
+    })`);
+    const kept = r.text.includes("me-pin");
+    console.log(`COMMENT-PROBE ${kind}: render=${r.err ? "ERR " + r.msg : "ok"} commentKept=${kept}`);
+    if (!kept) console.log("  text: " + JSON.stringify(r.text));
+  }
+  console.log("COMMENTPROBE DONE");
+  process.exit(0);
+}
+
+if (phase === "dragtest2") {
+  let booted = false;
+  for (let i = 0; i < 40; i++) {
+    booted = await evalJs(
+      "!!document.querySelector('#me-canvas svg') && document.readyState === 'complete'",
+    );
+    if (booted) break;
+    await sleep(250);
+  }
+  assert(booted, "boot: canvas rendered");
+
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pinOf = (text, key) =>
+    (text.match(new RegExp(`%% me-pin ${esc(key)}@\\{ x: (-?\\d+), y: (-?\\d+) \\}`)) ?? [])
+      .slice(1)
+      .map(Number);
+  const nodeTl = (key) =>
+    evalJs(`(() => {
+      const n = window.__meCanvas.geom.nodes.get(${JSON.stringify(key)});
+      const svg = window.__meCanvas.geom.svg;
+      const inv = svg.getScreenCTM().inverse();
+      const r = n.el.getBoundingClientRect();
+      const p = new DOMPoint(r.left, r.top).matrixTransform(inv);
+      return { x: p.x, y: p.y };
+    })()`);
+  const relsOf = () =>
+    evalJs("window.__meSync.doc.model.rels.map((r) => r.key + '|' + r.from + '>' + r.to)");
+  const markerTransforms = (edgeKey) =>
+    evalJs(
+      `(${JSON.stringify(edgeKey)}) ? (window.__meCanvas.geom.edges.get(${JSON.stringify(edgeKey)})?.markers ?? []).map((m) => m.el.getAttribute("transform") ?? "") : []`,
+    );
+  const clusterBox = () =>
+    evalJs(`(() => {
+      const rect = document.querySelector("#me-canvas svg g.cluster > rect");
+      const svg = document.querySelector("#me-canvas svg");
+      const inv = svg.getScreenCTM().inverse();
+      const r = rect.getBoundingClientRect();
+      const a = new DOMPoint(r.left, r.top).matrixTransform(inv);
+      const b = new DOMPoint(r.right, r.bottom).matrixTransform(inv);
+      return { x: a.x, y: a.y, w: b.x - a.x, h: b.y - a.y };
+    })()`);
+  const nodeBoxRoot = (key) =>
+    evalJs(`(() => {
+      const n = window.__meCanvas.geom.nodes.get(${JSON.stringify(key)});
+      return n ? { ...n.bbox } : null;
+    })()`);
+  const contains = (outer, inner, slack = 1) =>
+    inner.x >= outer.x - slack &&
+    inner.y >= outer.y - slack &&
+    inner.x + inner.w <= outer.x + outer.w + slack &&
+    inner.y + inner.h <= outer.y + outer.h + slack;
+
+  // ---- class: drag an entity, its relation re-routes (path + arrowhead),
+  // the position persists as a comment pin and survives a reload.
+  assert(await newDiagramViaMenu("Class diagram"), "class via menu");
+  await clickElement("#tb-fit");
+  await settle();
+  await sleep(400);
+  const clsRels = await relsOf();
+  const clsRel = (clsRels.find((r) => r.includes("|Animal>Dog")) ?? "").split("|")[0];
+  const clsMid = await dragNode("Dog", 120, 80, {
+    steps: 10,
+    atStep: 6,
+    probe: () => endpointsInside(clsRel, "Dog"),
+  });
+  assert(clsMid && clsMid.lastIn, "class: relation follows the dragged entity live", JSON.stringify(clsMid));
+  const clsText = await textOf();
+  assert(pinOf(clsText, "Dog").length === 2, "class: comment pin written", clsText.split("\n").filter((l) => l.includes("me-pin")).join(" | "));
+  const clsAfter = await endpointsInside(clsRel, "Dog");
+  assert(clsAfter && clsAfter.lastIn, "class: relation anchored after commit", JSON.stringify(clsAfter));
+  const clsMarkers = await markerTransforms(clsRel);
+  assert(clsMarkers.length >= 1 && clsMarkers.every((t) => t.length > 0), "class: arrowhead moved with the route", JSON.stringify(clsMarkers));
+  const clsPin = pinOf(clsText, "Dog");
+  await evalJs(`window.__meSync.loadText(${JSON.stringify(clsText)}); "loaded"`);
+  await settle();
+  await sleep(500);
+  const clsTl = await nodeTl("Dog");
+  assert(
+    Math.abs(clsTl.x - clsPin[0]) <= 2 && Math.abs(clsTl.y - clsPin[1]) <= 2,
+    "class: reload restores the pinned position",
+    JSON.stringify({ tl: clsTl, pin: clsPin }),
+  );
+  const clsReload = await endpointsInside(clsRel, "Dog");
+  assert(clsReload && clsReload.lastIn, "class: relation anchored after reload", JSON.stringify(clsReload));
+  await screenshot("40-drag-class.png");
+
+  // ---- state: transitions follow; the [*] ends stay put.
+  assert(await newDiagramViaMenu("State diagram"), "state via menu");
+  await clickElement("#tb-fit");
+  await settle();
+  await sleep(400);
+  const stRels = await relsOf();
+  const toRunning = stRels.find((r) => r.endsWith(">Running"));
+  const fromRunning = stRels.find((r) => r.includes("Running>"));
+  const stMid = await dragNode("Running", 100, 60, {
+    steps: 10,
+    atStep: 6,
+    probe: () => endpointsInside(toRunning.split("|")[0], "Running"),
+  });
+  assert(stMid && stMid.lastIn, "state: incoming transition follows live", JSON.stringify(stMid));
+  const stIn = await endpointsInside(toRunning.split("|")[0], "Running");
+  const stOut = await endpointsInside(fromRunning.split("|")[0], "Running");
+  assert(stIn && stIn.lastIn, "state: incoming transition anchored", JSON.stringify(stIn));
+  assert(stOut && stOut.firstIn, "state: outgoing transition anchored", JSON.stringify(stOut));
+  const stText = await textOf();
+  assert(pinOf(stText, "Running").length === 2, "state: comment pin written");
+  await screenshot("41-drag-state.png");
+
+  // ---- ER: relationship, both cardinality markers and the label follow.
+  assert(await newDiagramViaMenu("Entity relationship"), "er via menu");
+  await clickElement("#tb-fit");
+  await settle();
+  await sleep(400);
+  const erRels = await relsOf();
+  const erRel = (erRels[0] ?? "").split("|")[0];
+  const erMid = await dragNode("ORDER", 120, 60, {
+    steps: 10,
+    atStep: 6,
+    probe: () => endpointsInside(erRel, "ORDER"),
+  });
+  assert(erMid && erMid.lastIn, "er: relationship follows live", JSON.stringify(erMid));
+  const erAfter = await endpointsInside(erRel, "ORDER");
+  assert(erAfter && erAfter.lastIn, "er: relationship anchored", JSON.stringify(erAfter));
+  const erMarkers = await markerTransforms(erRel);
+  assert(erMarkers.length >= 2 && erMarkers.every((t) => t.length > 0), "er: cardinality markers moved", JSON.stringify(erMarkers));
+  assert(pinOf(await textOf(), "ORDER").length === 2, "er: comment pin written");
+  await screenshot("42-drag-er.png");
+
+  // ---- mindmap: a child's branch follows; dragging a parent re-routes
+  // every child branch from its new position.
+  assert(await newDiagramViaMenu("Mindmap"), "mindmap via menu");
+  await clickElement("#tb-fit");
+  await settle();
+  await sleep(400);
+  const mmKeys = await evalJs(`(() => {
+    const out = {};
+    const walk = (n) => { out[n.text] = n.key; for (const c of n.children) walk(c); };
+    walk(window.__meSync.doc.model.root);
+    return out;
+  })()`);
+  const firstKey = mmKeys["First idea"];
+  const ideasKey = mmKeys["Ideas"];
+  assert(firstKey && ideasKey, "mindmap: node keys resolved", JSON.stringify(mmKeys));
+  await dragNode(firstKey, 40, 80);
+  const mmEdge = `edge:n:${firstKey}`;
+  const mmAfter = await endpointsInside(mmEdge, firstKey);
+  assert(mmAfter && mmAfter.lastIn, "mindmap: branch anchored at the dragged child", JSON.stringify(mmAfter));
+  assert(pinOf(await textOf(), firstKey).length === 2, "mindmap: comment pin written");
+  await dragNode(ideasKey, 0, -60);
+  const secondKey = mmKeys["Second idea"];
+  const mmA = await endpointsInside(`edge:n:${ideasKey}`, ideasKey);
+  const mmB = await endpointsInside(`edge:n:${firstKey}`, ideasKey);
+  const mmC = await endpointsInside(`edge:n:${secondKey}`, ideasKey);
+  assert(mmA && mmA.lastIn && mmB && mmB.firstIn && mmC && mmC.firstIn, "mindmap: parent drag re-routes all child branches", JSON.stringify({ mmA, mmB, mmC }));
+  await screenshot("43-drag-mindmap.png");
+
+  // ---- sequence: a participant drags horizontally; lifeline, message
+  // ends, arrowheads and notes follow; the column persists.
+  assert(await newDiagramViaMenu("Sequence diagram"), "sequence via menu");
+  await clickElement("#tb-fit");
+  await settle();
+  await sleep(400);
+  const seqBefore = await evalJs(`(() => {
+    const g = document.querySelector('#me-canvas svg g.message[data-ast="m:U>S"]');
+    const line = g.querySelector("line");
+    const note = document.querySelector('#me-canvas svg g.note-over rect, #me-canvas svg [data-id^="note:"] rect');
+    return { x2: Number(line.getAttribute("x2")), noteW: note ? Number(note.getAttribute("width")) : null };
+  })()`);
+  const scaleSeq = await evalJs("window.__meCanvas.geom.svg.getScreenCTM().a");
+  const seqMidProbe = await dragNode("S", 120, 0, {
+    steps: 10,
+    atStep: 6,
+    probe: () =>
+      evalJs(`(() => {
+        const g = document.querySelector('#me-canvas svg g.message[data-ast="m:U>S"]');
+        return { x2: Number(g.querySelector("line").getAttribute("x2")) };
+      })()`),
+  });
+  assert(
+    seqMidProbe && Math.abs(seqMidProbe.x2 - (seqBefore.x2 + (120 * 0.6) / scaleSeq)) <= 3,
+    "sequence: message end follows the dragged participant live",
+    JSON.stringify({ seqBefore, seqMidProbe, scaleSeq }),
+  );
+  const seqAfter = await evalJs(`(() => {
+    const g = document.querySelector('#me-canvas svg g.message[data-ast="m:U>S"]');
+    const line = g.querySelector("line");
+    const note = document.querySelector('#me-canvas svg g.note-over rect, #me-canvas svg [data-id^="note:"] rect');
+    return { x2: Number(line.getAttribute("x2")), noteW: note ? Number(note.getAttribute("width")) : null };
+  })()`);
+  assert(
+    Math.abs(seqAfter.x2 - (seqBefore.x2 + 120 / scaleSeq)) <= 3,
+    "sequence: message end anchored after commit",
+    JSON.stringify({ seqBefore, seqAfter }),
+  );
+  assert(
+    seqAfter.noteW !== null && seqAfter.noteW > seqBefore.noteW,
+    "sequence: note over the participant stretched",
+    JSON.stringify({ seqBefore, seqAfter }),
+  );
+  const seqText = await textOf();
+  assert(pinOf(seqText, "S").length === 2, "sequence: comment pin written", seqText.split("\n").filter((l) => l.includes("me-pin")).join(" | "));
+  await screenshot("44-drag-sequence.png");
+
+  // ---- subgraph border follows a dragged member.
+  const sub = "flowchart TD\n    subgraph SG [Box]\n      M1[Inside]\n      M2[Also]\n    end\n    M1 --> N[Next]\n";
+  await evalJs(`window.__meSync.loadText(${JSON.stringify(sub)}); "loaded"`);
+  await settle();
+  await clickElement("#tb-fit");
+  await settle();
+  await sleep(400);
+  const clusterBefore = await clusterBox();
+  const clusterMid = await dragNode("M1", -180, 140, {
+    steps: 10,
+    atStep: 8,
+    probe: async () => ({ c: await clusterBox(), m: await nodeBoxRoot("M1") }),
+  });
+  assert(
+    clusterMid && contains(clusterMid.c, { x: clusterMid.m.x - (180 * 0.8) / (await evalJs("window.__meCanvas.geom.svg.getScreenCTM().a")), y: clusterMid.m.y + (140 * 0.8) / (await evalJs("window.__meCanvas.geom.svg.getScreenCTM().a")), w: clusterMid.m.w, h: clusterMid.m.h }, 2),
+    "cluster: border grows around the dragged member live",
+    JSON.stringify(clusterMid),
+  );
+  const clusterAfter = await clusterBox();
+  assert(
+    clusterAfter.w > clusterBefore.w || clusterAfter.x < clusterBefore.x,
+    "cluster: border follows the member after commit",
+    JSON.stringify({ clusterBefore, clusterAfter }),
+  );
+  const m1Box = await nodeBoxRoot("M1");
+  const m2Box = await nodeBoxRoot("M2");
+  assert(contains(clusterAfter, m1Box, 1) && contains(clusterAfter, m2Box, 1), "cluster: contains every member", JSON.stringify({ clusterAfter, m1Box, m2Box }));
+  await screenshot("45-cluster-follow.png");
+
+  // ---- group drag: the whole subgraph travels with its members, one
+  // undo step.
+  await evalJs(`window.__meSync.loadText(${JSON.stringify(sub)}); "loaded"`);
+  await settle();
+  await clickElement("#tb-fit");
+  await settle();
+  await sleep(400);
+  const groupHit = await evalJs(`(() => {
+    const c = window.__meCanvas;
+    const entry = [...c.hitInfo.entries()].find(([, i]) => i.kind === "group");
+    if (!entry) return null;
+    const r = entry[0].getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + 6 };
+  })()`);
+  assert(groupHit, "group: cluster hit rect found");
+  const clusterBase0 = await clusterBox();
+  await send("Input.dispatchMouseEvent", { type: "mousePressed", x: groupHit.x, y: groupHit.y, button: "left", clickCount: 1 });
+  for (let i = 1; i <= 8; i++) {
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: groupHit.x + (60 * i) / 8, y: groupHit.y + (90 * i) / 8, button: "left" });
+    await sleep(14);
+  }
+  await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: groupHit.x + 60, y: groupHit.y + 90, button: "left", clickCount: 1 });
+  await settle();
+  await sleep(400);
+  const groupText = await textOf();
+  assert(/M1@\{\s*x:/.test(groupText) && /M2@\{\s*x:/.test(groupText), "group: every member pinned", groupText.split("\n").filter((l) => l.includes("@{")).join(" | "));
+  const clusterMoved = await clusterBox();
+  const m1Moved = await nodeBoxRoot("M1");
+  const m2Moved = await nodeBoxRoot("M2");
+  assert(
+    clusterMoved.x > clusterBase0.x + 20 &&
+      contains(clusterMoved, m1Moved, 1) &&
+      contains(clusterMoved, m2Moved, 1),
+    "group: border travelled with the members",
+    JSON.stringify({ clusterBase0, clusterMoved, m1Moved }),
+  );
+  const undoAvailable = await evalJs("typeof window.__meSync.undo === 'function'");
+  if (undoAvailable) {
+    await evalJs("window.__meSync.undo(); 'undone'");
+    await settle();
+    await sleep(400);
+    const undone = await textOf();
+    assert(!/M1@\{/.test(undone) && !/M2@\{/.test(undone), "group: one undo reverts the whole drag", undone.split("\n").filter((l) => l.includes("@{")).join(" | "));
+  }
+  await screenshot("46-group-drag.png");
+
+  console.log("DRAGTEST2 DONE");
   process.exit(0);
 }
 

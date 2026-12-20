@@ -59,6 +59,7 @@ export class Sync {
     this.canvas = new Canvas({
       onSelect: (sel) => this.selectionChanged(sel),
       onOp: (op) => this.canvasOp(op),
+      onOps: (ops) => this.canvasOps(ops),
       onConnect: (from, to) => this.connect(from, to),
       onRendered: (info) => {
         // By-design guarantee: a VISUAL edit must never leave the app in an

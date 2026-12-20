@@ -86,22 +86,48 @@ tests). No ticket store.
 - [x] Cancelled drag commits nothing and leaves no DOM drift; live
       selection rect and connect-source marker no longer double-count the
       pin offset (`bbox` is pin-inclusive)
-- [x] Proven: new `tools/ui-run.mjs dragtest` — 24/24 checks with real CDP
+- [x] Proven: new `tools/ui-run.mjs dragtest` — 30/30 checks with real CDP
       pointer input (live follow mid-drag, commit, re-drag, self-loop,
       label, parallel, both-ends-pinned, cancel, ghost sync, overlay
-      alignment, mapping completeness); phase1/phase3/deltest green;
-      renderall 38/38; full gate PASS
+      alignment, mapping completeness, subgraph member); phase1/phase3/
+      deltest green; renderall 38/38; full gate PASS
+
+## v0.1.3 — drag everywhere, real routing
+
+- [x] Drag for class/state/ER entities, mindmap nodes and sequence
+      participants (horizontal); positions persist as comment lines
+      `%% me-pin key@{ x, y }` (engine: `MeDoc.pins`, extracted at parse,
+      re-emitted sorted, pruned with deletes; `setPinComment` op)
+- [x] Edge routing to moved nodes (`engine/routing.ts` + `editor/edges.ts`):
+      border anchors along the center line, mermaid-style cubics, lane
+      offsets for parallel edges; arrowhead/cardinality markers translate +
+      rotate; labels on the curve midpoint — flowchart, class, state, ER,
+      mindmap. Untouched edges keep mermaid's own route
+- [x] Sequence participant drags move lifeline dependents (message ends,
+      labels, arrowheads, sequence numbers; notes stretch/slide) live and
+      after reload
+- [x] Subgraph borders follow members; a fully moved subgraph travels;
+      dragging a subgraph moves all members as one undo step
+- [x] Adapter mapping holes closed: class/state/ER relations and mindmap
+      branches mapped per DOM occurrence; labels matched by `data-id` or
+      zipped against the labelled edges
+- [x] Proven: `tools/ui-run.mjs dragtest2` (class, state, ER, mindmap,
+      sequence, cluster follow, group drag incl. reload and undo);
+      dragtest 30/30; full UI battery green; gate PASS (194 engine tests)
 
 ## v0.2 — layout quality
 
 - [ ] Validated diagram fixture corpus (`testdata/diagrams/`, one file per
       mermaid 13 family, render-checked) wired into the gate
 - [ ] Pin-aware layout plugin implementing mermaid 13's `LayoutEngine`
-      contract (`supports: ['pin']`): hand pinned nodes' centers + routes to
-      mermaid so edges route *properly* around manual positions
-- [ ] Group-relative pins (spec-conform `tala.pins` semantics)
-- [ ] Drag for state/class/ER entities and mindmap nodes
-- [ ] Subgraph geometry follows moved members (or movable groups)
+      contract (`supports: ['pin']`) — the post-render router covers the
+      visual result; the plugin would let mermaid's own layout account
+      for pins (edge-to-edge avoidance, label collision)
+- [ ] Group-relative pins (spec-conform `tala.pins` semantics) — absolute
+      pins plus subgraph drag cover the use case; relative semantics open
+- [x] Drag for state/class/ER entities and mindmap nodes (v0.1.3, plus
+      sequence participants)
+- [x] Subgraph geometry follows moved members; movable groups (v0.1.3)
 - [ ] Undo for text-pane edits that interleave with visual ops
 - [ ] Align/distribute tools; grid snap
 

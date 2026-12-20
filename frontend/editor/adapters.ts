@@ -94,13 +94,15 @@ export function mapEntities(doc: MeDoc, svg: SVGSVGElement): EntityMap {
   // parallel instance maps to its own path (first-match-by-pair would
   // collapse them and silently drop the extras from drag/hit mapping).
   const edgeQueues = new Map<string, string[]>();
+  const queueEdge = (pair: string, id: string): void => {
+    const q = edgeQueues.get(pair) ?? [];
+    q.push(id);
+    edgeQueues.set(pair, q);
+  };
   if (doc.model.kind === "flowchart") {
-    for (const e of doc.model.edges) {
-      const k = `${e.from}>${e.to}`;
-      const q = edgeQueues.get(k) ?? [];
-      q.push(e.id);
-      edgeQueues.set(k, q);
-    }
+    for (const e of doc.model.edges) queueEdge(`${e.from}>${e.to}`, e.id);
+  } else if (doc.model.kind === "class" || doc.model.kind === "state" || doc.model.kind === "er") {
+    for (const r of doc.model.rels) queueEdge(`${r.from}>${r.to}`, r.key);
   }
 
   for (const el of tagged) {
@@ -170,14 +172,7 @@ export function mapEntities(doc: MeDoc, svg: SVGSVGElement): EntityMap {
         const host = nearest(el, (e) => isG(e) && /classGroup/i.test(e.getAttribute("class") ?? "")) ?? nearest(el, isG);
         if (host) map.nodes.set(ast.name, host as SVGGElement);
       } else if (ast.kind === "e") {
-        const [from, to] = ast.name.split(">");
-        const rel = m.rels.find((r) => r.from === from && r.to === to);
-        if (rel) {
-          const path = nearest(el, (e) => e.tagName.toLowerCase() === "path");
-          if (path && !edgeMatches.has(rel.key)) {
-            edgeMatches.set(rel.key, { path: path as SVGPathElement, label: null });
-          }
-        }
+        mapRoutedEdge(el, ast.name, edgeQueues, edgeMatches);
       }
     } else if (doc.model.kind === "state") {
       const m = doc.model;
@@ -185,22 +180,41 @@ export function mapEntities(doc: MeDoc, svg: SVGSVGElement): EntityMap {
         const host = nearest(el, (e) => isG(e) && /stateGroup/i.test(e.getAttribute("class") ?? "")) ?? nearest(el, isG);
         if (host) map.nodes.set(ast.name, host as SVGGElement);
       } else if (ast.kind === "e") {
-        const [from, to] = ast.name.split(">");
-        const rel = m.rels.find((r) => r.from === from && r.to === to);
-        if (rel) {
-          const path = nearest(el, (e) => e.tagName.toLowerCase() === "path");
-          if (path && !edgeMatches.has(rel.key)) {
-            edgeMatches.set(rel.key, { path: path as SVGPathElement, label: null });
-          }
-        }
+        mapRoutedEdge(el, ast.name, edgeQueues, edgeMatches);
       }
     } else if (doc.model.kind === "er") {
       const m = doc.model;
       if (ast.kind === "n" && m.entities.some((e) => e.id === ast.name)) {
         const host = nearest(el, (e) => isG(e) && /entity/i.test(e.getAttribute("class") ?? "")) ?? nearest(el, isG);
         if (host) map.nodes.set(ast.name, host as SVGGElement);
+      } else if (ast.kind === "e") {
+        mapRoutedEdge(el, ast.name, edgeQueues, edgeMatches);
       }
     }
+  }
+
+  // Mindmap branches: `path.edge[data-id="edge:n:<child text>"]` from the
+  // parent to the child. Mermaid keys them by node TEXT, the model by
+  // position keys (m0.1 ...): match by text first, else consume the
+  // rendered paths in tree order.
+  if (doc.model.kind === "mindmap") {
+    const paths = [...svg.querySelectorAll("g.mindmap-edges > path.edge")] as SVGPathElement[];
+    let cursor = 0;
+    const byText = new Map(paths.map((p) => [p.getAttribute("data-id") ?? "", p]));
+    const walk = (n: { key: string; text: string; children: unknown[] }): void => {
+      for (const c of n.children as { key: string; text: string; children: unknown[] }[]) {
+        const key = `edge:n:${c.key}`;
+        const direct = byText.get(`edge:n:${c.text}`);
+        const path = direct ?? paths[cursor] ?? null;
+        if (direct) byText.delete(`edge:n:${c.text}`);
+        else cursor += 1;
+        if (path && !edgeMatches.has(key)) {
+          edgeMatches.set(key, { path, label: null });
+        }
+        walk(c);
+      }
+    };
+    walk(doc.model.root);
   }
 
   // Fill gaps with label-text fallbacks (skip flowchart: data-ast is complete
@@ -260,20 +274,53 @@ export function mapEntities(doc: MeDoc, svg: SVGSVGElement): EntityMap {
     }
   }
 
-  // Edge labels zip in document order when the counts line up.
+  // Edge labels: match by data-id where mermaid provides one, else zip the
+  // LABELLED model edges in document order with the rendered label groups
+  // (mermaid renders a group only for labeled edges in most families).
   map.edgeOrder = [...edgeMatches.keys()];
-  if (
-    doc.model.kind === "flowchart" &&
-    map.edgeOrder.length === doc.model.edges.length
-  ) {
-    const labels = svg.querySelectorAll("g.edgeLabels > g.edgeLabel, g.edgeLabel");
-    if (labels.length === doc.model.edges.length) {
-      doc.model.edges.forEach((edge, i) => {
-        const entry = edgeMatches.get(edge.id);
-        if (entry) entry.label = (labels[i] as SVGGElement) ?? null;
+  const labelsOf = (key: string): string | null | undefined => {
+    const m = doc.model;
+    if (m.kind === "flowchart") return m.edges.find((e) => e.id === key)?.label;
+    if (m.kind === "class" || m.kind === "state" || m.kind === "er")
+      return m.rels.find((r) => r.key === key)?.label;
+    return undefined;
+  };
+  if (labelsOf(map.edgeOrder[0] ?? "") !== undefined) {
+    const labels = [...svg.querySelectorAll("g.edgeLabels > g.edgeLabel, g.edgeLabel")] as SVGGElement[];
+    const byId = new Map(labels.map((l) => [l.getAttribute("data-id") ?? "", l]));
+    const rest: string[] = [];
+    for (const key of map.edgeOrder) {
+      const direct = byId.get(key);
+      if (direct) {
+        const entry = edgeMatches.get(key);
+        if (entry) entry.label = direct;
+      } else {
+        rest.push(key);
+      }
+    }
+    const labeled = rest.filter((key) => labelsOf(key) !== null && labelsOf(key) !== undefined);
+    const free = labels.filter((l) => !map.edgeOrder.includes(l.getAttribute("data-id") ?? ""));
+    if (labeled.length === free.length) {
+      labeled.forEach((key, i) => {
+        const entry = edgeMatches.get(key);
+        if (entry) entry.label = free[i] ?? null;
       });
     }
   }
   map.edges = edgeMatches;
   return map;
+}
+
+/** Map one data-ast edge occurrence to the next queued model edge: the
+ *  edge's own path (never its arrowhead sibling `path.marker`). */
+function mapRoutedEdge(
+  el: Element,
+  pair: string,
+  queues: Map<string, string[]>,
+  out: Map<string, EdgeElements>,
+): void {
+  const id = queues.get(pair)?.shift();
+  if (!id || out.has(id)) return;
+  const path = el.querySelector(":scope > path:not(.marker)");
+  if (path) out.set(id, { path: path as SVGPathElement, label: null });
 }

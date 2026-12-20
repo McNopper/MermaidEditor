@@ -329,6 +329,19 @@ export interface MeDoc {
   model: DiagramModel;
   /** True when some constructs were kept verbatim (limited canvas ops). */
   degraded: boolean;
+  /** Layout pins for families without official position syntax (sequence,
+   *  class, state, ER, mindmap): plain mermaid comment lines
+   *  `%% me-pin key@{ x, y }` in svg user units, element top-left. Flowchart
+   *  uses the official `A@{ x, y }` pin on its nodes instead. Kept sorted by
+   *  key so serialization is deterministic. */
+  pins: PinComment[];
+}
+
+/** One comment-carried layout pin (see MeDoc.pins). */
+export interface PinComment {
+  key: string;
+  x: number;
+  y: number;
 }
 
 export interface ParseError {
@@ -346,6 +359,10 @@ export type MeOp =
   | { op: "rename"; key: string; label: string }
   | { op: "movePin"; key: string; pt: Pt }
   | { op: "unpin"; key: string }
+  /** Comment-carried layout pin for families without official pin syntax
+   *  (sequence participants, class/state/ER entities, mindmap nodes). */
+  | { op: "setPinComment"; key: string; pt: Pt }
+  | { op: "removePinComment"; key: string }
   | {
       op: "addNode";
       label?: string;

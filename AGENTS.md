@@ -48,6 +48,12 @@ exposes are experimental and may change in any release.
 - **TypeScript:** strict; `tsc --noEmit` and ESLint clean are part of the gate.
 - **Engine purity:** never import DOM or Tauri types into `frontend/engine/`.
 - **Serialization is deterministic** — same model in, same text out, always.
+- **Layout pins stay in the text**: flowchart nodes use the official
+  `A@{ x, y }` syntax; every other visual family uses plain mermaid comment
+  lines (`%% me-pin key@{ x, y }`, `MeDoc.pins`). Never add editor-only
+  directives — mermaid must keep rendering the text as-is.
+- **Edge routing is pure math** (`frontend/engine/routing.ts`, tested);
+  `frontend/editor/edges.ts` only applies routes to the DOM.
 - **Templates are render-tested**: a New-diagram template that mermaid 13
   rejects fails the gate in `tests/templates.test.mjs`. Fix the keyword
   there, never in front of the user.

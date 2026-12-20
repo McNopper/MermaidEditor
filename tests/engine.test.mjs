@@ -13,6 +13,7 @@ import {
 } from "../.gate/engine.mjs";
 import { findMermaidFence } from "../.gate/engine.mjs";
 import { parseAstId } from "../.gate/engine.mjs";
+import { routeEdge, borderAnchor, unionBox } from "../.gate/engine.mjs";
 
 function stable(text) {
   const p1 = parseDiagram(text);
@@ -367,6 +368,137 @@ test("shiftPathD keeps self-loops congruent (both anchors ride one node)", () =>
   // distinct point objects: shifting only the end must not move the start
   const half = shiftPathD(d, { end: { x: 7, y: 9 } });
   assert.equal(half, "M60 120C20 120 27 169 67 169");
+});
+
+// ------------------------------------------------------------- routing
+
+test("borderAnchor sits on the box border facing the other node", () => {
+  const box = { x: 100, y: 100, w: 60, h: 40 };
+  // from the right: right border, vertically centered
+  const right = borderAnchor({ x: 400, y: 120 }, box);
+  assert.ok(Math.abs(right.x - 160) < 1e-9 && Math.abs(right.y - 120) < 1e-9);
+  // from below: bottom border, horizontally centered
+  const below = borderAnchor({ x: 130, y: 400 }, box);
+  assert.ok(Math.abs(below.x - 130) < 1e-9 && Math.abs(below.y - 140) < 1e-9);
+  // diagonal from the lower right: enters through the RIGHT border (x=160),
+  // not the bottom line extended beyond the box
+  const diag = borderAnchor({ x: 300, y: 200 }, box);
+  assert.ok(Math.abs(diag.x - 160) < 1e-9, `diag.x ${diag.x}`);
+  const expectedY = 200 + (120 - 200) * ((300 - 160) / (300 - 130));
+  assert.ok(Math.abs(diag.y - expectedY) < 1e-9, `diag.y ${diag.y} vs ${expectedY}`);
+  // from the upper left diagonal: enters through the TOP border
+  const diag2 = borderAnchor({ x: 0, y: 0 }, box);
+  assert.ok(Math.abs(diag2.y - 100) < 1e-9);
+  // pad expands the box
+  const padded = borderAnchor({ x: 400, y: 120 }, box, 5);
+  assert.ok(Math.abs(padded.x - 165) < 1e-9);
+});
+
+test("routeEdge: horizontal and vertical cubics, midpoint, lanes", () => {
+  const a = { x: 0, y: 0, w: 50, h: 30 };
+  const b = { x: 200, y: 0, w: 50, h: 30 };
+  const r = routeEdge(a, b);
+  assert.ok(r);
+  assert.equal(r.d, "M50 15C125 15 125 15 200 15");
+  assert.deepEqual(r.mid, { x: 125, y: 15 });
+  assert.deepEqual(r.end.dir, { x: 1, y: 0 });
+  const v = routeEdge({ x: 0, y: 0, w: 40, h: 20 }, { x: 0, y: 200, w: 40, h: 20 });
+  assert.ok(v);
+  assert.equal(v.d, "M20 20C20 110 20 110 20 200");
+  assert.deepEqual(v.end.dir, { x: 0, y: 1 });
+  // a lane shifts both anchors perpendicular to the route (+lane = +y for
+  // a left-to-right route)
+  const lane = routeEdge(a, b, { lane: 1, laneGap: 10 });
+  assert.ok(lane);
+  assert.equal(lane.d, "M50 25C125 25 125 25 200 25");
+  const laneNeg = routeEdge(a, b, { lane: -2, laneGap: 10 });
+  assert.ok(laneNeg);
+  assert.equal(laneNeg.start.pt.y, -5);
+  // fixed point ends keep their anchor
+  const toPt = routeEdge(a, { x: 200, y: 90 });
+  assert.ok(toPt);
+  assert.deepEqual(toPt.end.pt, { x: 200, y: 90 });
+  // degenerate: same center twice
+  assert.equal(routeEdge(a, { x: 25, y: 15 }), null);
+});
+
+test("unionBox merges boxes", () => {
+  assert.deepEqual(
+    unionBox({ x: 0, y: 0, w: 10, h: 10 }, { x: 5, y: 20, w: 10, h: 5 }),
+    { x: 0, y: 0, w: 15, h: 25 },
+  );
+});
+
+// ------------------------------------------------------- comment pins
+//
+// Families without official position syntax carry layout pins as plain
+// mermaid comment lines; mermaid ignores comments in every family.
+
+test("comment pins round-trip in every visual family and stay sorted", () => {
+  const bodies = {
+    class: "classDiagram\nclass A\nclass B\nA <|-- B",
+    state: "stateDiagram-v2\n[*] --> A\nA --> B : go",
+    er: "erDiagram\nA ||--o{ B : r",
+    mindmap: "mindmap\n  root((R))\n    Ideas",
+    sequence: "sequenceDiagram\nparticipant A\nparticipant B\nA->>B: hi",
+  };
+  for (const [kind, body] of Object.entries(bodies)) {
+    const text = `${body}\n%% me-pin B@{ x: 300, y: 40 }\n%% me-pin A@{ x: 10, y: 20 }`;
+    const doc = stable(text);
+    assert.equal(doc.model.kind, kind);
+    assert.deepEqual(
+      doc.pins,
+      [
+        { key: "A", x: 10, y: 20 },
+        { key: "B", x: 300, y: 40 },
+      ],
+      `${kind}: pins parsed and sorted`,
+    );
+    // last occurrence of a key wins
+    const again = parseDiagram(`${body}\n%% me-pin A@{ x: 1, y: 1 }\n%% me-pin A@{ x: 2, y: 2 }`);
+    assert.deepEqual(again.doc.pins, [{ key: "A", x: 2, y: 2 }]);
+  }
+});
+
+test("setPinComment upserts and deleting an element drops its pin", () => {
+  const doc = parseDiagram("classDiagram\nclass A\nclass B\nA --> B").doc;
+  const p1 = applyOp(doc, { op: "setPinComment", key: "A", pt: { x: 5, y: 6 } });
+  const p2 = applyOp(p1, { op: "setPinComment", key: "B", pt: { x: 7, y: 8 } });
+  const p3 = applyOp(p2, { op: "setPinComment", key: "A", pt: { x: 9, y: 9 } });
+  assert.deepEqual(
+    p3.pins,
+    [
+      { key: "A", x: 9, y: 9 },
+      { key: "B", x: 7, y: 8 },
+    ],
+  );
+  stable(serializeDiagram(p3));
+  // deleting B cascades its pin; A's stays
+  const rel = p3.model.rels[0];
+  const p4 = applyOp(p3, { op: "delete", key: rel.key });
+  const p5 = applyOp(p4, { op: "delete", key: "B" });
+  assert.deepEqual(p5.pins, [{ key: "A", x: 9, y: 9 }]);
+  // removing the pin explicitly works too
+  const p6 = applyOp(p5, { op: "removePinComment", key: "A" });
+  assert.deepEqual(p6.pins, []);
+  assert.equal(serializeDiagram(p6).includes("me-pin"), false);
+});
+
+test("mindmap pins prune with subtree deletes; sequence pins with participants", () => {
+  const mm = parseDiagram("mindmap\n  root((R))\n    Ideas\n      Deep").doc;
+  const deepKey = mm.model.root.children[0].children[0].key;
+  const ideasKey = mm.model.root.children[0].key;
+  const pinned = applyOp(
+    applyOp(mm, { op: "setPinComment", key: ideasKey, pt: { x: 1, y: 1 } }),
+    { op: "setPinComment", key: deepKey, pt: { x: 2, y: 2 } },
+  );
+  const cut = applyOp(pinned, { op: "delete", key: ideasKey });
+  assert.equal(cut.pins.length, 0, "deleting a subtree drops its pins");
+
+  const sq = parseDiagram("sequenceDiagram\nparticipant A\nparticipant B\nA->>B: hi").doc;
+  const sp = applyOp(sq, { op: "setPinComment", key: "B", pt: { x: 3, y: 3 } });
+  const gone = applyOp(sp, { op: "delete", key: "B" });
+  assert.equal(gone.pins.length, 0, "deleting a participant drops its pin");
 });
 
 test("pointInBox with slack", () => {

@@ -29,11 +29,19 @@ structured model behind the canvas:
   for sequence, entities for ER, …)
 - **Connect** tool: click source, then target — creates edges, messages,
   relations or transitions per diagram family
-- **Drag** flowchart nodes freely — the node follows the pointer live and
-  **connected arrows follow the drag** (endpoints re-anchor, edge labels
-  ride along; self-loops and parallel edges included). Positions persist as
-  **official mermaid v13 pin syntax** (`A@{ x: 40, y: 120 }`), so the file
-  stays portable.
+- **Drag** elements freely in every visual family — flowchart and
+  subgraph members, class/state/ER entities, mindmap nodes, sequence
+  participants (horizontal). The element follows the pointer live and
+  **connected arrows follow the drag**: edges to moved elements are
+  re-routed (border anchors, mermaid-style curves, lane offsets for
+  parallel edges), arrowheads and cardinality markers rotate with their
+  anchor, edge labels ride along, sequence lifelines take their messages
+  and notes with them. Positions persist in the file — flowchart as
+  **official mermaid v13 pin syntax** (`A@{ x: 40, y: 120 }`), every other
+  family as plain mermaid comment lines (`%% me-pin Dog@{ x: 300, y: 40 }`)
+  that mermaid ignores and other tools just see as comments.
+- **Subgraphs** grow around dragged members and travel when all their
+  members move; dragging a subgraph moves all its members (one undo step).
 - **Rename** by double-click; **delete** with the Del key (deleting a node
   removes its edges)
 - A properties panel edits labels, shapes, arrowheads, cardinalities,
@@ -83,7 +91,8 @@ npm run gate       # the verification gate (see below)
 The gate runs, in order: frontend build (which also regenerates the About
 credits) · `tsc --noEmit` · ESLint · the headless engine test suite (188
 tests: parse/serialize round-trips for every diagram family, visual ops,
-path surgery incl. self-loop congruence, plus a **render smoke test that
+path surgery incl. self-loop congruence, edge routing math, comment-pin
+round-trips, plus a **render smoke test that
 renders every New-diagram template through mermaid 13 in Node**) · `cargo
 fmt --check` · `cargo clippy -D warnings` · **`cargo deny check licenses
 bans sources`** (the `deny.toml` policy) · `cargo build --release` ·
@@ -98,7 +107,8 @@ wipe the WebView cache and launch the app themselves):
 node tools/ui-run.mjs phase1     # boot, palette add/drag, panels, rename, delete
 node tools/ui-run.mjs phase3     # connect + delete on flowchart/sequence/class
 node tools/ui-run.mjs deltest    # cascade deletions
-node tools/ui-run.mjs dragtest   # drag with arrow-follow (30 checks)
+node tools/ui-run.mjs dragtest   # flowchart drag with arrow-follow (30 checks)
+node tools/ui-run.mjs dragtest2  # class/state/ER/mindmap/sequence drags, subgraphs
 node tools/ui-run.mjs renderall  # all 38 fixture diagrams render error-free
 ```
 
@@ -125,17 +135,21 @@ The editor is **model-driven**: text in → tolerant per-family parser →
 ops mutate the model → deterministic serializer → mermaid text → mermaid 13
 renders it. "What you see" is mermaid's own rendering, so the promise is
 honest: if mermaid accepts the text, you see the same diagram any other
-mermaid tool would show. Manual layout uses mermaid v13's official node-pin
-syntax, applied post-render with edge-path surgery (endpoint + control-point
-shift); a pin-aware layout plugin is the v0.2 roadmap item. Click-to-source
-mapping rides mermaid 13's `data-ast` attributes.
+mermaid tool would show. Manual layout is applied post-render: mermaid
+v13's official node-pin syntax for flowcharts, plain `%% me-pin` comment
+lines for every other visual family (the engine extracts and re-emits
+them); moved elements are translated and their edges re-routed between
+the actual boxes (`frontend/engine/routing.ts`). Click-to-source mapping
+rides mermaid 13's `data-ast` attributes.
 
 ## Status
 
-v0.1.2 - the project is 0.x software. Manual-layout edge re-anchoring now
-follows dragged nodes (anchors only; routes keep mermaid's shape). Group-relative
-pins, subgraph borders following members, drag for non-flowchart families, and a
-pin-aware layout plugin are on the roadmap.
+v0.1.3 - the project is 0.x software. Drag works in every visual family
+with re-routed edges, following arrowheads and labels, and subgraphs that
+follow or travel with their members. Open on the roadmap: a pin-aware
+layout plugin (edge avoidance and label collision inside mermaid's own
+layout), group-relative pin semantics, text-pane undo interleaving,
+align/distribute tools.
 
 ## License
 

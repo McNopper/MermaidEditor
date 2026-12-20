@@ -4,6 +4,48 @@ All notable changes to MermaidEditor, newest first. Versions follow
 [Semantic Versioning](https://semver.org/); each release is a portable
 one-file build per platform (`npx tauri build`, no installer).
 
+## [0.1.3] - 2026-12-20
+
+Drag everywhere, with real routing — the remaining layout-quality topics
+of the roadmap.
+
+### Added
+
+- **Drag for every visual family**: class, state and ER entities, mindmap
+  nodes and sequence participants (horizontal — their lifelines define the
+  message columns) are draggable like flowchart nodes. Positions persist
+  as plain mermaid comment lines `%% me-pin key@{ x, y }` (svg user units,
+  element top-left): mermaid ignores comments in every family, other tools
+  see a comment, and the engine extracts/re-emits them sorted and prunes
+  them when their element is deleted. Flowchart keeps the official
+  `A@{ x, y }` pin syntax.
+- **Edge routing to moved nodes**: an edge whose end moved is re-routed —
+  anchors on the node borders along the center line, mermaid-style cubic
+  curves, lane offsets so parallel edges stay apart — instead of keeping
+  the auto-layout shape. Arrowhead and cardinality markers translate and
+  rotate with their anchor; labels sit on the new curve's midpoint.
+  Covers flowchart, class, state, ER and mindmap (branch curves).
+- **Sequence drags move the lifeline's dependents**: message line ends,
+  labels, arrowheads and sequence numbers follow; notes over the dragged
+  participant stretch or slide.
+- **Subgraph borders follow their members** (grow around a dragged member,
+  label centered on the top edge); a subgraph whose members all moved
+  travels instead of stretching back to its layout origin; **dragging a
+  subgraph moves all its members** as one undo step.
+
+### Fixed
+
+- Class, state and ER relations were never mapped to their DOM paths (the
+  lookup climbed ancestors instead of descending), so their arrows could
+  not follow; ER relationships and mindmap branches are mapped now, all
+  per DOM occurrence (parallel-safe).
+- Edge labels are matched by `data-id` where mermaid provides one and
+  zipped against the *labelled* model edges otherwise (most families
+  render a label group only for labelled edges).
+- `borderAnchor` uses the slab method (the later of the two near-side
+  plane entries); the earlier min-of-entries picked a point on an
+  extended edge line for diagonal routes.
+
 ## [0.1.2] - 2026-12-20
 
 Drag with connected-element follow — arrows follow dragged elements in
