@@ -9,6 +9,8 @@ export interface AppSettings {
   paneRatio: number;
   recents: string[];
   panels: { visual: boolean; output: boolean; text: boolean };
+  /** Snap element drags to the grid (View menu; default off). */
+  snap?: boolean;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {

@@ -35,3 +35,17 @@ test("every New-diagram template renders with mermaid 13", async (t) => {
     });
   }
 });
+
+test("comment pins never break mermaid rendering in any family", async (t) => {
+  // The persistence design for non-flowchart families relies on mermaid
+  // ignoring `%%` comment lines everywhere; guard that assumption per
+  // family the editor drags in.
+  const carriers = ["sequence", "class", "state", "er", "mindmap", "flowchart"];
+  for (const type of carriers) {
+    const meta = DIAGRAM_TYPES.find((m) => m.type === type);
+    if (!meta || meta.template === null) continue;
+    await t.test(`renders with a me-pin comment: ${type}`, async () => {
+      await mermaid.render(`pin-${type}`, `${meta.template}\n%% me-pin X@{ x: 10, y: 20 }\n`);
+    });
+  }
+});

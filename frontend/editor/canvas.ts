@@ -92,6 +92,8 @@ const DRAG_FAMILIES = new Set(["flowchart", "class", "state", "er", "mindmap", "
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const HIT_STROKE = 14;
+/** Grid snap pitch in svg user units (matches the visible dot grid). */
+const GRID = 10;
 
 interface MmLike {
   key: string;
@@ -128,7 +130,12 @@ export class Canvas {
   private doc: MeDoc | null = null;
   private geom: Geom | null = null;
   private hitInfo = new Map<Element, { kind: SelectionKind; key: string }>();
-  private selRect: SVGRectElement | null = null;
+  private selRects: SVGRectElement[] = [];
+  /** Additional selected nodes (shift+click); `selection` stays the
+   *  primary one the properties panel and delete act on. */
+  extraSelections: Selection[] = [];
+  /** Snap drag deltas to the grid (user toggle; the app persists it). */
+  gridSnap = false;
   private connectFromEl: SVGGElement | null = null;
   private dragging: {
     /** Dragged element keys (one node, or every member of a subgraph). */
@@ -542,7 +549,7 @@ export class Canvas {
       old.remove();
     }
     this.hitInfo.clear();
-    this.selRect = null;
+    this.selRects = [];
     this.connectFromEl = null;
     this.edgeGhosts.clear();
     if (!this.geom) return;
@@ -700,6 +707,7 @@ export class Canvas {
 
   setSelection(sel: Selection | null): void {
     this.selection = sel;
+    this.extraSelections = [];
     this.drawSelection();
   }
 
@@ -709,18 +717,37 @@ export class Canvas {
     this.handlers.onSelect(null);
   }
 
+  private clearSelRects(): void {
+    for (const r of this.selRects) r.remove();
+    this.selRects = [];
+  }
+
+  private addSelRect(box: Box, extra = false): void {
+    const rect = document.createElementNS(SVG_NS, "rect");
+    rect.setAttribute("x", String(box.x - 4));
+    rect.setAttribute("y", String(box.y - 4));
+    rect.setAttribute("width", String(box.w + 8));
+    rect.setAttribute("height", String(box.h + 8));
+    rect.setAttribute("class", extra ? "me-sel-rect me-sel-extra" : "me-sel-rect");
+    this.svgHost?.appendChild(rect);
+    this.selRects.push(rect);
+  }
+
   private drawSelection(): void {
-    if (this.selRect) {
-      this.selRect.remove();
-      this.selRect = null;
-    }
+    this.clearSelRects();
     if (this.connectFromEl) {
       this.connectFromEl.remove();
       this.connectFromEl = null;
     }
+    // Extra (shift-selected) nodes: thin markers around each.
+    for (const extra of this.extraSelections) {
+      if (extra.kind !== "node") continue;
+      const n = this.geom?.nodes.get(extra.key);
+      if (n) this.addSelRect(n.bbox, true);
+    }
     if (!this.selection || !this.geom) return;
     const sel = this.selection;
-    let box: { x: number; y: number; w: number; h: number } | null = null;
+    let box: Box | null = null;
     if (sel.kind === "node") {
       const node = this.geom.nodes.get(sel.key);
       if (node) box = node.bbox; // visible box (pin included) — no delta.
@@ -737,24 +764,120 @@ export class Canvas {
       }
     } else if (!box && sel.kind === "group") {
       const el = this.groupMap?.get(sel.key);
-      if (el) {
-        try {
-          const b = el.getBBox();
-          box = { x: b.x, y: b.y, w: b.width, h: b.height };
-        } catch {
-          box = null;
-        }
-      }
+      const r = el?.querySelector(":scope > rect");
+      if (el && r instanceof SVGRectElement) box = rootRect(r, this.geom.svg);
     }
     if (!box) return;
-    const rect = document.createElementNS(SVG_NS, "rect");
-    rect.setAttribute("x", String(box.x - 4));
-    rect.setAttribute("y", String(box.y - 4));
-    rect.setAttribute("width", String(box.w + 8));
-    rect.setAttribute("height", String(box.h + 8));
-    rect.setAttribute("class", "me-sel-rect");
-    this.svgHost?.appendChild(rect);
-    this.selRect = rect;
+    this.addSelRect(box);
+  }
+
+  /** Shift+click: add/remove a node from the selection. */
+  private toggleExtra(key: string): void {
+    if (this.selection?.kind === "node" && this.selection.key === key) {
+      // The primary leaves: promote the first extra.
+      this.selection = this.extraSelections.shift() ?? null;
+    } else {
+      const at = this.extraSelections.findIndex((s) => s.key === key);
+      if (at >= 0) this.extraSelections.splice(at, 1);
+      else if (this.selection?.kind === "node") this.extraSelections.push({ kind: "node", key });
+      else this.selection = { kind: "node", key };
+    }
+    this.drawSelection();
+    this.handlers.onSelect(this.selection);
+  }
+
+  /** Every selected node key (primary first). */
+  selectedNodeKeys(): string[] {
+    const keys: string[] = [];
+    if (this.selection?.kind === "node") keys.push(this.selection.key);
+    for (const s of this.extraSelections) {
+      if (s.kind === "node" && !keys.includes(s.key)) keys.push(s.key);
+    }
+    return keys;
+  }
+
+  selectAll(): void {
+    const keys = this.geom ? [...this.geom.nodes.keys()] : [];
+    if (keys.length === 0) return;
+    this.selection = { kind: "node", key: keys[0] as string };
+    this.extraSelections = keys.slice(1).map((key) => ({ kind: "node" as const, key }));
+    this.drawSelection();
+    this.handlers.onSelect(this.selection);
+  }
+
+  /** The pin op moving a node by (dx, dy) user units: official pins for
+   *  flowchart, comment pins elsewhere; sequence participants only move
+   *  horizontally. */
+  private pinOpFor(key: string, dx: number, dy: number): MeOp | null {
+    const doc = this.doc;
+    const n = this.geom?.nodes.get(key);
+    if (!doc || !n) return null;
+    if (doc.model.kind === "sequence") dy = 0;
+    let base: Pt = { x: n.bbox.x, y: n.bbox.y };
+    if (doc.model.kind === "flowchart") {
+      const mn = doc.model.nodes.find((x) => x.id === key);
+      if (mn?.pin) base = { ...mn.pin };
+    } else {
+      const p = doc.pins.find((x) => x.key === key);
+      if (p) base = { x: p.x, y: p.y };
+    }
+    const pt = { x: Math.round(base.x + dx), y: Math.round(base.y + dy) };
+    return doc.model.kind === "flowchart"
+      ? { op: "movePin", key, pt }
+      : { op: "setPinComment", key, pt };
+  }
+
+  /** Align the selected nodes to their common bounding box (one undo step). */
+  alignSelection(mode: "left" | "hcenter" | "right" | "top" | "middle" | "bottom"): void {
+    const geom = this.geom;
+    if (!geom) return;
+    const items = this.selectedNodeKeys()
+      .map((key) => ({ key, b: geom.nodes.get(key)?.bbox }))
+      .filter((x): x is { key: string; b: Box } => !!x.b);
+    if (items.length < 2) return;
+    const minX = Math.min(...items.map((i) => i.b.x));
+    const maxX = Math.max(...items.map((i) => i.b.x + i.b.w));
+    const minY = Math.min(...items.map((i) => i.b.y));
+    const maxY = Math.max(...items.map((i) => i.b.y + i.b.h));
+    const ops: MeOp[] = [];
+    for (const { key, b } of items) {
+      let dx = 0;
+      let dy = 0;
+      if (mode === "left") dx = minX - b.x;
+      else if (mode === "hcenter") dx = (minX + maxX) / 2 - (b.x + b.w / 2);
+      else if (mode === "right") dx = maxX - (b.x + b.w);
+      else if (mode === "top") dy = minY - b.y;
+      else if (mode === "middle") dy = (minY + maxY) / 2 - (b.y + b.h / 2);
+      else dy = maxY - (b.y + b.h);
+      if (dx === 0 && dy === 0) continue;
+      const op = this.pinOpFor(key, dx, dy);
+      if (op) ops.push(op);
+    }
+    if (ops.length > 0) this.handlers.onOps(ops);
+  }
+
+  /** Distribute the selected nodes evenly along an axis (centers; the
+   *  outermost stay put; one undo step). */
+  distributeSelection(axis: "h" | "v"): void {
+    const geom = this.geom;
+    if (!geom) return;
+    const items = this.selectedNodeKeys()
+      .map((key) => ({ key, b: geom.nodes.get(key)?.bbox }))
+      .filter((x): x is { key: string; b: Box } => !!x.b);
+    if (items.length < 3) return;
+    const center = (b: Box): number => (axis === "h" ? b.x + b.w / 2 : b.y + b.h / 2);
+    items.sort((a, b) => center(a.b) - center(b.b));
+    const first = center(items[0]!.b);
+    const last = center(items[items.length - 1]!.b);
+    const step = (last - first) / (items.length - 1);
+    const ops: MeOp[] = [];
+    items.forEach(({ key, b }, i) => {
+      const d = first + i * step - center(b);
+      if (Math.abs(d) < 0.5) return;
+      const op = axis === "h" ? this.pinOpFor(key, d, 0) : this.pinOpFor(key, 0, d);
+      if (op) ops.push(op);
+    });
+    if (ops.length > 0) this.handlers.onOps(ops);
   }
 
   // ----------------------------------------------------------- gestures
@@ -817,8 +940,16 @@ export class Canvas {
       this.handleConnectPick(hit);
       return;
     }
+    // Shift+click builds a multi-selection (never starts a drag).
+    if (ev.shiftKey && hit.kind === "node" && ev.button === 0) {
+      this.toggleExtra(hit.key);
+      return;
+    }
     if (hit.kind === "node" && ev.button === 0 && this.canDrag()) {
-      this.beginDrag([hit.key], ev, null);
+      // Pressing a node that is part of the selection drags them all.
+      const selected = this.selectedNodeKeys();
+      const keys = selected.length > 1 && selected.includes(hit.key) ? selected : [hit.key];
+      this.beginDrag(keys, ev, null);
       return;
     }
     if (hit.kind === "group" && ev.button === 0 && this.canDragGroup()) {
@@ -886,9 +1017,13 @@ export class Canvas {
 
     const deltaOf = (e: PointerEvent): Pt => {
       const scale = this.currentScale();
-      const dx = (e.clientX - ev.clientX) / scale;
+      let dx = (e.clientX - ev.clientX) / scale;
       let dy = (e.clientY - ev.clientY) / scale;
       if (horizontalOnly) dy = 0;
+      if (this.gridSnap) {
+        dx = Math.round(dx / GRID) * GRID;
+        dy = Math.round(dy / GRID) * GRID;
+      }
       return { x: dx, y: dy };
     };
 
@@ -977,15 +1112,8 @@ export class Canvas {
       box = box ? unionBox(box, b) : b;
     }
     if (!box) return;
-    if (this.selRect) this.selRect.remove();
-    const rect = document.createElementNS(SVG_NS, "rect");
-    rect.setAttribute("x", String(box.x - 4));
-    rect.setAttribute("y", String(box.y - 4));
-    rect.setAttribute("width", String(box.w + 8));
-    rect.setAttribute("height", String(box.h + 8));
-    rect.setAttribute("class", "me-sel-rect");
-    this.svgHost?.appendChild(rect);
-    this.selRect = rect;
+    this.clearSelRects();
+    this.addSelRect(box);
   }
 
   private handleConnectPick(hit: { kind: SelectionKind; key: string }): void {

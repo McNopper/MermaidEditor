@@ -1721,5 +1721,186 @@ if (phase === "dragtest2") {
   process.exit(0);
 }
 
+if (phase === "edittest") {
+  // History interleaving, multi-selection, align/distribute, grid snap,
+  // multi-delete — with real input events.
+  let booted = false;
+  for (let i = 0; i < 40; i++) {
+    booted = await evalJs(
+      "!!document.querySelector('#me-canvas svg') && document.readyState === 'complete'",
+    );
+    if (booted) break;
+    await sleep(250);
+  }
+  assert(booted, "boot: canvas rendered");
+  assert(await newDiagramViaMenu("Flowchart"), "new flowchart via menu");
+  await clickElement("#tb-fit");
+  await settle();
+  await sleep(400);
+
+  // H1: text edits are history steps that interleave with visual ops.
+  const typeInPane = async (from, to) => {
+    await evalJs(`(() => {
+      const ta = document.getElementById("me-text");
+      ta.value = ta.value.replace(${JSON.stringify(from)}, ${JSON.stringify(to)});
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+      return "typed";
+    })()`);
+    await sleep(500); // text pane debounce + render
+    await settle();
+  };
+  await typeInPane("A[Start]", "A[Started]");
+  assert((await textOf()).includes("A[Started]"), "H1: typed text is in the document");
+  await dragNode("B", 80, 40);
+  const afterDrag = await textOf();
+  assert(/B@\{/.test(afterDrag) && afterDrag.includes("A[Started]"), "H1: drag committed on top of the typed text");
+  await evalJs("window.__meSync.undo(); 'u'");
+  await settle();
+  await sleep(300);
+  const afterUndo1 = await textOf();
+  assert(
+    !/B@\{/.test(afterUndo1) && afterUndo1.includes("A[Started]"),
+    "H1: first undo reverts only the drag, typed text survives",
+    afterUndo1.split("\n").filter((l) => l.includes("@{") || l.includes("A[")).join(" | "),
+  );
+  await evalJs("window.__meSync.undo(); 'u'");
+  await settle();
+  await sleep(300);
+  const afterUndo2 = await textOf();
+  assert(
+    !afterUndo2.includes("A[Started]"),
+    "H1: second undo reverts the typing burst",
+    afterUndo2.split("\n").filter((l) => l.includes("A[")).join(" | "),
+  );
+  await evalJs("window.__meSync.redo(); 'r'");
+  await settle();
+  await sleep(300);
+  assert((await textOf()).includes("A[Started]"), "H1: redo restores the typing");
+
+  // H2: Ctrl+Z inside the text pane routes through the app history (no
+  // diverging native undo).
+  await evalJs(`(() => {
+    const ta = document.getElementById("me-text");
+    ta.focus();
+    ta.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+    return "sent";
+  })()`);
+  await settle();
+  await sleep(300);
+  assert(!(await textOf()).includes("A[Started]"), "H2: Ctrl+Z in the text pane undoes through the app history");
+
+  // M1: select all, align top, distribute horizontally.
+  assert(await newDiagramViaMenu("Flowchart"), "fresh flowchart");
+  await clickElement("#tb-fit");
+  await settle();
+  await sleep(400);
+  await evalJs(`(() => {
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true, cancelable: true }));
+    return "sent";
+  })()`);
+  const selCount = await evalJs("window.__meCanvas.selectedNodeKeys().length");
+  const nodeCount = await evalJs("[...window.__meCanvas.geom.nodes.keys()].length");
+  assert(selCount === nodeCount && nodeCount >= 4, "M1: Ctrl+A selects every node", `${selCount}/${nodeCount}`);
+  const extraRects = await evalJs("document.querySelectorAll('#me-canvas svg .me-sel-extra').length");
+  assert(extraRects === nodeCount - 1, "M1: extra selections are highlighted", String(extraRects));
+  await evalJs("window.__meCanvas.alignSelection('top'); 'aligned'");
+  await settle();
+  await sleep(400);
+  const tops = await evalJs("[...window.__meCanvas.geom.nodes.values()].map((n) => n.bbox.y)");
+  assert(
+    Math.max(...tops) - Math.min(...tops) <= 1.5,
+    "M1: align top puts every node on one line (integer pins)",
+    JSON.stringify(tops),
+  );
+  await evalJs("window.__meCanvas.distributeSelection('h'); 'distributed'");
+  await settle();
+  await sleep(400);
+  const centers = await evalJs("[...window.__meCanvas.geom.nodes.values()].map((n) => n.bbox.x + n.bbox.w / 2).sort((a, b) => a - b)");
+  const gaps = centers.slice(1).map((c, i) => c - centers[i]);
+  const even = gaps.every((g) => Math.abs(g - gaps[0]) <= 1.5);
+  assert(even, "M1: distribute horizontally spaces centers evenly", JSON.stringify(gaps.map((g) => Math.round(g))));
+  const undoSteps = await evalJs("window.__meSync.undoStack.length");
+  assert(undoSteps >= 2, "M1: align and distribute are undo steps", String(undoSteps));
+  await screenshot("50-align-distribute.png");
+
+  // M2: shift+click toggles a node into the selection.
+  assert(await newDiagramViaMenu("Flowchart"), "fresh flowchart 2");
+  await clickElement("#tb-fit");
+  await settle();
+  await sleep(400);
+  await clickNodeByKey("A");
+  const posB = await nodeCenter("B");
+  await send("Input.dispatchMouseEvent", { type: "mousePressed", x: posB.x, y: posB.y, button: "left", clickCount: 1, modifiers: 8 });
+  await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: posB.x, y: posB.y, button: "left", clickCount: 1, modifiers: 8 });
+  await sleep(200);
+  const sel2 = await evalJs("window.__meCanvas.selectedNodeKeys().sort().join(',')");
+  assert(sel2 === "A,B", "M2: shift+click adds the node to the selection", sel2);
+  // drag one of them: both move
+  await dragNode("B", 60, 30);
+  const bothPinned = await textOf();
+  assert(/A@\{/.test(bothPinned) && /B@\{/.test(bothPinned), "M2: dragging a selected node moves the whole selection", bothPinned.split("\n").filter((l) => l.includes("@{")).join(" | "));
+  // multi-delete: both go, one undo step restores both
+  await clickElement("#tb-delete");
+  await settle();
+  await sleep(400);
+  const afterDel = await textOf();
+  assert(!/A@\{/.test(afterDel) && !/B@\{/.test(afterDel) && !/A\[/.test(afterDel), "M2: delete removes every selected node", afterDel.split("\n").slice(0, 6).join(" | "));
+  await evalJs("window.__meSync.undo(); 'u'");
+  await settle();
+  await sleep(300);
+  const afterUndoDel = await textOf();
+  assert(/A\[/.test(afterUndoDel) && /B\{/.test(afterUndoDel), "M2: one undo restores the whole multi-delete");
+
+  // G1: grid snap quantizes drag deltas to the 10-unit grid.
+  assert(await newDiagramViaMenu("Flowchart"), "fresh flowchart 3");
+  await clickElement("#tb-fit");
+  await settle();
+  await sleep(400);
+  await evalJs("window.__meCanvas.gridSnap = true; 'snap'");
+  const scaleG = await evalJs("window.__meCanvas.geom.svg.getScreenCTM().a");
+  const pinBeforeG = await evalJs("(() => { const n = window.__meCanvas.geom.nodes.get('B'); return { x: n.bbox.x, y: n.bbox.y }; })()");
+  await dragNode("B", 37, -23);
+  const pinAfterG = await evalJs("(() => { const n = window.__meCanvas.geom.nodes.get('B'); return { x: n.bbox.x, y: n.bbox.y }; })()");
+  const dxU = pinAfterG.x - pinBeforeG.x;
+  const dyU = pinAfterG.y - pinBeforeG.y;
+  assert(
+    Math.abs(dxU / 10 - Math.round(dxU / 10)) <= 0.05 && Math.abs(dyU / 10 - Math.round(dyU / 10)) <= 0.05 && dxU !== 0,
+    "G1: snapped drag lands on the grid",
+    JSON.stringify({ dxU, dyU, scaleG }),
+  );
+  await evalJs("window.__meCanvas.gridSnap = false; 'off'");
+
+  // L1: the Auto layout button drops every manual position, fits the view,
+  // and is one undo step.
+  await dragNode("A", 50, 20);
+  assert(/A@\{/.test(await textOf()) && /B@\{/.test(await textOf()), "L1: two nodes pinned before auto layout");
+  await clickElement("#tb-layout");
+  await settle();
+  await sleep(600);
+  const laid = await textOf();
+  assert(
+    !/@\{/.test(laid),
+    "L1: auto layout removed every pin",
+    laid.split("\n").filter((l) => l.includes("@{")).join(" | "),
+  );
+  assert(
+    await evalJs("document.getElementById('me-canvas-error').hidden"),
+    "L1: diagram renders after auto layout",
+  );
+  await evalJs("window.__meSync.undo(); 'u'");
+  await settle();
+  await sleep(400);
+  const restored = await textOf();
+  assert(
+    /A@\{/.test(restored) && /B@\{/.test(restored),
+    "L1: one undo restores every pin",
+    restored.split("\n").filter((l) => l.includes("@{")).join(" | "),
+  );
+  await screenshot("51-auto-layout.png");
+
+  console.log("EDITTEST DONE");
+  process.exit(0);
+}
+
 console.log(`unknown phase: ${phase}`);
 process.exit(5);

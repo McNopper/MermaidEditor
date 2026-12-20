@@ -115,9 +115,24 @@ tests). No ticket store.
       sequence, cluster follow, group drag incl. reload and undo);
       dragtest 30/30; full UI battery green; gate PASS (194 engine tests)
 
+## v0.1.4 — editing depth
+
+- [x] Auto layout button + menu entry (`clearPins` op: official and comment
+      pins in one undo step, then fit to content)
+- [x] Unified history: text edits are undo steps (typing bursts coalesce),
+      Ctrl+Z/Y routed through the app history everywhere
+- [x] Multi-selection (shift+click, Ctrl+A), multi-drag, multi-delete as
+      one undo step; align and distribute in the Diagram menu
+- [x] Snap to grid (View menu, persisted in settings)
+- [x] Fixture corpus render check confirmed in the gate
+      (`tests/fixtures.test.mjs` renders every fixture headlessly); guard
+      test that `%% me-pin` comments never break mermaid rendering
+- [x] Proven: `tools/ui-run.mjs edittest` (25 checks); full UI battery
+      green; gate PASS (202 engine tests)
+
 ## v0.2 — layout quality
 
-- [ ] Validated diagram fixture corpus (`testdata/diagrams/`, one file per
+- [x] Validated diagram fixture corpus (`testdata/diagrams/`, one file per
       mermaid 13 family, render-checked) wired into the gate
 - [ ] Pin-aware layout plugin implementing mermaid 13's `LayoutEngine`
       contract (`supports: ['pin']`) — the post-render router covers the
@@ -128,8 +143,8 @@ tests). No ticket store.
 - [x] Drag for state/class/ER entities and mindmap nodes (v0.1.3, plus
       sequence participants)
 - [x] Subgraph geometry follows moved members; movable groups (v0.1.3)
-- [ ] Undo for text-pane edits that interleave with visual ops
-- [ ] Align/distribute tools; grid snap
+- [x] Undo for text-pane edits that interleave with visual ops (v0.1.4)
+- [x] Align/distribute tools; grid snap (v0.1.4)
 
 ## v0.3 — editing depth
 

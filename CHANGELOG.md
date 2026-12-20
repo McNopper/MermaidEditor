@@ -4,6 +4,37 @@ All notable changes to MermaidEditor, newest first. Versions follow
 [Semantic Versioning](https://semver.org/); each release is a portable
 one-file build per platform (`npx tauri build`, no installer).
 
+## [0.1.4] - 2026-12-20
+
+Editing depth: an Auto layout button, unified undo, multi-selection with
+align/distribute, and grid snap.
+
+### Added
+
+- **Auto layout** button (and Diagram menu entry): one undoable op drops
+  every manual position — flowchart `@{ x, y }` pins and `%% me-pin`
+  comment pins alike — so mermaid arranges the diagram again, then the
+  view fits it.
+- **Unified history**: text edits are undo steps now (a typing burst
+  coalesces into one), so undo interleaves correctly with visual ops.
+  Ctrl+Z / Ctrl+Y always go through the app history, inside the text pane
+  too.
+- **Multi-selection**: shift+click adds nodes, Ctrl+A selects all, dragging
+  a selected node moves them all, Delete removes them all — each as one
+  undo step.
+- **Align** (left / center / right / top / middle / bottom) and
+  **distribute** (horizontal / vertical) in the Diagram menu for every
+  draggable family; sequence participants get the horizontal tools only.
+- **Snap to grid** (View menu, persisted): drag deltas land on the 10-unit
+  grid.
+
+### Fixed
+
+- Undo on the canvas after typing no longer reverts to the last visual op
+  and discards the typed text (text edits never entered the history).
+- Group selection highlights use the cluster's drawn rect; extra
+  selections get their own marker style.
+
 ## [0.1.3] - 2026-12-20
 
 Drag everywhere, with real routing — the remaining layout-quality topics

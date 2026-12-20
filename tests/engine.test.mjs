@@ -484,6 +484,22 @@ test("setPinComment upserts and deleting an element drops its pin", () => {
   assert.equal(serializeDiagram(p6).includes("me-pin"), false);
 });
 
+test("clearPins drops official and comment pins (auto layout)", () => {
+  const fc = parseDiagram(
+    "flowchart TD\nA[Start] --> B[End]\nA@{ x: 10, y: 20 }\nB@{ x: 30, y: 40 }",
+  ).doc;
+  const cleared = applyOp(fc, { op: "clearPins" });
+  assert.equal(cleared.model.nodes.every((n) => n.pin === null), true);
+  assert.equal(serializeDiagram(cleared).includes("@{"), false);
+  stable(serializeDiagram(cleared));
+  const cls = applyOp(parseDiagram("classDiagram\nclass A\nclass B").doc, {
+    op: "setPinComment",
+    key: "A",
+    pt: { x: 1, y: 2 },
+  });
+  assert.deepEqual(applyOp(cls, { op: "clearPins" }).pins, []);
+});
+
 test("mindmap pins prune with subtree deletes; sequence pins with participants", () => {
   const mm = parseDiagram("mindmap\n  root((R))\n    Ideas\n      Deep").doc;
   const deepKey = mm.model.root.children[0].children[0].key;

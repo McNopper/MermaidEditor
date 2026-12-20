@@ -42,6 +42,12 @@ structured model behind the canvas:
   that mermaid ignores and other tools just see as comments.
 - **Subgraphs** grow around dragged members and travel when all their
   members move; dragging a subgraph moves all its members (one undo step).
+- **Auto layout** (toolbar button and Diagram menu) drops every manual
+  position in one undoable step and lets mermaid arrange the diagram again.
+- **Multi-selection** (shift+click, Ctrl+A) with **align / distribute**
+  (Diagram menu), **snap to grid** (View menu) and a **unified undo**:
+  typing and visual edits interleave on one history, Ctrl+Z / Ctrl+Y
+  everywhere.
 - **Rename** by double-click; **delete** with the Del key (deleting a node
   removes its edges)
 - A properties panel edits labels, shapes, arrowheads, cardinalities,
@@ -89,7 +95,7 @@ npm run gate       # the verification gate (see below)
 ```
 
 The gate runs, in order: frontend build (which also regenerates the About
-credits) · `tsc --noEmit` · ESLint · the headless engine test suite (188
+credits) · `tsc --noEmit` · ESLint · the headless engine test suite (202
 tests: parse/serialize round-trips for every diagram family, visual ops,
 path surgery incl. self-loop congruence, edge routing math, comment-pin
 round-trips, plus a **render smoke test that
@@ -109,6 +115,7 @@ node tools/ui-run.mjs phase3     # connect + delete on flowchart/sequence/class
 node tools/ui-run.mjs deltest    # cascade deletions
 node tools/ui-run.mjs dragtest   # flowchart drag with arrow-follow (30 checks)
 node tools/ui-run.mjs dragtest2  # class/state/ER/mindmap/sequence drags, subgraphs
+node tools/ui-run.mjs edittest   # unified undo, multi-select, align/distribute, snap, auto layout
 node tools/ui-run.mjs renderall  # all 38 fixture diagrams render error-free
 ```
 
@@ -144,12 +151,13 @@ rides mermaid 13's `data-ast` attributes.
 
 ## Status
 
-v0.1.3 - the project is 0.x software. Drag works in every visual family
+v0.1.4 - the project is 0.x software. Drag works in every visual family
 with re-routed edges, following arrowheads and labels, and subgraphs that
-follow or travel with their members. Open on the roadmap: a pin-aware
-layout plugin (edge avoidance and label collision inside mermaid's own
-layout), group-relative pin semantics, text-pane undo interleaving,
-align/distribute tools.
+follow or travel with their members; an Auto layout button, multi-selection
+with align/distribute, grid snap and a unified undo history round off the
+editing flow. Open on the roadmap: a pin-aware layout plugin (edge
+avoidance and label collision inside mermaid's own layout) and
+group-relative pin semantics.
 
 ## License
 

@@ -12,6 +12,17 @@ import { OutputPane } from "./outputpane";
 import { PropsPanel } from "./props";
 import type { DocStats } from "../engine/types";
 
+/** One undoable step: the document before a visual op, or before a typing
+ *  burst (text edits coalesce while the user keeps typing). */
+interface HistoryEntry {
+  doc: MeDoc;
+  kind: "text" | "op";
+  at: number;
+}
+
+/** Text edits within this window belong to the same undo step. */
+const TEXT_COALESCE_MS = 1500;
+
 export interface SyncHandlers {
   onStatus: (st: {
     ok: boolean;
@@ -29,8 +40,8 @@ export interface SyncHandlers {
 export class Sync {
   doc: MeDoc | null = null;
   dirty = false;
-  private undoStack: MeDoc[] = [];
-  private redoStack: MeDoc[] = [];
+  private undoStack: HistoryEntry[] = [];
+  private redoStack: HistoryEntry[] = [];
   private selection: Selection | null = null;
   private renderGen = 0;
   private renderPromise: Promise<void> = Promise.resolve();  /** Previous doc held while a visual edit's render is in flight. */
@@ -134,10 +145,30 @@ export class Sync {
       return;
     }
     this.textPane.setErrorLine(null);
+    // Text edits are history steps too (a typing burst coalesces into one
+    // entry), so undo interleaves correctly with visual ops instead of
+    // jumping back over everything typed since the last visual edit.
+    this.pushHistory("text", this.doc);
     this.doc = parsed.doc;
     this.markDirty();
     // The text is the source here: no setValue (it would move the caret).
     void this.renderAll(false);
+  }
+
+  // ---------------------------------------------------------- history
+
+  /** One undoable step: the document BEFORE a visual op or a typing burst. */
+  private pushHistory(kind: "text" | "op", prevDoc: MeDoc): void {
+    const last = this.undoStack[this.undoStack.length - 1];
+    const now = Date.now();
+    if (kind === "text" && last && last.kind === "text" && now - last.at < TEXT_COALESCE_MS) {
+      // Same typing burst: the entry already holds the pre-burst state.
+      last.at = now;
+      return;
+    }
+    this.undoStack.push({ doc: prevDoc, kind, at: now });
+    if (this.undoStack.length > 100) this.undoStack.shift();
+    this.redoStack = [];
   }
 
   // ---------------------------------------------------------- canvas -> model
@@ -151,9 +182,7 @@ export class Sync {
     if (!this.doc || ops.length === 0) return;
     const prev = this.doc;
     this.rollbackDoc = prev;
-    this.undoStack.push(prev);
-    if (this.undoStack.length > 100) this.undoStack.shift();
-    this.redoStack = [];
+    this.pushHistory("op", prev);
     let doc = prev;
     for (const op of ops) doc = applyOp(doc, op);
     this.doc = doc;
@@ -240,18 +269,18 @@ export class Sync {
   undo(): void {
     const prev = this.undoStack.pop();
     if (!prev || !this.doc) return;
-    this.redoStack.push(this.doc);
-    this.doc = prev;
-    this.textPane.setValue(serializeDiagram(prev));
+    this.redoStack.push({ doc: this.doc, kind: prev.kind, at: 0 });
+    this.doc = prev.doc;
+    this.textPane.setValue(serializeDiagram(prev.doc));
     void this.renderAll(true);
   }
 
   redo(): void {
     const next = this.redoStack.pop();
     if (!next || !this.doc) return;
-    this.undoStack.push(this.doc);
-    this.doc = next;
-    this.textPane.setValue(serializeDiagram(next));
+    this.undoStack.push({ doc: this.doc, kind: next.kind, at: 0 });
+    this.doc = next.doc;
+    this.textPane.setValue(serializeDiagram(next.doc));
     void this.renderAll(true);
   }
 

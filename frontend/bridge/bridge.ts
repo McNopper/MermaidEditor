@@ -134,7 +134,7 @@ export const bridge = {
 export async function loadSettings(): Promise<AppSettings> {
   const raw = await bridge.loadSettings();
   if (!raw) {
-    return { skin: "system", paneRatio: 0.6, recents: [], panels: { visual: true, output: true, text: true } };
+    return { skin: "system", paneRatio: 0.6, recents: [], panels: { visual: true, output: true, text: true }, snap: false };
   }
   try {
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
@@ -147,9 +147,10 @@ export async function loadSettings(): Promise<AppSettings> {
         output: parsed.panels?.output !== false,
         text: parsed.panels?.text !== false,
       },
+      snap: parsed.snap === true,
     };
   } catch {
-    return { skin: "system", paneRatio: 0.6, recents: [], panels: { visual: true, output: true, text: true } };
+    return { skin: "system", paneRatio: 0.6, recents: [], panels: { visual: true, output: true, text: true }, snap: false };
   }
 }
 

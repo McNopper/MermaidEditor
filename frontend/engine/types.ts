@@ -363,6 +363,9 @@ export type MeOp =
    *  (sequence participants, class/state/ER entities, mindmap nodes). */
   | { op: "setPinComment"; key: string; pt: Pt }
   | { op: "removePinComment"; key: string }
+  /** Drop every manual position (official pins and comment pins) so the
+   *  auto layout governs again — the Auto layout button. */
+  | { op: "clearPins" }
   | {
       op: "addNode";
       label?: string;

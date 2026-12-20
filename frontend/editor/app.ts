@@ -352,10 +352,27 @@ export async function startApp(): Promise<void> {
     void updateToolbarState();
   });
 
-  $("tb-delete").addEventListener("click", () => {
+  /** Delete the current selection — every selected node when several are
+   *  selected (shift+click), as one undo step. */
+  const deleteSelection = (): void => {
+    const keys = sync.canvas.selectedNodeKeys();
+    if (keys.length > 1) {
+      sync.canvasOps(keys.map((key) => ({ op: "delete" as const, key })));
+      return;
+    }
     const sel = sync.canvas.selection;
     if (sel) sync.canvasOp({ op: "delete", key: sel.key });
-  });
+  };
+
+  $("tb-delete").addEventListener("click", deleteSelection);
+
+  /** Auto layout: one undoable op drops every manual position (official
+   *  and comment pins); the view then fits the freshly arranged diagram. */
+  const autoLayout = (): void => {
+    sync.canvasOp({ op: "clearPins" });
+    void sync.renderSettled().then(() => sync.canvas.fitToContent());
+  };
+  $("tb-layout").addEventListener("click", autoLayout);
 
   $("tb-connect").addEventListener("click", () => {
     const on = !sync.canvas.connectMode;
@@ -505,9 +522,10 @@ export async function startApp(): Promise<void> {
 
   function diagramMenu(): MenuItemSpec[] {
     const kind = sync.doc?.model.kind;
+    let base: MenuItemSpec[];
     switch (kind) {
       case "flowchart":
-        return [
+        base = [
           sub("Add node", FC_SHAPE_ITEMS),
           item("Add subgraph", () => sync.canvasOp({ op: "addGroup", label: "Group" })),
           sep(),
@@ -515,8 +533,9 @@ export async function startApp(): Promise<void> {
             ($("tb-connect") as HTMLButtonElement).click(),
           ),
         ];
+        break;
       case "sequence":
-        return [
+        base = [
           item("Add participant", () => sync.canvasOp({ op: "addParticipant", label: "Participant" })),
           item("Add actor", () => sync.canvasOp({ op: "addParticipant", label: "Actor", actor: true })),
           check("Connect mode", sync.canvas.connectMode, () =>
@@ -532,29 +551,33 @@ export async function startApp(): Promise<void> {
             },
           ),
         ];
+        break;
       case "class":
-        return [
+        base = [
           item("Add class", () => sync.canvasOp({ op: "addClass", label: "Class" })),
           check("Connect mode", sync.canvas.connectMode, () =>
             ($("tb-connect") as HTMLButtonElement).click(),
           ),
         ];
+        break;
       case "state":
-        return [
+        base = [
           item("Add state", () => sync.canvasOp({ op: "addState", label: "state" })),
           check("Connect mode", sync.canvas.connectMode, () =>
             ($("tb-connect") as HTMLButtonElement).click(),
           ),
         ];
+        break;
       case "er":
-        return [
+        base = [
           item("Add entity", () => sync.canvasOp({ op: "addClass", label: "ENTITY" })),
           check("Connect mode", sync.canvas.connectMode, () =>
             ($("tb-connect") as HTMLButtonElement).click(),
           ),
         ];
+        break;
       case "mindmap":
-        return [
+        base = [
           item("Add child node", () => {
             const sel = sync.canvas.selection;
             sync.canvasOp({
@@ -564,11 +587,48 @@ export async function startApp(): Promise<void> {
             });
           }),
         ];
+        break;
       case "pie":
-        return [item("Add slice", () => sync.canvasOp({ op: "addSlice", label: "Slice", value: 10 }))];
+        base = [item("Add slice", () => sync.canvasOp({ op: "addSlice", label: "Slice", value: 10 }))];
+        break;
       default:
-        return [item("This diagram family edits in the text pane", undefined, false)];
+        base = [item("This diagram family edits in the text pane", undefined, false)];
+        break;
     }
+    // Layout tools for every family whose elements can be dragged (sequence
+    // participants move horizontally only, so vertical tools are omitted).
+    const horizontalOnly = kind === "sequence";
+    if (kind === "flowchart" || kind === "class" || kind === "state" || kind === "er" || kind === "mindmap" || horizontalOnly) {
+      const c = sync.canvas;
+      const align = (mode: Parameters<typeof c.alignSelection>[0]) => item(
+        { left: "Left", hcenter: "Center horizontally", right: "Right", top: "Top", middle: "Center vertically", bottom: "Bottom" }[mode],
+        () => c.alignSelection(mode),
+      );
+      const vertical = !horizontalOnly;
+      base.push(
+        sep(),
+        sub("Align", [
+          align("left"),
+          align("hcenter"),
+          align("right"),
+          ...(vertical ? [align("top"), align("middle"), align("bottom")] : []),
+        ]),
+        sub("Distribute", [
+          item("Horizontally", () => c.distributeSelection("h")),
+          ...(vertical ? [item("Vertically", () => c.distributeSelection("v"))] : []),
+        ]),
+        sep(),
+        item("Auto layout", autoLayout),
+      );
+    }
+    return base;
+  }
+
+  async function toggleSnap(): Promise<void> {
+    sync.canvas.gridSnap = !sync.canvas.gridSnap;
+    settings_.snap = sync.canvas.gridSnap;
+    void saveSettings(settings_);
+    await rebuildNativeMenu();
   }
 
   async function rebuildNativeMenu(): Promise<void> {
@@ -653,6 +713,8 @@ export async function startApp(): Promise<void> {
             check("Light", settings_.skin === "light", () => void applySkinChoice("light")),
             check("Dark", settings_.skin === "dark", () => void applySkinChoice("dark")),
           ]),
+          sep(),
+          check("Snap to grid", sync.canvas.gridSnap, () => void toggleSnap()),
         ],
       },
       { label: "Diagram", items: diagramMenu() },
@@ -913,25 +975,31 @@ export async function startApp(): Promise<void> {
       void guardUnsaved(openDialogFlow);
       return;
     }
-    if (mod && ev.key.toLowerCase() === "z" && !inText) {
+    // Undo/redo always go through the app history — it interleaves text
+    // edits (coalesced per typing burst) with visual ops; the textarea's
+    // own undo would be reset by every visual edit anyway.
+    if (mod && ev.key.toLowerCase() === "z" && !ev.shiftKey) {
       ev.preventDefault();
       sync.undo();
       void updateToolbarState();
       return;
     }
     if ((mod && ev.key.toLowerCase() === "y") || (mod && ev.shiftKey && ev.key.toLowerCase() === "z")) {
-      if (!inText) {
-        ev.preventDefault();
-        sync.redo();
-        void updateToolbarState();
-      }
+      ev.preventDefault();
+      sync.redo();
+      void updateToolbarState();
+      return;
+    }
+    if (mod && ev.key.toLowerCase() === "a" && !inText) {
+      ev.preventDefault();
+      sync.canvas.selectAll();
       return;
     }
     if (ev.key === "Delete" && !inText) {
       const sel = sync.canvas.selection;
       if (sel) {
         ev.preventDefault();
-        sync.canvasOp({ op: "delete", key: sel.key });
+        deleteSelection();
       }
       return;
     }
@@ -989,6 +1057,7 @@ export async function startApp(): Promise<void> {
 
   applySkin(settings_.skin);
   applyPanelVisibility(settings_.panels);
+  sync.canvas.gridSnap = settings_.snap === true;
   ensureMermaid();
   // Boot with a starter flowchart (clean state) so the canvas is alive from
   // the first frame - the same behavior mermaid.live has.

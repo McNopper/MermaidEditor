@@ -195,6 +195,8 @@
         stroke-width: 2;
         stroke-dasharray: 5 3;
       }
+      /* Extra (shift-selected) nodes: thinner, solid, accent-colored. */
+      .me-sel-extra { stroke: var(--me-accent); stroke-width: 1.5; stroke-dasharray: none; }
       .me-connect-src { stroke: var(--me-accent); stroke-width: 2.5; fill: none; }
 
       #me-canvas-error {
@@ -489,6 +491,7 @@
       <span id="tb-zoom">100%</span>
       <button id="tb-zoomin" title="Zoom in">+</button>
       <button id="tb-fit" title="Fit diagram (Ctrl+0)">Fit</button>
+      <button id="tb-layout" title="Auto layout: drop every manual position and let mermaid arrange the diagram">Auto layout</button>
       <span class="spacer"></span>
       <button id="tb-copy" title="Copy / export">Export ▾</button>
       <button id="tb-theme" title="Skin">Theme ▾</button>

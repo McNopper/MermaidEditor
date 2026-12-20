@@ -45,6 +45,13 @@ export function applyOp(doc: MeDoc, op: MeOp): MeDoc {
     case "removePinComment":
       d.pins = d.pins.filter((p) => p.key !== op.key);
       return d;
+    case "clearPins": {
+      d.pins = [];
+      if (d.model.kind === "flowchart") {
+        for (const n of d.model.nodes) n.pin = null;
+      }
+      return d;
+    }
     default:
       break;
   }

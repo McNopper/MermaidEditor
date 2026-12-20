@@ -1,6 +1,6 @@
 {
   "name": "mermaid-editor",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "private": true,
   "type": "module",
   "description": "Build tooling for MermaidEditor, an offline see-what-you-get Mermaid diagram editor: frontend bundler, engine test bundle, and the verification gate.",
@@ -19,7 +19,8 @@
     "ui:renderall": "node tools/ui-run.mjs renderall",
     "ui:dragtest": "node tools/ui-run.mjs dragtest",
     "gate": "node tools/verify.mjs",
-    "ui:dragtest2": "node tools/ui-run.mjs dragtest2"
+    "ui:dragtest2": "node tools/ui-run.mjs dragtest2",
+    "ui:edittest": "node tools/ui-run.mjs edittest"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",
