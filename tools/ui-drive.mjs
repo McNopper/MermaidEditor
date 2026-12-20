@@ -1898,6 +1898,17 @@ if (phase === "edittest") {
   );
   await screenshot("51-auto-layout.png");
 
+  // K1: Ctrl+0 fits the diagram (the documented Fit shortcut).
+  await evalJs("window.__meCanvas.zoomBy(0.5); 'zoomed'");
+  const zBefore = await evalJs("window.__meCanvas.zoom");
+  await evalJs(`(() => {
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "0", ctrlKey: true, bubbles: true, cancelable: true }));
+    return "sent";
+  })()`);
+  await sleep(250);
+  const zAfter = await evalJs("window.__meCanvas.zoom");
+  assert(zAfter !== zBefore, "K1: Ctrl+0 fits the diagram", `${zBefore} -> ${zAfter}`);
+
   console.log("EDITTEST DONE");
   process.exit(0);
 }

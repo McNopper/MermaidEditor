@@ -19,12 +19,14 @@ exposes are experimental and may change in any release.
 ## Where the code lives
 
 - `frontend/engine/` — pure TypeScript (no DOM, no Tauri): model, parsers,
-  serializers, ops, path surgery. Everything here is headless-testable;
-  **any parser/serializer change must keep `npm test` green** (round-trip
-  stability: `serialize(parse(serialize(t))) === serialize(t)`).
-- `frontend/editor/` — DOM layer. The canvas applies pins via transforms and
-  edge surgery; keep it tolerant of mermaid DOM changes (adapters use
-  `data-ast` first, label-text fallbacks second).
+  serializers, ops, path surgery, edge routing. Everything here is
+  headless-testable; **any parser/serializer change must keep `npm test`
+  green** (round-trip stability: `serialize(parse(serialize(t))) === serialize(t)`).
+- `frontend/editor/` — DOM layer. The canvas applies pins via marked
+  transform wraps and re-routes incident edges (`edges.ts`) between the
+  moved boxes; sequence drags rewrite absolute coordinates (`seqdom.ts`).
+  Keep it tolerant of mermaid DOM changes (adapters use `data-ast` first,
+  label-text/order fallbacks second).
 - `frontend/bridge/` — the only module allowed to import `@tauri-apps/*`
   (enforced by ESLint).
 - `src-tauri/` — the only crate that talks to Tauri. Native dialogs, file IO,

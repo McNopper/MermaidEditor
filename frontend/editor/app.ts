@@ -1011,6 +1011,12 @@ export async function startApp(): Promise<void> {
       }
       return;
     }
+    if (mod && ev.key === "0" && !inText) {
+      // The Fit button's documented shortcut.
+      ev.preventDefault();
+      sync.canvas.fitToContent();
+      return;
+    }
     if (ev.key === "Escape") {
       sync.canvas.setConnectMode(false);
       ($("tb-connect") as HTMLButtonElement).classList.remove("active");

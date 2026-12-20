@@ -4,12 +4,14 @@ One small, representative `.mmd` fixture per mermaid diagram type, covering all
 types supported by the pinned **mermaid 13.0.0** (`frontend/` + this repo
 target v13; AST and keywords are version-sensitive — see root `AGENTS.md`).
 
-Every file here was validated by headless rendering through mermaid 13.0.0
+Every file here is validated by headless rendering through mermaid 13.0.0
 (`mermaid.initialize({ startOnLoad: false })` + `mermaid.render(id, text)` in
-Node, same mechanism as `tests/templates.test.mjs`). **All 36 fixtures render
-OK.** Where a keyword has a `-beta` and a bare variant, the variant that
-renders under 13.0.0 is used (bare `treeView`/`venn`/`wardley`/`railroad-ebnf`
-are canonical in v13; `-beta` forms remain aliases).
+Node) on every gate run — `tests/fixtures.test.mjs` renders each file, checks
+it detects as a known type and round-trips stably through the engine. **All
+38 files (36 families + 2 embedded documents) render OK.** Where a keyword has
+a `-beta` and a bare variant, the variant that renders under 13.0.0 is used
+(bare `treeView`/`venn`/`wardley`/`railroad-ebnf` are canonical in v13;
+`-beta` forms remain aliases).
 
 ## Files
 
@@ -54,15 +56,16 @@ are canonical in v13; `-beta` forms remain aliases).
 
 ## Known failures
 
-None — all 36 fixtures render with mermaid 13.0.0 as committed.
+None — all 38 files render with mermaid 13.0.0 as committed.
 
 ## Maintenance
 
 - Keep each fixture small (a few elements, one representative label); these
-  feed editor tests and visual checks, not showcase demos.
-- When bumping the mermaid pin, re-render every fixture headlessly before
-  committing keyword or syntax changes (see `tests/templates.test.mjs` for the
-  render mechanism).
+  feed editor tests and visual checks (`node tools/ui-run.mjs renderall`
+  renders the whole corpus in the real UI), not showcase demos.
+- When bumping the mermaid pin, the gate re-renders every fixture
+  headlessly; fix keyword or syntax changes here, never in front of the
+  user.
 - Diagram keywords are detected by the engine registry
   (`frontend/engine/registry.ts`); adding a new diagram type means a fixture
   here plus a registry entry.
@@ -71,9 +74,13 @@ None — all 36 fixtures render with mermaid 13.0.0 as committed.
 
 | File | Host keyword | Description |
 | --- | --- | --- |
-| embedded-flowchart.mmd | lowchart LR | Flowchart hosting an embedded sequenceDiagram block (mermaid <id> { ... }) |
-| embedded-state.mmd | stateDiagram | State diagram hosting an embedded lowchart block |
+| `embedded-flowchart.mmd` | `flowchart LR` | Flowchart hosting an embedded `sequenceDiagram` block (`mermaid <id> { ... }`) |
+| `embedded-state.mmd` | `stateDiagram` | State diagram hosting an embedded flowchart block |
 
 Embedded blocks are captured verbatim by the flowchart/state parsers: the
 host stays structured (canvas ops on outer nodes work), the inner diagram
 never leaks into the host model.
+
+mermaid 13.0.0 rejects an embedded block whose id is also an edge endpoint
+(`Duplicate id`), so the embedded block in `embedded-flowchart.mmd` stands
+alone — connect the surrounding nodes, not the block.

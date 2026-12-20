@@ -1,9 +1,10 @@
 # ROADMAP — MermaidEditor
 
 The tracker for decided work. Done lines carry the evidence (gate run,
-tests). No ticket store.
+tests). No ticket store. **Current release: v0.1.4** — every checked line
+below is in the shipped build; unchecked lines are open.
 
-## v0.1.0 — the working editor (this release)
+## v0.1.0 — the working editor
 
 - [x] Tauri 2 shell: window, native dialogs, file IO, settings, clipboard,
       drag-and-drop, unsaved-changes guard, one-file release build
@@ -21,8 +22,10 @@ tests). No ticket store.
       membership, sequence participants/messages/notes/autonumber, class
       members + relations, state transitions, ER entities/attributes/cards,
       mindmap children, pie slices
-- [x] Manual layout: drag with live edge re-anchoring (path surgery);
-      positions persisted as official mermaid v13 pins (`A@{ x, y }`)
+- [x] Manual layout: drag with live edge re-anchoring; positions persisted
+      as official mermaid v13 pins (`A@{ x, y }`) — the mechanism grew
+      through v0.1.2 (follow), v0.1.3 (re-routing, every family) and
+      v0.1.4 (Auto layout, align/distribute)
 - [x] Templates for every mermaid 13 family, headless render-tested in the
       gate; `data-ast` click-to-source mapping; .md fence import/export;
       SVG/PNG/text export
@@ -37,9 +40,9 @@ tests). No ticket store.
       proved unreliable
 - [x] Established-library cross-check adopted as a convention (AGENTS.md):
       native menus replaced the hand-rolled HTML menubar; `base64` crate
-      fixed PNG export writing text instead of bytes; further candidates
-      (svg-pan-zoom, interact.js, lucide, CodeMirror + language-service)
-      tracked below
+      fixed PNG export writing text instead of bytes; the remaining
+      candidates are tracked in v0.4 (CodeMirror text pane, lucide icons,
+      svg-pan-zoom / interact.js evaluation)
 
 ## v0.1.1 — real-UI interaction campaign
 
@@ -61,9 +64,13 @@ tests). No ticket store.
 - [x] Toolchain: canonical UI-test exe is the gate's own
       `src-tauri/target/release/MermaidEditor.exe` (`tools/ui-run.mjs`
       launches it directly; the earlier separate `target-ui-test` tree went
-      stale unnoticed — one build, one artifact);
+      stale unnoticed — one build, one artifact)
 
 ## v0.1.2 — drag with connected-element follow
+
+> Mechanism note: this release re-anchored the auto-layout path (path
+> surgery). v0.1.3 replaced that with real re-routing between the moved
+> boxes (`engine/routing.ts`); the entries below are the delivery log.
 
 - [x] Arrows follow dragged elements, in general: render-time edge
       re-anchoring (`applyPinOffsetsToEdges` — mermaid draws edges to the
@@ -115,7 +122,7 @@ tests). No ticket store.
       sequence, cluster follow, group drag incl. reload and undo);
       dragtest 30/30; full UI battery green; gate PASS (194 engine tests)
 
-## v0.1.4 — editing depth
+## v0.1.4 — layout tools and history
 
 - [x] Auto layout button + menu entry (`clearPins` op: official and comment
       pins in one undo step, then fit to content)
@@ -160,6 +167,11 @@ tests). No ticket store.
 - [ ] CodeMirror 6 text pane via `@mermaid-js/language-service-codemirror`
       (live diagnostics/autocomplete for all 33 grammars) — experimental
       upstream APIs; pin exact versions
+- [ ] Established-library evaluations for the hand-rolled interaction
+      layer (reason stated per AGENTS.md before replacing anything):
+      lucide for toolbar/palette glyphs, svg-pan-zoom and interact.js
+      against the in-house pan/zoom and pointer drag (offline bundle size
+      and the WebView2 pointer-event requirements decide)
 - [ ] Single-instance launch and OS file associations (owner-run registration
       scripts, never by the running app)
 - [ ] Packaging gate per platform (`tauri build` artifacts)

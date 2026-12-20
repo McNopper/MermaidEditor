@@ -72,6 +72,20 @@ around it. Open (Ctrl+O), Save (Ctrl+S), Save As (Ctrl+Shift+S), drag-and-drop,
 recent files, an unsaved-changes guard and dark/light/system skins are
 built in. Export copies Mermaid text or SVG and saves SVG/PNG.
 
+### Keyboard shortcuts
+
+| Keys | Action |
+|---|---|
+| Ctrl+O / Ctrl+S / Ctrl+Shift+S | Open / Save / Save As |
+| Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) | Undo / Redo — one history for typing and visual edits, in every pane |
+| Ctrl+A | Select every element on the canvas |
+| Shift+click | Add / remove an element from the selection |
+| Delete | Delete the selection (every selected element; cascades edges) |
+| F2 | Rename the selected element inline (double-click works too) |
+| Ctrl+0 | Fit the diagram to the view |
+| Esc | Cancel connect mode, close menus and dialogs |
+| Mouse wheel / drag on empty canvas | Zoom / pan |
+
 ## Build
 
 Prerequisites: Node.js 20+ with npm; Rust stable (rustup default profile);
@@ -127,8 +141,8 @@ typecheck`, `cargo test` (in `src-tauri/`).
 | Path | What it is |
 |---|---|
 | `src-tauri/` | The Tauri shell: window, lifecycle, native dialogs, file IO, settings, clipboard — the only crate that talks to Tauri. |
-| `frontend/engine/` | The pure-TypeScript editing brain: document model, per-family parsers and serializers, visual ops, path surgery, layout-pin codec, AST-id mapping, markdown-fence handling. No DOM, no Tauri — fully unit-tested. |
-| `frontend/editor/` | The DOM layer: canvas (mermaid render + interaction overlay + pins), text pane (highlighting, gutter), output pane, properties panel, sync controller, app shell. |
+| `frontend/engine/` | The pure-TypeScript editing brain: document model, per-family parsers and serializers, visual ops, path surgery, edge routing (`routing.ts`), layout pins (official and comment-carried), AST-id mapping, markdown-fence handling. No DOM, no Tauri — fully unit-tested. |
+| `frontend/editor/` | The DOM layer: canvas (mermaid render, pin wraps, edge routing via `edges.ts`, selection/drag, overlay), sequence layout surgery (`seqdom.ts`), text pane (highlighting, gutter), output pane, properties panel, sync controller (history), app shell. |
 | `frontend/bridge/` | The only module allowed to import `@tauri-apps/*`. |
 | `frontend/contract/` | The IPC wire types (mirror of the shell commands). |
 | `tools/` | Frontend bundler, engine bundler, icon generator, About-credits generator, verification-gate driver, CDP UI-test runner/driver. |
