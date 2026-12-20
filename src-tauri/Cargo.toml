@@ -23,6 +23,6 @@ tauri-plugin-dialog = "2"
 tauri-plugin-clipboard-manager = "2"
 # Established library for PNG export: decodes the page's base64 payload
 # before the binary file write.
-base64 = "0.22"
+base64 = "0.23"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
