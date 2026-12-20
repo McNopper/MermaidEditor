@@ -1,0 +1,43 @@
+classDiagram
+    direction LR
+    %% Every class diagram element: members with every visibility, generics,
+    %% annotations, all relationship kinds, cardinalities, notes, namespace,
+    %% direction, classDef and class attachment.
+    class Animal~T~ {
+        <<interface>>
+        +String name
+        -int age
+        #String color
+        ~List~T~ friends
+        +makeSound() String
+        -sleep(int hours)
+        #eat(Food food) bool
+        ~roam()
+    }
+    class Dog {
+        +bark() void
+        +fetch(Toy toy)$
+    }
+    class Cat
+    class Collar
+    class Toy
+    class Food
+    class Vet
+    class Leash
+    class Owner
+    Animal <|-- Dog : extends
+    Animal <|.. Cat : realizes
+    Dog *-- Collar : composition
+    Dog o-- Toy : aggregation
+    Dog --> Food : association
+    Dog ..> Vet : dependency
+    Dog -- Leash : link
+    Owner "1" --> "0..*" Dog : owns
+    note "A class note"
+    note for Dog "A note for Dog"
+    namespace Pets {
+        class Hamster
+    }
+    classDef highlighted fill:#f9f,stroke:#333,stroke-width:4px
+    class Dog highlighted
+    class Cat:::highlighted

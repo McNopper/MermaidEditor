@@ -19,6 +19,8 @@ const WRAPS: WrapPair[] = [
   { open: "[(", close: ")]" },
   { open: "{{", close: "}}" },
   { open: "[[", close: "]]" },
+  // mermaid v13 mindmap shapes: `))bang((` must match before the cloud `)cloud(`.
+  { open: "))", close: "((" },
   { open: ")", close: "(" },
   { open: "[", close: "]" },
   { open: "(", close: ")" },
@@ -30,6 +32,7 @@ function splitWrappers(text: string): {
   inner: string;
   wrapOpen: string;
   wrapClose: string;
+  id: string | null;
 } {
   const t = text.trim();
   const tryWrap = (s: string): { inner: string; wrapOpen: string; wrapClose: string } | null => {
@@ -49,14 +52,14 @@ function splitWrappers(text: string): {
     return null;
   };
   const direct = tryWrap(t);
-  if (direct) return direct;
+  if (direct) return { ...direct, id: null };
   // `root((mind))` form: a leading identifier before the wrapper.
-  const idMatch = /^[\p{L}\p{N}_-]+\s*/u.exec(t);
+  const idMatch = /^([\p{L}\p{N}_-]+)\s*/u.exec(t);
   if (idMatch && idMatch[0].length < t.length) {
     const wrapped = tryWrap(t.slice(idMatch[0].length));
-    if (wrapped) return wrapped;
+    if (wrapped) return { ...wrapped, id: idMatch[1] ?? null };
   }
-  return { inner: unquote(t), wrapOpen: "", wrapClose: "" };
+  return { inner: unquote(t), wrapOpen: "", wrapClose: "", id: null };
 }
 
 export interface MindmapParse {
@@ -96,7 +99,7 @@ export function parseMindmap(
     }
 
     const depth = indentOf(raw);
-    const { inner, wrapOpen, wrapClose } = splitWrappers(t);
+    const { inner, wrapOpen, wrapClose, id } = splitWrappers(t);
 
     while (stack.length > 0 && (stack[stack.length - 1]?.depth ?? -1) >= depth) {
       stack.pop();
@@ -106,6 +109,7 @@ export function parseMindmap(
       // The first (shallowest) node is the root.
       root = {
         key: "m0",
+        id,
         text: inner,
         wrapOpen,
         wrapClose,
@@ -120,6 +124,7 @@ export function parseMindmap(
     }
     const node: MmNode = {
       key: makeKey(parentEntry.node.key),
+      id,
       text: inner,
       wrapOpen,
       wrapClose,
@@ -135,6 +140,7 @@ export function parseMindmap(
   if (!root) {
     root = {
       key: "m0",
+      id: null,
       text: "Root",
       wrapOpen: "",
       wrapClose: "",
@@ -149,9 +155,11 @@ export function parseMindmap(
 
 function serializeNode(node: MmNode, depth: number, out: string[]): void {
   const indent = "  ".repeat(depth);
-  const text = node.wrapOpen
+  const body = node.wrapOpen
     ? `${node.wrapOpen}${node.text}${node.wrapClose}`
     : node.text;
+  // An explicit id is kept whenever it differs from the text.
+  const text = node.id && node.id !== node.text ? `${node.id}${body}` : body;
   out.push(`${indent}${text}`);
   // Icons are written on their own line after the node they decorate.
   if (node.icon) out.push(`${indent}::icon(${node.icon})`);

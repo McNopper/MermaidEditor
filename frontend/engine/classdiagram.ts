@@ -16,8 +16,11 @@ const ID_SOURCE = "[A-Za-z_\\p{L}][\\p{L}\\p{N}_~\\-]*";
 const ID_RE = new RegExp(`^${ID_SOURCE}$`, "u");
 
 const REL_TOKENS: Array<[string, ClsRelKind]> = [
+  // mermaid class diagram relations: extension, realization (a filled
+  // triangle on a dotted line: `<|..`), composition, aggregation,
+  // dependency, association, link and dotted link.
   ["<|--", "extends"],
-  ["..|>", "realizes"],
+  ["<|..", "realizes"],
   ["*--", "composition"],
   ["o--", "aggregation"],
   ["..>", "dependency"],
@@ -43,7 +46,7 @@ export function clsRelToken(kind: ClsRelKind): string {
     case "dependency":
       return "..>";
     case "realizes":
-      return "..|>";
+      return "<|..";
     case "link":
       return "--";
   }
@@ -62,16 +65,26 @@ export function parseClassDiagram(
   const extras: string[] = [];
   let counter = 0;
 
-  const ensure = (id: string, n: number): ClsEntity => {
+  let blockEntity: ClsEntity | null = null;
+  let currentNamespace: string | null = null;
+
+  const ensure = (id: string, n: number, generic: string | null = null): ClsEntity => {
     const existing = byId.get(id);
-    if (existing) return existing;
-    const e: ClsEntity = { id, members: [], srcLine: n };
+    if (existing) {
+      if (generic && !existing.generic) existing.generic = generic;
+      return existing;
+    }
+    const e: ClsEntity = { id, members: [], generic, namespace: currentNamespace, srcLine: n };
     entities.push(e);
     byId.set(id, e);
     return e;
   };
 
-  let blockEntity: ClsEntity | null = null;
+  /** `Name~T~` -> the class id and its generic parameter as written. */
+  const splitGeneric = (name: string): { id: string; generic: string | null } => {
+    const m = /^(.+?)((?:~[^~]+~)+)$/.exec(name);
+    return m ? { id: m[1] ?? name, generic: m[2] ?? null } : { id: name, generic: null };
+  };
 
   for (const line of lines) {
     if (line.text === null) continue;
@@ -93,13 +106,26 @@ export function parseClassDiagram(
 
     const blockStart = /^class\s+(\S+?)\s*\{\s*$/.exec(t);
     if (blockStart) {
-      blockEntity = ensure(blockStart[1] ?? "Class", n);
+      const g = splitGeneric(blockStart[1] ?? "Class");
+      blockEntity = ensure(g.id, n, g.generic);
       continue;
     }
 
     const classMatch = /^class\s+(\S+)\s*$/.exec(t);
     if (classMatch) {
-      ensure(classMatch[1] ?? "Class", n);
+      const g = splitGeneric(classMatch[1] ?? "Class");
+      ensure(g.id, n, g.generic);
+      continue;
+    }
+
+    // `namespace Name {` groups the classes declared until its `}`.
+    const nsMatch = /^namespace\s+(\S+)\s*\{\s*$/.exec(t);
+    if (nsMatch) {
+      currentNamespace = nsMatch[1] ?? null;
+      continue;
+    }
+    if (t === "}" && currentNamespace !== null) {
+      currentNamespace = null;
       continue;
     }
 
@@ -148,14 +174,28 @@ export function parseClassDiagram(
 
 export function serializeClassDiagram(m: ClassModel): string[] {
   const out: string[] = ["classDiagram"];
-  for (const e of m.entities) {
+  const classLines = (e: ClsEntity, indent: string): string[] => {
+    const head = `class ${e.id}${e.generic ?? ""}`;
     if (e.members.length > 0) {
-      out.push(`class ${e.id} {`);
-      for (const member of e.members) out.push(`  ${member}`);
-      out.push("}");
-    } else {
-      out.push(`class ${e.id}`);
+      return [`${indent}${head} {`, ...e.members.map((member) => `${indent}  ${member}`), `${indent}}`];
     }
+    return [`${indent}${head}`];
+  };
+  const topLevel = m.entities.filter((e) => e.namespace === null);
+  const inNamespace = m.entities.filter((e) => e.namespace !== null);
+  for (const e of topLevel) out.push(...classLines(e, ""));
+  // Namespaces are emitted with their classes (an empty namespace is not
+  // valid mermaid); order follows the first class declared in each.
+  const seen = new Set<string>();
+  for (const e of inNamespace) {
+    const ns = e.namespace ?? "";
+    if (seen.has(ns)) continue;
+    seen.add(ns);
+    out.push(`namespace ${ns} {`);
+    for (const member of m.entities.filter((x) => x.namespace === ns)) {
+      out.push(...classLines(member, "  "));
+    }
+    out.push("}");
   }
   for (const r of m.rels) {
     const left = r.cardFrom ? `"${r.cardFrom}" ` : "";

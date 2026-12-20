@@ -1,0 +1,83 @@
+flowchart TD
+    %% Every flowchart element the editor offers, under its mermaid v13 name.
+    %% Classic shapes (Shape reference): Rectangle, Rounded Rectangle, Stadium,
+    %% Diamond, Circle, Double Circle, Hexagon, Cylinder, Framed Rectangle,
+    %% Lean Right, Lean Left, Trapezoid Base Bottom, Trapezoid Base Top, Flag.
+    rect[Rectangle] -->|label in pipes| rounded(Rounded Rectangle)
+    rounded -- label with dashes --> stadium([Stadium])
+    stadium --> diamond{Diamond}
+    diamond -- Yes --> circle((Circle))
+    circle --> dblcircle(((Double Circle)))
+    dblcircle --> hexagon{{Hexagon}}
+    hexagon --> cylinder[(Cylinder)]
+    cylinder --> subr[[Framed Rectangle]]
+    subr --> leanR[/Lean Right/]
+    leanR --> leanL[\Lean Left\]
+    leanL --> trapB[/Trapezoid Base Bottom\]
+    trapB --> trapT[\Trapezoid Base Top/]
+    trapT --> flag>Flag]
+    textblock@{ shape: text, label: "Text Block" }
+    %% Link styles and arrow types (a ::: class attaches to the edge's source id)
+    rect:::emphasized --- openlink[Open link]
+    rect -.- dotted[Dotted link]
+    rect -.-> dottedarrow[Dotted arrow]
+    rect ==> thick[Thick link]
+    rect === thickopen[Thick open link]
+    rect ~~~ invisible[Invisible link]
+    rect --o circlehead((Circle edge))
+    openlink --x crosshead[X edge]
+    dotted <--> bidir[Bidirectional]
+    thick o--o bothcircle[Circle both ends]
+    invisible x--x bothcross[Cross both ends]
+    invisible x--o crosstocircle[Cross to circle]
+    rect -----> longer[Minimum length]
+    %% Named shapes (metadata syntax)
+    doc@{ shape: doc, label: "Document" } --> lindoc@{ shape: lin-doc, label: "Lined Document" }
+    lindoc --> docs@{ shape: docs, label: "Stacked Document" }
+    docs --> notchrect@{ shape: notch-rect, label: "Notched Rectangle" }
+    notchrect --> linrect@{ shape: lin-rect, label: "Lined Rectangle" }
+    linrect --> divrect@{ shape: div-rect, label: "Divided Rectangle" }
+    divrect --> tagrect@{ shape: tag-rect, label: "Tagged Rectangle" }
+    tagrect --> tagdoc@{ shape: tag-doc, label: "Tagged Document" }
+    tagdoc --> smcirc@{ shape: sm-circ, label: "Small Circle" }
+    smcirc --> frcirc@{ shape: fr-circ, label: "Framed Circle" }
+    frcirc --> fork@{ shape: fork, label: "Filled Rectangle" }
+    fork --> hourglass@{ shape: hourglass, label: "Hourglass" }
+    hourglass --> bolt@{ shape: bolt, label: "Lightning Bolt" }
+    bolt --> hcyl@{ shape: h-cyl, label: "Horizontal Cylinder" }
+    hcyl --> lincyl@{ shape: lin-cyl, label: "Lined Cylinder" }
+    lincyl --> delay@{ shape: delay, label: "Half-Rounded Rectangle" }
+    delay --> datastore@{ shape: datastore, label: "Data Store" }
+    datastore --> tri@{ shape: tri, label: "Triangle" }
+    tri --> fliptri@{ shape: flip-tri, label: "Flipped Triangle" }
+    fliptri --> slrect@{ shape: sl-rect, label: "Sloped Rectangle" }
+    slrect --> person@{ shape: person, label: "Person" }
+    person --> cloud@{ shape: cloud, label: "Cloud" }
+    cloud --> notchpent@{ shape: notch-pent, label: "Trapezoidal Pentagon" }
+    notchpent --> strect@{ shape: st-rect, label: "Stacked Rectangle" }
+    strect --> winpane@{ shape: win-pane, label: "Window Pane" }
+    winpane --> bowrect@{ shape: bow-rect, label: "Bow Tie Rectangle" }
+    bowrect --> crosscirc@{ shape: cross-circ, label: "Crossed Circle" }
+    crosscirc --> curvtrap@{ shape: curv-trap, label: "Curv Trapezoid" }
+    curvtrap --> fcirc@{ shape: f-circ, label: "Filled Circle" }
+    fcirc --> brace@{ shape: brace, label: "Curly Brace" }
+    brace --> bracer@{ shape: brace-r, label: "Curly Brace Right" }
+    bracer --> braces@{ shape: braces, label: "Curly Braces" }
+    braces --> odd@{ shape: odd, label: "Odd" }
+    odd --> bang@{ shape: bang, label: "Bang" }
+    bang --> browser@{ shape: browser, label: "Browser" }
+    browser --> bucket@{ shape: bucket, label: "Bucket" }
+    bucket --> console@{ shape: console, label: "Console" }
+    console --> folder@{ shape: folder, label: "Folder" }
+    %% Subgraph with explicit id, title and direction
+    subgraph group1 [A subgraph]
+        direction LR
+        inner1[Inside one] --> inner2[Inside two]
+    end
+    group1 --> rect
+    flag --> group1
+    %% Styling elements
+    classDef emphasized fill:#f9f,stroke:#333,stroke-width:4px
+    class rect,rounded emphasized
+    style diamond fill:#bbf
+    linkStyle 0 stroke:#f66,stroke-width:2px

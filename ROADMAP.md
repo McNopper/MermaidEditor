@@ -1,7 +1,7 @@
 # ROADMAP — MermaidEditor
 
 The tracker for decided work. Done lines carry the evidence (gate run,
-tests). No ticket store. **Current release: v0.1.4** — every checked line
+tests). No ticket store. **Current release: v0.1.5** — every checked line
 below is in the shipped build; unchecked lines are open.
 
 ## v0.1.0 — the working editor
@@ -137,14 +137,32 @@ below is in the shipped build; unchecked lines are open.
 - [x] Proven: `tools/ui-run.mjs edittest` (25 checks); full UI battery
       green; gate PASS (202 engine tests)
 
+## v0.1.5 — mermaid v13 fidelity
+
+- [x] Pin-aware layout plugin (`engine/pinlayout.ts` +
+      `editor/pinlayoutPlugin.ts`): stock engine + pin placement, edge
+      re-routing, marker rotation, labels, subgraph growth and viewBox at
+      layout time; mermaid's own layout ignores pins (LAYOUT_PIN_IGNORED),
+      proven through real mermaid in `tests/pinlayout.test.mjs`
+- [x] All official named shapes lossless; official Shape / Semantic /
+      Short names from one table (`engine/shapes.ts`); diagram titles per
+      the v13 docs navigation
+- [x] Element fixtures per editable family + `tests/elements.test.mjs`
+      (every element of every diagram is used)
+- [x] Render-parity gate `tests/parity.test.mjs` + canvas/output parity in
+      `renderall`
+- [x] Fifteen engine/parser fixes found by the parity gate (see CHANGELOG)
+- [x] Palette: single-line chips, collapsible (toolbar + View menu)
+- [x] Proven: 365 headless tests, full UI battery green, gate PASS
+
 ## v0.2 — layout quality
 
 - [x] Validated diagram fixture corpus (`testdata/diagrams/`, one file per
       mermaid 13 family, render-checked) wired into the gate
-- [ ] Pin-aware layout plugin implementing mermaid 13's `LayoutEngine`
-      contract (`supports: ['pin']`) — the post-render router covers the
-      visual result; the plugin would let mermaid's own layout account
-      for pins (edge-to-edge avoidance, label collision)
+- [x] Pin-aware layout plugin (v0.1.5): the editor's layout honours pins
+      and routes edges to the moved boxes; still open beneath it - edge
+      avoidance between re-routed edges and label-collision refinement
+      inside mermaid's own layout engine
 - [ ] Group-relative pins (spec-conform `tala.pins` semantics) — absolute
       pins plus subgraph drag cover the use case; relative semantics open
 - [x] Drag for state/class/ER entities and mindmap nodes (v0.1.3, plus

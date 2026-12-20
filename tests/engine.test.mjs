@@ -14,6 +14,7 @@ import {
 import { findMermaidFence } from "../.gate/engine.mjs";
 import { parseAstId } from "../.gate/engine.mjs";
 import { routeEdge, borderAnchor, unionBox } from "../.gate/engine.mjs";
+import { FC_SHAPE_INFO, NAMED_SHAPES, DIAGRAM_TYPES } from "../.gate/engine.mjs";
 
 function stable(text) {
   const p1 = parseDiagram(text);
@@ -269,8 +270,12 @@ test("er diagram: cards, attrs, ops", () => {
   assert.deepEqual(attrs[1], { name: "email", type: "varchar(20)", keys: [], comment: null });
   let d = applyOp(doc, { op: "addRel", from: "ORDER", to: "ITEM", left: "zeroOrOne", right: "oneOrMore", identifying: false, label: "contains" });
   const t = serializeDiagram(d);
-  assert.ok(t.includes("ORDER |o..{| ITEM : contains"), t);
+  // mermaid 13.0.0 spells "one or more" on the right `|{` (it rejects `{|`).
+  assert.ok(t.includes("ORDER |o..|{ ITEM : contains"), t);
   assert.equal(serializeDiagram(parseDiagram(t).doc), t);
+  // and a multi-word label is quoted, as mermaid requires
+  const q = stable('erDiagram\n    A ||--o{ B : "made of many"');
+  assert.ok(serializeDiagram(q).includes('A ||--o{ B : "made of many"'));
 });
 
 // ------------------------------------------------- mindmap / pie
@@ -429,6 +434,64 @@ test("unionBox merges boxes", () => {
   );
 });
 
+// ------------------------------------------------------- shape names
+
+test("official v13 named shapes round-trip losslessly (metadata syntax)", () => {
+  const text =
+    'flowchart TD\n' +
+    '  A@{ shape: doc, label: "Document" }\n' +
+    '  B@{ shape: bolt, label: "Link" }\n' +
+    '  A --> B\n' +
+    '  C@{ shape: notch-rect, label: "Card", x: 120, y: 40 }\n';
+  const doc = stable(text);
+  const a = doc.model.nodes.find((n) => n.id === "A");
+  const c = doc.model.nodes.find((n) => n.id === "C");
+  assert.equal(a.shape, "named:doc");
+  assert.equal(c.shape, "named:notch-rect");
+  assert.deepEqual(c.pin, { x: 120, y: 40 });
+  const out = serializeDiagram(doc);
+  assert.ok(out.includes('A@{ shape: doc, label: "Document" }'), out);
+  // a pin rides in the same metadata statement
+  assert.ok(out.includes('C@{ shape: notch-rect, label: "Card", x: 120, y: 40 }'), out);
+  // switching shapes: named -> classic uses the classic syntax, classic ->
+  // named the metadata syntax, both keeping the label
+  const toClassic = serializeDiagram(applyOp(doc, { op: "setShape", key: "A", shape: "diamond" }));
+  assert.ok(toClassic.includes("A{Document}"), toClassic);
+  const toNamed = serializeDiagram(applyOp(doc, { op: "setShape", key: "A", shape: "named:person" }));
+  assert.ok(toNamed.includes('A@{ shape: person, label: "Document" }'), toNamed);
+  // quotes: the model keeps mermaid entity codes literal (as for classic
+  // shapes), and a label typed with real quotes is written as #quot;
+  const q = stable('flowchart TD\n  A@{ shape: doc, label: "Say #quot;hi#quot;" }');
+  assert.equal(q.model.nodes[0].label, "Say #quot;hi#quot;");
+  const typed = serializeDiagram(applyOp(q, { op: "rename", key: "A", label: 'Say "hi"' }));
+  assert.ok(typed.includes('A@{ shape: doc, label: "Say #quot;hi#quot;" }'), typed);
+});
+
+test("shape names come from mermaid v13's shape reference", () => {
+  const byName = Object.fromEntries(FC_SHAPE_INFO.map((s) => [s.name, s]));
+  for (const name of [
+    "Rectangle", "Rounded Rectangle", "Stadium", "Diamond", "Circle", "Double Circle",
+    "Hexagon", "Cylinder", "Framed Rectangle", "Lean Right", "Lean Left",
+    "Trapezoid Base Bottom", "Trapezoid Base Top", "Flag", "Text Block",
+  ]) {
+    assert.ok(byName[name], `missing ${name}`);
+  }
+  assert.equal(byName["Framed Rectangle"].short, "fr-rect");
+  assert.equal(byName["Cylinder"].semantic, "Database");
+  assert.equal(byName["Lean Right"].classic, "Parallelogram");
+  assert.ok(NAMED_SHAPES.some((n) => n.short === "doc" && n.name === "Document"));
+  // every short name is unique across both lists (a node's shape is
+  // identified by it)
+  const shorts = [...FC_SHAPE_INFO.map((s) => s.short), ...NAMED_SHAPES.map((n) => n.short)];
+  assert.equal(new Set(shorts).size, shorts.length, "duplicate short names");
+  // the diagram titles follow the v13 docs navigation
+  const titles = Object.fromEntries(DIAGRAM_TYPES.map((d) => [d.type, d.label]));
+  assert.equal(titles.sequence, "Sequence Diagram");
+  assert.equal(titles.er, "Entity Relationship Diagram");
+  assert.equal(titles.gitgraph, "GitGraph (Git) Diagram");
+  assert.equal(titles.pie, "Pie Chart");
+});
+
 // ------------------------------------------------------- comment pins
 //
 // Families without official position syntax carry layout pins as plain
@@ -498,6 +561,34 @@ test("clearPins drops official and comment pins (auto layout)", () => {
     pt: { x: 1, y: 2 },
   });
   assert.deepEqual(applyOp(cls, { op: "clearPins" }).pins, []);
+});
+
+test("plain %% comments survive the round-trip in every structured family", () => {
+  // The non-flowchart parsers work on masked lines; without the doc-level
+  // comment list the next serialization would silently drop them.
+  const bodies = {
+    class: "classDiagram\nclass A",
+    state: "stateDiagram-v2\n[*] --> A",
+    er: "erDiagram\nA ||--o{ B : r",
+    mindmap: "mindmap\n  root((R))\n    Ideas",
+    sequence: "sequenceDiagram\nparticipant A\nparticipant B\nA->>B: hi",
+  };
+  for (const [kind, body] of Object.entries(bodies)) {
+    const doc = stable(`${body}\n%% my note`);
+    assert.ok(doc.comments.includes("%% my note"), `${kind}: comment kept`);
+    assert.ok(serializeDiagram(doc).includes("%% my note"), `${kind}: comment re-emitted`);
+    // a comment and a pin together stay both
+    const both = stable(`${body}\n%% my note\n%% me-pin A@{ x: 1, y: 2 }`);
+    const out = serializeDiagram(both);
+    assert.ok(out.includes("%% my note") && out.includes("%% me-pin A@{ x: 1, y: 2 }"), `${kind}: note + pin`);
+  }
+  // flowchart keeps its comments in place (its parser sees the raw lines)
+  const fc = stable("flowchart TD\n%% top note\nA --> B");
+  assert.deepEqual(fc.comments, []);
+  assert.ok(serializeDiagram(fc).includes("%% top note"));
+  // preview families (generic fallback) never lose a comment either
+  const g = stable("gantt\ntitle T\n%% gantt note");
+  assert.ok(serializeDiagram(g).includes("%% gantt note"));
 });
 
 test("mindmap pins prune with subtree deletes; sequence pins with participants", () => {

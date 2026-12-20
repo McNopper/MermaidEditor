@@ -29,7 +29,14 @@ export function parseStateDiagram(
   const ensure = (id: string, n: number): StEntity => {
     const existing = byId.get(id);
     if (existing) return existing;
-    const e: StEntity = { id, label: null, composite: false, inner: [], srcLine: n };
+    const e: StEntity = {
+      id,
+      label: null,
+      composite: false,
+      inner: [],
+      stereotype: null,
+      srcLine: n,
+    };
     entities.push(e);
     byId.set(id, e);
     return e;
@@ -76,6 +83,7 @@ export function parseStateDiagram(
     if (compStart) {
       composite = ensure(compStart[1] ?? "state", n);
       composite.composite = true;
+      composite.srcLine = n;
       continue;
     }
 
@@ -86,15 +94,18 @@ export function parseStateDiagram(
     if (labeled) {
       const e = ensure(labeled[2] ?? "state", n);
       e.label = labeled[1] ?? null;
+      e.srcLine = n;
       continue;
     }
 
     const stateKeyword = /^state\s+(\S+?)\s*(<<.+>>)?\s*$/.exec(t);
     if (stateKeyword) {
+      const e = ensure(stateKeyword[1] ?? "state", n);
       if (stateKeyword[2]) {
-        extras.push(t); // stereotypes stay verbatim
-      } else {
-        ensure(stateKeyword[1] ?? "state", n);
+        // `state X <<fork>>`: a stereotype declaration, kept on the entity
+        // so the serializer can place it in statement order.
+        e.stereotype = stateKeyword[2].replace(/^<<|>>$/g, "").trim();
+        e.srcLine = n;
       }
       continue;
     }
@@ -132,21 +143,30 @@ export function parseStateDiagram(
 
 export function serializeStateDiagram(m: StateModel): string[] {
   const out: string[] = ["stateDiagram-v2"];
+  // mermaid lays a state diagram out in statement order, so declarations
+  // and transitions are emitted interleaved by their source line. A plain
+  // state that transitions introduce gets no declaration line (a redundant
+  // `state X` would change the drawing); declarations exist for composite,
+  // described, stereotyped and unreferenced states.
+  const referenced = new Set(m.rels.flatMap((r) => [r.from, r.to]));
+  const statements: { n: number; lines: string[] }[] = [];
   for (const e of m.entities) {
     if (e.composite) {
-      out.push(`state ${e.id} {`);
-      for (const inner of e.inner) out.push(inner);
-      out.push("}");
+      statements.push({ n: e.srcLine, lines: [`state ${e.id} {`, ...e.inner, "}"] });
+    } else if (e.stereotype) {
+      statements.push({ n: e.srcLine, lines: [`state ${e.id} <<${e.stereotype}>>`] });
     } else if (e.label && e.label !== e.id) {
-      out.push(`state "${e.label}" as ${e.id}`);
-    } else {
-      out.push(`state ${e.id}`);
+      statements.push({ n: e.srcLine, lines: [`state "${e.label}" as ${e.id}`] });
+    } else if (!referenced.has(e.id)) {
+      statements.push({ n: e.srcLine, lines: [`state ${e.id}`] });
     }
   }
   for (const r of m.rels) {
     const label = r.label ? ` : ${r.label}` : "";
-    out.push(`${r.from} --> ${r.to}${label}`);
+    statements.push({ n: r.srcLine, lines: [`${r.from} --> ${r.to}${label}`] });
   }
+  statements.sort((a, b) => a.n - b.n);
+  for (const s of statements) out.push(...s.lines);
   for (const extra of m.extras) out.push(extra);
   return out;
 }

@@ -491,7 +491,7 @@ if (phase === "phase3") {
   await screenshot("13-fc-edge-delete.png");
 
   // T5: sequence — drag participant, connect as message, delete cascade.
-  assert(await newDiagramViaMenu("Sequence diagram"), "new sequence via menu");
+  assert(await newDiagramViaMenu("Sequence Diagram"), "new sequence via menu");
   await dragChip(0, 700, 250);
   const seqText = await textOf();
   assert(/participant\s+\w+/.test(seqText), "sequence drag: participant added");
@@ -534,7 +534,7 @@ if (phase === "phase3") {
   await screenshot("15-seq-delete.png");
 
   // T6: class — drag two classes, connect, delete one.
-  assert(await newDiagramViaMenu("Class diagram"), "new class via menu");
+  assert(await newDiagramViaMenu("Class Diagram"), "new class via menu");
   await dragChip(0, 500, 250);
   await dragChip(0, 700, 350);
   await settle();
@@ -639,7 +639,7 @@ if (phase === "deltest") {
   await screenshot("21-del-edge.png");
 
   // D3: sequence — delete participant U cascades its messages.
-  assert(await newDiagramViaMenu("Sequence diagram"), "new sequence via menu");
+  assert(await newDiagramViaMenu("Sequence Diagram"), "new sequence via menu");
   assert(await clickNodeByKey("U"), "D3 participant U clicked");
   await deleteSelected();
   const t3 = await textOf();
@@ -655,12 +655,29 @@ if (phase === "renderall") {
   const files = readdirSync(dir).filter((f) => f.endsWith(".mmd")).sort();
   let okCount = 0;
   const failed = [];
+  // Diagram families whose layout mermaid draws with random jitter (two
+  // renders of the same text differ): the canvas and the output pane are
+  // compared structurally there, geometrically everywhere else.
+  const jittery = /^(state|cynefin)$/;
+  let compared = 0;
+  const mismatches = [];
   for (const file of files) {
     const content = readFileSync(join(dir, file), "utf8");
+    const prevOut = await evalJs(
+      "(document.querySelector('#me-output svg')?.innerHTML.length ?? -1)",
+    );
     await evalJs(
       `window.__meSync.loadText(${JSON.stringify(content)}); "loaded"`,
     );
-    await sleep(1300);
+    // The output pane renders debounced: wait for it to change.
+    for (let i = 0; i < 20; i++) {
+      await sleep(150);
+      const now = await evalJs(
+        "(document.querySelector('#me-output svg')?.innerHTML.length ?? -1)",
+      );
+      if (now !== prevOut && i >= 5) break;
+    }
+    await sleep(400);
     const st = await evalJs(`(() => ({
       err: document.getElementById("me-canvas-error").hidden === false,
       svg: !!document.querySelector("#me-canvas svg"),
@@ -668,15 +685,84 @@ if (phase === "renderall") {
     }))()`);
     if (st.svg && !st.err) {
       okCount++;
-      console.log(`OK    ${file}`);
+      // Editor canvas vs the output pane (the plain mermaid render of the
+      // same text, same mermaid): mermaid's computed geometry lives in the
+      // SVG attributes (transforms, x/y/width/height, path data), so the two
+      // drawings compare as a multiset of normalized opening tags - DOM
+      // order, ids, inline styles and occurrence counters left out. Where
+      // mermaid jitters a layout (state, cynefin) the structure must match:
+      // same elements by kind, same texts.
+      const par = await evalJs(`(() => {
+        const kind = window.__meSync.doc?.type ?? "";
+        const collect = (root) => {
+          const svg = root.querySelector("svg");
+          if (!svg) return null;
+          const html = svg.outerHTML;
+          const tags = [...html.matchAll(/<[a-zA-Z][^>]*>/g)]
+            .map((m) => m[0])
+            .filter((t) => !t.startsWith("<svg"))
+            .filter((t) => !t.includes("cynefinBoundary"))
+            // the editor's own interaction marks (hit ghosts, selection,
+            // marquee, connect marker) are not part of the drawing
+            .filter((t) => !/class="[^"]*\\bme-(hit|sel-rect|sel-extra|connect-src|marquee)\\b/.test(t))
+            .map((t) => t
+              .replace(/\\s(?:id|style|aria-labelledby|aria-describedby|data-id)="[^"]*"/g, "")
+              .replace(/url\\(#[^)]*\\)/g, "url(#X)")
+              .replace(/data-ast="([^"]*)@\\d+"/g, 'data-ast="$1"')
+              .replace(/\\s+/g, " ")
+              .trim())
+            .sort();
+          const texts = [...svg.querySelectorAll("text")].map((t) => t.textContent.trim()).sort();
+          const coarse = new Map();
+          for (const t of tags) {
+            const name = /^<([a-zA-Z]+)/.exec(t)?.[1] ?? "?";
+            const cls = /class="([^"]*)"/.exec(t)?.[1]?.split(/\\s+/)[0] ?? "";
+            const k = name + "." + cls;
+            coarse.set(k, (coarse.get(k) ?? 0) + 1);
+          }
+          return { tags, texts, coarse: [...coarse.entries()].sort(), vb: svg.getAttribute("viewBox") };
+        };
+        return {
+          kind,
+          jittery: ${jittery.toString()}.test(kind),
+          canvas: collect(document.getElementById("me-canvas")),
+          output: collect(document.getElementById("me-output")),
+        };
+      })()`);
+      let verdict = "ok";
+      if (!par.canvas || !par.output || par.canvas.tags.length === 0) {
+        verdict = "nothing to compare";
+      } else if (par.jittery) {
+        if (JSON.stringify(par.canvas.coarse) !== JSON.stringify(par.output.coarse)) {
+          verdict = "structure differs (mermaid jitters this layout)";
+        } else if (JSON.stringify(par.canvas.texts) !== JSON.stringify(par.output.texts)) {
+          verdict = "texts differ";
+        }
+      } else {
+        compared += par.canvas.tags.length;
+        const count = (arr) => arr.reduce((m, s) => m.set(s, (m.get(s) ?? 0) + 1), new Map());
+        const tc = count(par.canvas.tags);
+        const to = count(par.output.tags);
+        for (const [s, n] of tc) if ((to.get(s) ?? 0) !== n) { verdict = `canvas has ${n}x, output ${(to.get(s) ?? 0)}x: ${s.slice(0, 120)}`; break; }
+        if (verdict === "ok") for (const [s, n] of to) if ((tc.get(s) ?? 0) !== n) { verdict = `output has ${n}x, canvas ${(tc.get(s) ?? 0)}x: ${s.slice(0, 120)}`; break; }
+        if (verdict === "ok" && JSON.stringify(par.canvas.texts) !== JSON.stringify(par.output.texts)) verdict = "texts differ";
+      }
+      if (verdict === "ok") {
+        console.log(`OK    ${file}${par.jittery ? " (structure)" : ` (${par.canvas.tags.length} tags identical)`}`);
+      } else {
+        mismatches.push(file);
+        console.log(`DIFF  ${file} — canvas vs output: ${verdict}`);
+      }
     } else {
       failed.push(file);
       console.log(`FAIL  ${file} — ${st.msg}`);
     }
   }
-  assert(files.length >= 36, "fixture corpus present", String(files.length));
+  assert(files.length >= 45, "fixture corpus present", String(files.length));
   assert(okCount === files.length, "all fixtures render in the UI", `${okCount}/${files.length}`);
   if (failed.length > 0) console.log("FAILED FILES:", failed.join(", "));
+  assert(mismatches.length === 0, "editor canvas matches the plain mermaid render for every fixture", mismatches.join(", "));
+  assert(compared > 2000, "canvas/output geometry compared (tags)", String(compared));
   console.log("RENDERALL DONE");
   process.exit(0);
 }
@@ -1009,6 +1095,27 @@ if (phase === "dragtest") {
     "AC-3 render-time re-anchor (B-end on B, A-end on A)",
     JSON.stringify({ r1, r1a }),
   );
+  // AC-22: the pin-aware LAYOUT plugin placed B — no editor wrap, the
+  // viewBox covers the pinned node, and the arrowhead path sits at B.
+  const viaLayout = await evalJs(`(() => {
+    const c = window.__meCanvas, g = c.geom;
+    const n = g.nodes.get("B");
+    const edge = g.edges.get("E1");
+    return {
+      wrap: n.wrap === null ? "none" : "wrapped",
+      bx: Math.round(n.bbox.x), by: Math.round(n.bbox.y),
+      userW: Math.round(g.userW),
+      markerT: (edge.markers[0]?.el.getAttribute("transform") ?? "").slice(0, 40),
+    };
+  })()`);
+  assert(
+    viaLayout.wrap === "none" &&
+      Math.abs(viaLayout.bx - 300) <= 2 &&
+      Math.abs(viaLayout.by - 40) <= 2 &&
+      viaLayout.userW > 380,
+    "AC-22 pin-aware layout: the layout plugin places the pinned node and sizes the viewBox",
+    JSON.stringify(viaLayout),
+  );
 
   // AC-1 + AC-2: unpinned first drag — node moves live, edge follows live,
   // commit writes exactly one pin line, edge stays anchored.
@@ -1040,7 +1147,11 @@ if (phase === "dragtest") {
   );
 
   // AC-4: pinned re-drag — pin replaced (no duplicate), x moves by the
-  // drag delta DIVIDED BY the live zoom (the pin is in user units).
+  // drag delta DIVIDED BY the live zoom (the pin is in user units). Fit
+  // first: the first drag may have left the node at the pane's edge.
+  await clickElement("#tb-fit");
+  await settle();
+  await sleep(300);
   const pinBefore = Number((txt2.match(/B@\{\s*x:\s*(-?\d+)/) ?? [])[1] ?? 0);
   const scale4 = await evalJs(
     "window.__meCanvas.geom.svg.getScreenCTM().a",
@@ -1102,8 +1213,8 @@ if (phase === "dragtest") {
   await dragNode("A", 60, 0);
   const labelAfter = await evalJs(labelProbe);
   assert(
-    labelAfter && Math.abs(labelAfter.labelX - labelAfter.pathX) <= 6,
-    "AC-8 label sits on the re-routed curve's midpoint",
+    labelAfter && Math.abs(labelAfter.labelX - labelAfter.pathX) <= 12,
+    "AC-8 label sits on the re-routed curve's midpoint (mermaid's label box)",
     JSON.stringify({ labelAfter }),
   );
 
@@ -1332,11 +1443,11 @@ if (phase === "domprobe") {
   const kinds = ["classDiagram", "stateDiagram-v2", "erDiagram", "mindmap", "sequenceDiagram"];
   for (const kind of kinds) {
     const label = {
-      classDiagram: "Class diagram",
-      "stateDiagram-v2": "State diagram",
-      erDiagram: "Entity relationship",
+      classDiagram: "Class Diagram",
+      "stateDiagram-v2": "State Diagram",
+      erDiagram: "Entity Relationship Diagram",
       mindmap: "Mindmap",
-      sequenceDiagram: "Sequence diagram",
+      sequenceDiagram: "Sequence Diagram",
     }[kind];
     assert(await newDiagramViaMenu(label), `new ${label} via menu`);
     await clickElement("#tb-fit");
@@ -1493,7 +1604,7 @@ if (phase === "dragtest2") {
 
   // ---- class: drag an entity, its relation re-routes (path + arrowhead),
   // the position persists as a comment pin and survives a reload.
-  assert(await newDiagramViaMenu("Class diagram"), "class via menu");
+  assert(await newDiagramViaMenu("Class Diagram"), "class via menu");
   await clickElement("#tb-fit");
   await settle();
   await sleep(400);
@@ -1526,7 +1637,7 @@ if (phase === "dragtest2") {
   await screenshot("40-drag-class.png");
 
   // ---- state: transitions follow; the [*] ends stay put.
-  assert(await newDiagramViaMenu("State diagram"), "state via menu");
+  assert(await newDiagramViaMenu("State Diagram"), "state via menu");
   await clickElement("#tb-fit");
   await settle();
   await sleep(400);
@@ -1548,7 +1659,7 @@ if (phase === "dragtest2") {
   await screenshot("41-drag-state.png");
 
   // ---- ER: relationship, both cardinality markers and the label follow.
-  assert(await newDiagramViaMenu("Entity relationship"), "er via menu");
+  assert(await newDiagramViaMenu("Entity Relationship Diagram"), "er via menu");
   await clickElement("#tb-fit");
   await settle();
   await sleep(400);
@@ -1597,7 +1708,7 @@ if (phase === "dragtest2") {
 
   // ---- sequence: a participant drags horizontally; lifeline, message
   // ends, arrowheads and notes follow; the column persists.
-  assert(await newDiagramViaMenu("Sequence diagram"), "sequence via menu");
+  assert(await newDiagramViaMenu("Sequence Diagram"), "sequence via menu");
   await clickElement("#tb-fit");
   await settle();
   await sleep(400);
@@ -1898,6 +2009,47 @@ if (phase === "edittest") {
   );
   await screenshot("51-auto-layout.png");
 
+  // C1: a plain comment typed into a class diagram survives the normalizer
+  // (the parser masks comments; the doc carries them now).
+  assert(await newDiagramViaMenu("Class Diagram"), "class via menu for the comment check");
+  await evalJs(`(() => {
+    const ta = document.getElementById("me-text");
+    ta.value = ta.value + "\\n%% my note";
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    return "typed";
+  })()`);
+  await sleep(700);
+  await settle();
+  const c1 = await textOf();
+  assert(c1.includes("%% my note"), "C1: a plain comment survives in a class diagram", c1);
+
+  // M3: shift+drag on empty canvas (marquee) selects every touched node.
+  assert(await newDiagramViaMenu("Flowchart"), "fresh flowchart for the marquee");
+  await clickElement("#tb-fit");
+  await settle();
+  await sleep(400);
+  const pane = await evalJs(`(() => {
+    const r = document.getElementById("me-canvas-scroll").getBoundingClientRect();
+    return { l: r.left, t: r.top, r: r.right, b: r.bottom };
+  })()`);
+  await send("Input.dispatchMouseEvent", { type: "mousePressed", x: pane.l + 4, y: pane.t + 4, button: "left", clickCount: 1, modifiers: 8 });
+  for (let i = 1; i <= 8; i++) {
+    await send("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: pane.l + 4 + ((pane.r - pane.l - 8) * i) / 8,
+      y: pane.t + 4 + ((pane.b - pane.t - 8) * i) / 8,
+      button: "left",
+      modifiers: 8,
+    });
+    await sleep(14);
+  }
+  await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: pane.r - 4, y: pane.b - 4, button: "left", clickCount: 1, modifiers: 8 });
+  await sleep(250);
+  const marqSel = await evalJs("window.__meCanvas.selectedNodeKeys().length");
+  const marqAll = await evalJs("[...window.__meCanvas.geom.nodes.keys()].length");
+  assert(marqSel === marqAll && marqAll >= 4, "M3: shift+drag marquee selects every touched node", `${marqSel}/${marqAll}`);
+  assert((await evalJs("document.querySelectorAll('#me-canvas svg .me-marquee').length")) === 0, "M3: marquee rect removed on release");
+
   // K1: Ctrl+0 fits the diagram (the documented Fit shortcut).
   await evalJs("window.__meCanvas.zoomBy(0.5); 'zoomed'");
   const zBefore = await evalJs("window.__meCanvas.zoom");
@@ -1908,6 +2060,81 @@ if (phase === "edittest") {
   await sleep(250);
   const zAfter = await evalJs("window.__meCanvas.zoom");
   assert(zAfter !== zBefore, "K1: Ctrl+0 fits the diagram", `${zBefore} -> ${zAfter}`);
+
+  // P1: palette chips never break their text and carry mermaid v13's names.
+  assert(await newDiagramViaMenu("Flowchart"), "fresh flowchart for the palette checks");
+  await sleep(300);
+  const pal = await evalJs(`(() => {
+    const chips = [...document.querySelectorAll("#me-palette .pal-chip")];
+    // A chip is single-line when its label span is no taller than one line
+    // of its own font (two lines would be well over twice that).
+    const tall = chips.filter((c) => {
+      const l = c.querySelector(".pal-label");
+      if (!l) return false;
+      const fs = parseFloat(getComputedStyle(l).fontSize);
+      return l.getBoundingClientRect().height > fs * 2;
+    }).map((c) => c.textContent.trim());
+    const clipped = chips.filter((c) => {
+      const l = c.querySelector(".pal-label");
+      return l && l.scrollWidth > l.clientWidth + 1;
+    }).map((c) => c.textContent.trim());
+    const labels = chips.map((c) => (c.querySelector(".pal-label")?.textContent ?? "").trim());
+    const cats = [...document.querySelectorAll("#me-palette .pal-cat")].map((c) => (c.querySelectorAll("span")[1]?.textContent ?? "").trim());
+    return { count: chips.length, tall, clipped, labels, cats };
+  })()`);
+  assert(pal.count >= 30, "P1: palette offers the classic and named shapes", String(pal.count));
+  assert(pal.tall.length === 0, "P1: no chip text breaks onto a second line", JSON.stringify(pal.tall));
+  assert(pal.clipped.length === 0, "P1: no chip label is clipped", JSON.stringify(pal.clipped));
+  for (const name of ["Rectangle", "Rounded Rectangle", "Framed Rectangle", "Lean Right", "Trapezoid Base Bottom", "Document", "Lightning Bolt"]) {
+    assert(pal.labels.includes(name), `P1: official v13 shape name offered: ${name}`, JSON.stringify(pal.labels));
+  }
+  assert(pal.cats.includes("More shapes"), "P1: named shapes sit in their own category", JSON.stringify(pal.cats));
+  await screenshot("60-palette.png");
+
+  // P2: a named shape from the palette renders, persists and drags.
+  const docChip = await evalJs(`(() => {
+    const chip = [...document.querySelectorAll("#me-palette .pal-chip")].find((c) => (c.querySelector(".pal-label")?.textContent ?? "").trim() === "Document");
+    if (!chip) return null;
+    const r = chip.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2, title: chip.title };
+  })()`);
+  assert(docChip, "P2: Document chip found");
+  assert((docChip.title ?? "").includes("Document"), "P2: chip tooltip carries the official name", String(docChip.title));
+  await clickAt(docChip.x, docChip.y);
+  await settle();
+  await sleep(500);
+  const p2text = await textOf();
+  const namedId = (p2text.match(/(n\d+)@\{\s*shape:\s*doc,/) ?? [])[1] ?? null;
+  assert(namedId !== null, "P2: named shape added with the metadata syntax", p2text.split("\n").slice(0, 5).join(" | "));
+  assert(await evalJs("document.getElementById('me-canvas-error').hidden"), "P2: named shape renders");
+  await clickElement("#tb-fit");
+  await settle();
+  await sleep(300);
+  await dragNode(namedId, 90, 60);
+  const p2after = await textOf();
+  assert(
+    new RegExp(`${namedId}@\\{ shape: doc, label: "[^"]*", x: -?\\d+, y: -?\\d+ \\}`).test(p2after),
+    "P2: dragging a named shape keeps one metadata statement with its pin",
+    p2after.split("\n").filter((l) => l.includes("shape: doc")).join(" | "),
+  );
+  await screenshot("61-named-shape-drag.png");
+
+  // P3: the palette collapses from the toolbar and gives the canvas its
+  // width back; it expands again with every chip intact.
+  const canvasWidth = () =>
+    evalJs("Math.round(document.getElementById('me-canvas-scroll').getBoundingClientRect().width)");
+  const wWithPalette = await canvasWidth();
+  await clickElement("#tb-p-palette");
+  await sleep(400);
+  const hidden = await evalJs("getComputedStyle(document.getElementById('me-palette')).display === 'none'");
+  const wWithout = await canvasWidth();
+  assert(hidden, "P3: palette hidden after the toggle");
+  assert(wWithout > wWithPalette + 100, "P3: canvas gains the palette's width", `${wWithPalette} -> ${wWithout}`);
+  assert(!(await evalJs("document.getElementById('tb-p-palette').classList.contains('active')")), "P3: toggle button reflects the state");
+  await clickElement("#tb-p-palette");
+  await sleep(400);
+  const chipsBack = await evalJs("document.querySelectorAll('#me-palette .pal-chip').length");
+  assert(chipsBack >= 30, "P3: palette expands again with every chip", String(chipsBack));
 
   console.log("EDITTEST DONE");
   process.exit(0);

@@ -27,7 +27,7 @@ export const DIAGRAM_TYPES: DiagramMeta[] = [
   },
   {
     type: "sequence",
-    label: "Sequence diagram",
+    label: "Sequence Diagram",
     tier: "visual",
     template: T(`sequenceDiagram
     autonumber
@@ -39,7 +39,7 @@ export const DIAGRAM_TYPES: DiagramMeta[] = [
   },
   {
     type: "class",
-    label: "Class diagram",
+    label: "Class Diagram",
     tier: "visual",
     template: T(`classDiagram
     class Animal {
@@ -51,7 +51,7 @@ export const DIAGRAM_TYPES: DiagramMeta[] = [
   },
   {
     type: "state",
-    label: "State diagram",
+    label: "State Diagram",
     tier: "visual",
     template: T(`stateDiagram-v2
     [*] --> Idle
@@ -61,7 +61,7 @@ export const DIAGRAM_TYPES: DiagramMeta[] = [
   },
   {
     type: "er",
-    label: "Entity relationship",
+    label: "Entity Relationship Diagram",
     tier: "visual",
     template: T(`erDiagram
     CUSTOMER ||--o{ ORDER : places
@@ -88,7 +88,7 @@ export const DIAGRAM_TYPES: DiagramMeta[] = [
   },
   {
     type: "pie",
-    label: "Pie chart",
+    label: "Pie Chart",
     tier: "visual",
     template: T(`pie title Effort
     "Research" : 30
@@ -106,7 +106,7 @@ export const DIAGRAM_TYPES: DiagramMeta[] = [
   },
   {
     type: "usecase",
-    label: "Use case diagram",
+    label: "Use Case Diagram",
     tier: "preview",
     template: T(`usecase
     actor Customer("Customer")
@@ -125,7 +125,7 @@ export const DIAGRAM_TYPES: DiagramMeta[] = [
   },
   {
     type: "block",
-    label: "Block diagram",
+    label: "Block Diagram",
     tier: "preview",
     template: T(`block-beta
     columns 2
@@ -134,7 +134,7 @@ export const DIAGRAM_TYPES: DiagramMeta[] = [
   },
   {
     type: "c4",
-    label: "C4 diagram",
+    label: "C4 Diagram",
     tier: "preview",
     template: T(`C4Context
     title System context
@@ -144,7 +144,7 @@ export const DIAGRAM_TYPES: DiagramMeta[] = [
   },
   {
     type: "gantt",
-    label: "Gantt chart",
+    label: "Gantt",
     tier: "preview",
     template: T(`gantt
     title Project plan
@@ -167,7 +167,7 @@ export const DIAGRAM_TYPES: DiagramMeta[] = [
   },
   {
     type: "gitgraph",
-    label: "Git graph",
+    label: "GitGraph (Git) Diagram",
     tier: "preview",
     template: T(`gitGraph
     commit id: "init"
@@ -180,7 +180,7 @@ export const DIAGRAM_TYPES: DiagramMeta[] = [
   },
   {
     type: "quadrant",
-    label: "Quadrant chart",
+    label: "Quadrant Chart",
     tier: "preview",
     template: T(`quadrantChart
     title Priorities
@@ -195,7 +195,7 @@ export const DIAGRAM_TYPES: DiagramMeta[] = [
   },
   {
     type: "journey",
-    label: "User journey",
+    label: "User Journey",
     tier: "preview",
     template: T(`journey
     title A day
@@ -227,7 +227,7 @@ Income,Saving,40`),
   },
   {
     type: "xychart",
-    label: "XY chart",
+    label: "XY Chart",
     tier: "preview",
     template: T(`xychart-beta
     title "Sales"
@@ -256,7 +256,7 @@ Income,Saving,40`),
   },
   {
     type: "requirement",
-    label: "Requirements",
+    label: "Requirement Diagram",
     tier: "preview",
     template: T(`requirementDiagram
     requirement req_1 {
@@ -300,7 +300,7 @@ Income,Saving,40`),
   },
   {
     type: "eventmodeling",
-    label: "Event modeling",
+    label: "Event Modeling",
     tier: "preview",
     template: null,
   },
@@ -318,7 +318,7 @@ Income,Saving,40`),
   },
   {
     type: "treeview",
-    label: "Tree view",
+    label: "TreeView",
     tier: "preview",
     template: null,
   },
@@ -330,7 +330,7 @@ Income,Saving,40`),
   },
   {
     type: "wardley",
-    label: "Wardley map",
+    label: "Wardley",
     tier: "preview",
     template: null,
   },

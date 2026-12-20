@@ -4,6 +4,66 @@ All notable changes to MermaidEditor, newest first. Versions follow
 [Semantic Versioning](https://semver.org/); each release is a portable
 one-file build per platform (`npx tauri build`, no installer).
 
+## [0.1.5] - 2026-12-20
+
+Mermaid v13 fidelity: a pin-aware layout plugin, official names everywhere,
+lossless element support, and two new gates - render parity against stock
+mermaid and element coverage.
+
+### Added
+
+- **Pin-aware layout plugin** (`mermaid-editor-pin`, `frontend/engine/
+  pinlayout.ts` + `editor/pinlayoutPlugin.ts`): mermaid 13's built-in
+  layout *ignores* `A@{ x, y }` pins (it warns `LAYOUT_PIN_IGNORED`); the
+  editor now registers a layout that runs the stock engine and then
+  places pinned nodes, re-routes their edges, rotates the arrowheads,
+  places the labels, grows subgraphs around moved members and sizes the
+  viewBox - at layout time, identically in the canvas and the output pane.
+  Headless proof in `tests/pinlayout.test.mjs` through real mermaid.
+- **Every official v13 shape, losslessly**: all 38 named shapes of the
+  shape reference (`@{ shape: doc }` ...) parse, serialize and render;
+  the palette offers 24 of them under "More shapes", the properties panel
+  and the Diagram menu list them all.
+- **Official names** (`frontend/engine/shapes.ts`): shapes carry mermaid
+  v13's Shape Name / Semantic Name / Short Name (Rectangle, Rounded
+  Rectangle, Framed Rectangle, Lean Right, Trapezoid Base Bottom ...);
+  the diagram titles follow the v13 docs navigation (Sequence Diagram,
+  Entity Relationship Diagram, GitGraph (Git) Diagram, Pie Chart ...).
+- **Element fixtures** (`testdata/diagrams/elements-*.mmd`): one
+  "every element" fixture per editable family - every shape, link style
+  and arrowhead, message arrow, frame and note form, relation kind,
+  cardinality, state stereotype, mindmap shape, pie element - gated by
+  `tests/elements.test.mjs`.
+- **Render-parity gate** (`tests/parity.test.mjs`): for all 45 fixtures
+  and every template, stock mermaid's drawing of the original text and of
+  the engine's round-trip text must be identical (structure where mermaid
+  itself jitters: cynefin boundaries, state layouts). In the UI,
+  `renderall` proves the editor canvas matches the plain mermaid render of
+  the same text for every fixture.
+- Palette chips never break their text (one line per official name); the
+  palette collapses via the toolbar's Palette toggle and View menu,
+  persisted.
+- Ctrl+0 fits the diagram (the documented shortcut now exists).
+
+### Fixed
+
+- Engine output that mermaid 13 rejected or drew differently, all found
+  by the parity gate: ER "one or more" on the right is `|{` (we wrote the
+  rejected `{|`), multi-word ER labels are quoted, pie `showData`/`title`
+  are written on the header line (separate lines are ignored by mermaid),
+  class generics stay on the declaration (`class Animal~T~` no longer
+  splits the class in two), `namespace` blocks keep their classes,
+  `Animal <|.. Cat` is a realization relation (the table had a token that
+  is not mermaid syntax), state diagrams are emitted in statement order
+  with `<<fork>>`/`<<join>>`/`<<choice>>` kept on their states, Text Block
+  uses `A@{ shape: text, label: "..." }` (`A "..."` is invalid).
+- Flowchart parser gaps: metadata-defined nodes at either end of an edge,
+  `id:::class` edge ends, the bidirectional `<-->` link, longer links
+  (`----->`, kept as `minLen`), lowercase `note` in sequence diagrams,
+  sequence `box ... end` keeps its participants, mindmap `))bang((` and
+  explicit node ids (`root((Mindmap))` keeps `root`), an edge to a
+  subgraph id no longer creates a phantom node with the subgraph's id.
+
 ## [0.1.4] - 2026-12-20
 
 Editing depth: an Auto layout button, unified undo, multi-selection with

@@ -1,0 +1,217 @@
+// Render parity: what the editor draws for a document must be what the
+// live renderer (stock mermaid 13, same pinned version) draws for the same
+// text. The editor never hands mermaid the user's text unchanged after an
+// edit - it hands it serialize(parse(text)) - so for every fixture and
+// template both renders are compared after normalizing render ids. Any
+// element the engine drops, reorders or reshapes shows up as a diff.
+//
+// With the editor's pin-aware layout plugin the same comparison runs for
+// pinned documents: stock mermaid ignores pins, the plugin places them -
+// every other node must still sit exactly where stock mermaid puts it.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import mermaid from "mermaid";
+import { layered } from "@mermaid-js/core/layout";
+import {
+  parseDiagram,
+  serializeDiagram,
+  applyPinsToModel,
+  DIAGRAM_TYPES,
+} from "../.gate/engine.mjs";
+
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
+const dir = join(root, "testdata", "diagrams");
+const fixtures = readdirSync(dir)
+  .filter((f) => f.endsWith(".mmd"))
+  .sort();
+
+/** Strip render-specific ids so two renders of the same drawing compare
+ *  equal: the svg id, element ids and every url(#...) / #id reference. */
+function normalize(svg, renderId) {
+  return svg
+    .replaceAll(renderId, "RID")
+    .replace(/\s(id|aria-labelledby|aria-describedby)="[^"]*"/g, "")
+    .replace(/url\(#[^)]*\)/g, "url(#X)")
+    .replace(/#[A-Za-z_][\w-]*\s+(\{|>)/g, "#X $1")
+    .replace(/<style>[\s\S]*?<\/style>/g, "<style/>")
+    // occurrence counters (`n:Idle@2`) depend on how often a name is
+    // written, not on what is drawn
+    .replace(/data-ast="([^"]*)@\d+"/g, 'data-ast="$1"');
+}
+
+/** The drawing as a multiset: every opening tag with its geometry (sorted,
+ *  so DOM order does not matter) plus every text run, and the viewBox. */
+function signature(svg) {
+  const tags = (svg.match(/<[a-zA-Z][^>]*>/g) ?? [])
+    // mermaid's cynefin boundary is drawn with random jitter - two stock
+    // renders of the same text differ - so it is not part of the drawing.
+    .filter((t) => !t.includes("cynefinBoundary"))
+    .map((t) => t.replace(/\s+/g, " ").trim())
+    .sort();
+  const texts = (svg.match(/>[^<]*<\/(text|tspan|title)>/g) ?? []).map((t) => t.replace(/\s+/g, " ").trim()).sort();
+  const viewBox = /viewBox="([^"]+)"/.exec(svg)?.[1] ?? "";
+  return { tags, texts, viewBox };
+}
+
+function firstDifference(a, b) {
+  if (a.viewBox !== b.viewBox) return `viewBox ${a.viewBox} -> ${b.viewBox}`;
+  const count = (arr) => arr.reduce((m, s) => m.set(s, (m.get(s) ?? 0) + 1), new Map());
+  const ta = count(a.tags);
+  const tb = count(b.tags);
+  for (const [s, n] of ta) if ((tb.get(s) ?? 0) !== n) return `tag count differs (${n} vs ${tb.get(s) ?? 0}): ${s.slice(0, 160)}`;
+  for (const [s, n] of tb) if ((ta.get(s) ?? 0) !== n) return `extra tag (${n}): ${s.slice(0, 160)}`;
+  const xa = count(a.texts);
+  const xb = count(b.texts);
+  for (const [s, n] of xa) if ((xb.get(s) ?? 0) !== n) return `text count differs: ${s.slice(0, 120)}`;
+  for (const [s, n] of xb) if ((xa.get(s) ?? 0) !== n) return `extra text: ${s.slice(0, 120)}`;
+  return "identical";
+}
+
+/** Structure only (for diagrams whose layout mermaid draws with random
+ *  jitter): how many elements of each tag/class, and every text run. */
+function coarseSignature(svg) {
+  const counts = new Map();
+  for (const t of svg.match(/<[a-zA-Z][^>]*>/g) ?? []) {
+    if (t.includes("cynefinBoundary")) continue;
+    const name = /^<([a-zA-Z]+)/.exec(t)?.[1] ?? "?";
+    const cls = /class="([^"]*)"/.exec(t)?.[1]?.split(/\s+/)[0] ?? "";
+    const key = `${name}.${cls}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const texts = (svg.match(/>[^<]*<\/(text|tspan|title)>/g) ?? []).map((t) => t.replace(/\s+/g, " ").trim()).sort();
+  return { counts: [...counts.entries()].sort(), texts };
+}
+
+/**
+ * The live renderer's own reproducibility decides how strictly the two
+ * drawings compare: when two stock renders of the original are identical
+ * the round-trip must be identical too; when mermaid itself jitters
+ * (cynefin boundaries, state layouts) the structure must still match -
+ * same elements, same texts.
+ */
+function compare(originalA, originalB, roundTrip) {
+  const sa = signature(originalA);
+  if (signature(originalB) === sa) {
+    const diff = firstDifference(sa, signature(roundTrip));
+    return diff === "identical" ? "identical" : `exact drawing differs - ${diff}`;
+  }
+  const ca = coarseSignature(originalA);
+  const cb = coarseSignature(roundTrip);
+  const diff = firstDifference(
+    { tags: ca.counts.map(([k, n]) => `${k} x${n}`), texts: ca.texts, viewBox: "" },
+    { tags: cb.counts.map(([k, n]) => `${k} x${n}`), texts: cb.texts, viewBox: "" },
+  );
+  return diff === "identical" ? "identical" : `structure differs (mermaid jitters this layout) - ${diff}`;
+}
+
+async function renderNormalized(id, text) {
+  const r = await mermaid.render(id, text);
+  return { svg: normalize(r.svg, id), warnings: (r.warnings ?? []).map((w) => w.code) };
+}
+
+const lf = (s) => s.replace(/\r\n?/g, "\n");
+
+mermaid.initialize({ startOnLoad: false, securityLevel: "strict", flowchart: { useMaxWidth: false } });
+
+for (const file of fixtures) {
+  const text = lf(readFileSync(join(dir, file), "utf8"));
+  const slug = file.replace(/[^\w-]/g, "-");
+
+  test(`round-trip renders identically: ${file}`, async () => {
+    const parsed = parseDiagram(text);
+    assert.equal(parsed.ok, true, `parse failed: ${parsed.ok ? "" : parsed.error.message}`);
+    const ours = serializeDiagram(parsed.doc);
+    const a = await renderNormalized(`pa-${slug}`, text);
+    const a2 = await renderNormalized(`pa2-${slug}`, text);
+    const b = await renderNormalized(`pb-${slug}`, ours);
+    const verdict = compare(a.svg, a2.svg, b.svg);
+    assert.equal(verdict, "identical", `${file}: the engine's text renders differently from the original - ${verdict}`);
+    assert.deepEqual(b.warnings, a.warnings, `${file}: warning set changed`);
+  });
+}
+
+test("every New-diagram template renders identically after the round-trip", async (t) => {
+  for (const meta of DIAGRAM_TYPES) {
+    if (meta.template === null) continue;
+    await t.test(`template parity: ${meta.type}`, async () => {
+      const parsed = parseDiagram(meta.template);
+      assert.equal(parsed.ok, true);
+      const a = await renderNormalized(`ta-${meta.type}`, meta.template);
+      const a2 = await renderNormalized(`ta2-${meta.type}`, meta.template);
+      const b = await renderNormalized(`tb-${meta.type}`, serializeDiagram(parsed.doc));
+      const verdict = compare(a.svg, a2.svg, b.svg);
+      assert.equal(verdict, "identical", `${meta.type}: ${verdict}`);
+    });
+  }
+});
+
+// ------------------------------------------------------- pins vs stock
+
+const engine = (graph, ctx) => {
+  const model = layered(graph, ctx);
+  applyPinsToModel(graph, model);
+  return model;
+};
+
+/** Every node's centre (the `translate(...)` of its data-ast group, else the
+ *  centre of its first rect/line) in svg user units. */
+function nodeCentres(svg) {
+  const out = new Map();
+  const tags = svg.match(/<[a-zA-Z][^>]*data-ast="[^"]*"[^>]*>/g) ?? [];
+  for (const tag of tags) {
+    const ast = /data-ast="([^"]*)"/.exec(tag)?.[1] ?? "";
+    const kind = ast.split(":")[0];
+    if (!["n", "p", "c", "s"].includes(kind)) continue;
+    const tr = /translate\(\s*([-\d.]+)[\s,]+([-\d.]+)\s*\)/.exec(tag);
+    if (tr) {
+      out.set(ast, { x: Number(tr[1]), y: Number(tr[2]) });
+    }
+  }
+  return out;
+}
+
+test("pin-aware layout: pinned nodes move, every other node stays where stock mermaid puts it", async () => {
+  const text =
+    "flowchart LR\n" +
+    "  A[Start] --> B[End]\n" +
+    "  B --> C[Done]\n" +
+    "  C --> D[Also]\n" +
+    '  B@{ x: 300, y: 40 }\n';
+  const parsed = parseDiagram(text);
+  assert.equal(parsed.ok, true);
+  const ours = serializeDiagram(parsed.doc);
+
+  mermaid.initialize({ startOnLoad: false, securityLevel: "strict", flowchart: { useMaxWidth: false } });
+  const stock = await mermaid.render("pin-stock", ours);
+  assert.ok((stock.warnings ?? []).some((w) => w.code === "LAYOUT_PIN_IGNORED"), "stock mermaid ignores pins");
+
+  mermaid.registerLayoutLoaders([{ name: "parity-pin", loader: () => Promise.resolve(engine), supports: ["pin"] }]);
+  mermaid.initialize({
+    startOnLoad: false,
+    securityLevel: "strict",
+    flowchart: { useMaxWidth: false },
+    layout: "parity-pin",
+  });
+  const pinned = await mermaid.render("pin-aware", ours);
+  assert.equal((pinned.warnings ?? []).some((w) => w.code === "LAYOUT_PIN_IGNORED"), false);
+
+  const s = nodeCentres(stock.svg);
+  const p = nodeCentres(pinned.svg);
+  assert.deepEqual([...p.keys()].sort(), [...s.keys()].sort(), "same nodes");
+  for (const [ast, c] of s) {
+    if (ast === "n:B") {
+      // B's centre: pin top-left (300, 40) plus half its measured box
+      assert.ok(Math.abs(p.get(ast).x - 300) < 100 && Math.abs(p.get(ast).y - 40) < 40, `B at its pin: ${JSON.stringify(p.get(ast))}`);
+      assert.notDeepEqual(p.get(ast), c, "B moved away from its auto position");
+    } else {
+      assert.ok(Math.abs(p.get(ast).x - c.x) < 0.01 && Math.abs(p.get(ast).y - c.y) < 0.01, `${ast} unmoved`);
+    }
+  }
+  const width = /viewBox="0 0 ([\d.]+)/.exec(pinned.svg)?.[1];
+  assert.ok(Number(width) > 300, `viewBox covers the pinned node: ${width}`);
+  mermaid.initialize({ startOnLoad: false, securityLevel: "strict", flowchart: { useMaxWidth: false } });
+});

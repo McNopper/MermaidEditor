@@ -1,0 +1,27 @@
+stateDiagram-v2
+    direction LR
+    %% Every state diagram element: start/end, described state, labeled and
+    %% self transitions, composite state, fork, join, choice, note.
+    [*] --> Idle
+    state "A long description" as s1
+    Idle --> s1 : move
+    s1 --> Running : start
+    Running --> Running : self
+    state Composite {
+        [*] --> Inner1
+        Inner1 --> Inner2 : next
+    }
+    Running --> Composite : enter
+    state fork_state <<fork>>
+    Composite --> fork_state
+    fork_state --> C
+    fork_state --> D
+    state join_state <<join>>
+    C --> join_state
+    D --> join_state
+    state choice_state <<choice>>
+    join_state --> choice_state
+    choice_state --> Idle : yes
+    choice_state --> [*] : no
+    note right of Running : A note
+    Running --> [*] : stop

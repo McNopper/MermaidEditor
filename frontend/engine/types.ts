@@ -61,7 +61,10 @@ export type FcShape =
   | "parallelogramAlt"
   | "trapezoid"
   | "trapezoidAlt"
-  | "text";
+  | "text"
+  /** Any other official v13 named shape (`@{ shape: doc }`), carried
+   *  losslessly with its Short Name - see shapes.ts. */
+  | `named:${string}`;
 
 export type FcHead = "arrow" | "open" | "circle" | "cross";
 export type FcLine = "solid" | "dotted" | "thick";
@@ -89,11 +92,15 @@ export interface FcEdge {
   to: string;
   label: string | null;
   head: FcHead;
-  /** True when the line carries a start-side head (o/x). Solid links only. */
+  /** True when the line carries a start-side head (o/x, or an arrowhead
+   *  written as the leading `<` of `<-->`). Solid links only. */
   headStart: boolean;
-  /** Which start-side head symbol; null when headStart is false. */
+  /** Which start-side head symbol; null when headStart is false or the
+   *  start head is an arrowhead. */
   headStartSym: "o" | "x" | null;
   line: FcLine;
+  /** Ranks the link spans (`----->` is longer than `-->`); 1 when absent. */
+  minLen?: number;
   invisible: boolean;
   srcLine: number;
 }
@@ -129,6 +136,9 @@ export interface SeqParticipant {
   id: string;
   label: string;
   actor: boolean;
+  /** The `box ...` grouping the participant was declared in (the header
+   *  text after `box`), or null outside every box. */
+  box: string | null;
   srcLine: number;
 }
 
@@ -176,6 +186,11 @@ export interface SequenceModel {
 export interface ClsEntity {
   id: string;
   members: string[];
+  /** Generic parameter as written (`~T~`, `~K, V~`); null when the class
+   *  has none. Kept on the declaration, never part of the id. */
+  generic: string | null;
+  /** The `namespace` block the class was declared in; null at top level. */
+  namespace: string | null;
   srcLine: number;
 }
 
@@ -213,6 +228,9 @@ export interface StEntity {
   label: string | null;
   composite: boolean;
   inner: string[];
+  /** `fork`, `join`, `choice` ... from `state X <<fork>>`; null for a
+   *  plain state. */
+  stereotype: string | null;
   srcLine: number;
 }
 
@@ -271,6 +289,9 @@ export interface ErModel {
 export interface MmNode {
   /** Position-derived stable key: m0, m0.1, m0.1.2 ... */
   key: string;
+  /** The explicit id before the shape wrapper (`root((Mindmap))`), or null
+   *  when the node is its bare text. */
+  id: string | null;
   text: string;
   /** The exact shape wrappers around the text ("" for plain). */
   wrapOpen: string;
@@ -335,6 +356,12 @@ export interface MeDoc {
    *  uses the official `A@{ x, y }` pin on its nodes instead. Kept sorted by
    *  key so serialization is deterministic. */
   pins: PinComment[];
+  /** Full-line `%%` comments of the structured non-flowchart families,
+   *  kept in order and re-emitted after the body (their parsers work on
+   *  masked lines, so the comments would otherwise be lost on the next
+   *  serialization). Flowchart keeps them in place; the generic fallback
+   *  round-trips verbatim. */
+  comments: string[];
 }
 
 /** One comment-carried layout pin (see MeDoc.pins). */

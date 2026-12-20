@@ -2,28 +2,20 @@
 // becomes one op through the sync controller, so the mermaid text and the
 // canvas regenerate together.
 
-import type { ErAttr, ErCard, FcShape, MeDoc, MeOp } from "../engine/types";
+import type { ErAttr, ErCard, MeDoc, MeOp } from "../engine/types";
+import type { FcShape } from "../engine/types";
 import type { Selection } from "./canvas";
+import { FC_SHAPE_INFO, NAMED_SHAPES, namedShape } from "../engine/shapes";
 
 export interface PropsHandlers {
   onOp: (op: MeOp) => void;
 }
 
+/** Every shape the properties panel can switch a node to: the classic
+ *  shapes plus all official v13 named shapes, under their official names. */
 const SHAPES: Array<[string, string]> = [
-  ["square", "Rectangle"],
-  ["round", "Rounded"],
-  ["stadium", "Stadium"],
-  ["diamond", "Diamond"],
-  ["circle", "Circle"],
-  ["dblcircle", "Double circle"],
-  ["hexagon", "Hexagon"],
-  ["cylinder", "Cylinder"],
-  ["subroutine", "Subroutine"],
-  ["parallelogram", "Parallelogram"],
-  ["parallelogramAlt", "Parallelogram (alt)"],
-  ["trapezoid", "Trapezoid"],
-  ["trapezoidAlt", "Trapezoid (alt)"],
-  ["flag", "Flag"],
+  ...FC_SHAPE_INFO.map((s) => [s.shape, s.name] as [string, string]),
+  ...NAMED_SHAPES.map((s) => [namedShape(s.short), `${s.name} (${s.semantic})`] as [string, string]),
 ];
 
 const FC_HEADS: Array<[string, string]> = [

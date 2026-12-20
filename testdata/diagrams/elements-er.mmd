@@ -1,0 +1,23 @@
+erDiagram
+    %% Every ER element: all eight cardinality symbols on both sides,
+    %% identifying (--) and non-identifying (..) lines, labels, attribute
+    %% types, keys (PK, FK, UK) and comments.
+    A ||--|| B : "exactly one to exactly one"
+    A ||--o{ C : "one to zero or more"
+    A }|--|| D : "one or more to one"
+    A |o--|| E : "zero or one to one"
+    A ||..|| F : "non-identifying"
+    A }o..o| G : "non-identifying many"
+    A ||--|{ H : "one to one or more"
+    A ||--o| I : "one to zero or one"
+    CUSTOMER {
+        string name PK
+        string email UK "unique contact"
+        int region_id FK "region reference"
+        date created "row created"
+    }
+    ORDER {
+        int number PK
+        string note
+    }
+    CUSTOMER ||--o{ ORDER : places

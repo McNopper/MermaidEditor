@@ -1,0 +1,51 @@
+sequenceDiagram
+    autonumber
+    %% Every sequence diagram element: participants, actors, boxes, all
+    %% message arrows, activations, frames, notes, links and comments.
+    participant A as Alice
+    actor B as Bob
+    box rgba(240, 240, 240, 0.5) A box
+        participant C
+    end
+    A->>B: Solid arrow
+    B-->>A: Dashed arrow
+    A-xB: Arrow with cross
+    A-)B: Async arrow
+    B--)A: Dashed async arrow
+    A->B: Open arrow
+    activate A
+    A<<-->>B: Bidirectional arrow
+    deactivate A
+    alt Condition
+        A->>B: Alt branch
+    else Otherwise
+        B-->>A: Else branch
+    end
+    loop Every time
+        A->>B: Loop body
+    end
+    par First
+        A->>B: Par branch
+    and Second
+        B->>A: And branch
+    end
+    opt Maybe
+        A->>B: Optional
+    end
+    break When it fails
+        A->>B: Break
+    end
+    critical Critical section
+        A->>B: Critical
+    option Fallback
+        B->>A: Option
+    end
+    rect rgb(230, 240, 255)
+        A->>B: In a colored rect
+    end
+    note left of A: Left note
+    note right of B: Right note
+    note over A,B: Note over two
+    A->>B: With a link
+    link A: https://mermaid.js.org "Mermaid"
+    %% a comment

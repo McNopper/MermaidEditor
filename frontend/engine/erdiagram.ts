@@ -26,7 +26,9 @@ const RIGHT_CARDS: Record<string, ErCard> = {
   "o|": "zeroOrOne",
   "||": "exactlyOne",
   "o{": "zeroOrMore",
-  "{|": "oneOrMore",
+  // mermaid 13.0.0's parser accepts `|{` here and rejects the `{|` /
+  // `|}` spellings older docs show for "one or more" on the right.
+  "|{": "oneOrMore",
 };
 export function leftCardToken(c: ErCard): string {
   for (const [tok, card] of Object.entries(LEFT_CARDS)) {
@@ -39,6 +41,19 @@ export function rightCardToken(c: ErCard): string {
     if (card === c) return tok;
   }
   return "||";
+}
+
+/** Words mermaid 13 reserves inside an ER relationship line; a label that
+ *  is one of them, or holds anything but a plain identifier, must be
+ *  quoted (`: "places order"`). */
+const ER_RESERVED = new Set(["one", "many", "zero", "or", "more", "o", "x", "pk", "fk", "uk"]);
+
+/** A relationship label as mermaid 13 accepts it. */
+export function erLabelText(label: string): string {
+  if (/^[A-Za-z_][\w-]*$/.test(label) && !ER_RESERVED.has(label.toLowerCase())) {
+    return label;
+  }
+  return `"${label.replace(/"/g, "#quot;")}"`;
 }
 
 export interface ErParse {
@@ -117,7 +132,7 @@ export function parseErDiagram(
     }
 
     const relMatch = new RegExp(
-      `^(${ID_SOURCE})\\s*([|}][o|])\\s*(--|\\.\\.)\\s*([o{][|{])\\s*(${ID_SOURCE})\\s*(?::\\s*(.*))?$`,
+      `^(${ID_SOURCE})\\s*([|}][o|])\\s*(--|\\.\\.)\\s*([o|][|{])\\s*(${ID_SOURCE})\\s*(?::\\s*(.*))?$`,
       "u",
     ).exec(t);
     if (relMatch) {
@@ -174,7 +189,7 @@ export function serializeErDiagram(m: ErModel): string[] {
   }
   for (const r of m.rels) {
     const link = r.identifying ? "--" : "..";
-    const label = r.label ? ` : ${r.label}` : "";
+    const label = r.label ? ` : ${erLabelText(r.label)}` : "";
     out.push(
       `${r.from} ${leftCardToken(r.left)}${link}${rightCardToken(r.right)} ${r.to}${label}`,
     );

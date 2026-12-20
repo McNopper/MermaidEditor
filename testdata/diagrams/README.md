@@ -8,10 +8,41 @@ Every file here is validated by headless rendering through mermaid 13.0.0
 (`mermaid.initialize({ startOnLoad: false })` + `mermaid.render(id, text)` in
 Node) on every gate run — `tests/fixtures.test.mjs` renders each file, checks
 it detects as a known type and round-trips stably through the engine. **All
-38 files (36 families + 2 embedded documents) render OK.** Where a keyword has
-a `-beta` and a bare variant, the variant that renders under 13.0.0 is used
-(bare `treeView`/`venn`/`wardley`/`railroad-ebnf` are canonical in v13;
-`-beta` forms remain aliases).
+45 files (36 families + 2 embedded documents + 7 element fixtures) render
+OK.** Where a keyword has a `-beta` and a bare variant, the variant that
+renders under 13.0.0 is used (bare `treeView`/`venn`/`wardley`/`railroad-ebnf`
+are canonical in v13; `-beta` forms remain aliases).
+
+Two more gates read this directory:
+
+- **Render parity** (`tests/parity.test.mjs`): stock mermaid's drawing of the
+  original text and of the engine's round-trip text must be identical for
+  every file (structure only where mermaid itself jitters: cynefin
+  boundaries, state layouts).
+- **Element coverage** (`tests/elements.test.mjs`): every diagram type is
+  used by a fixture, and the `elements-*.mmd` fixtures use every element the
+  editor offers for the editable families.
+
+## Element fixtures
+
+One "every element" fixture per editable family, written in mermaid v13
+syntax under its official names:
+
+| File | Family | Uses every ... |
+| --- | --- | --- |
+| `elements-flowchart.mmd` | Flowchart | classic and named shape (15 + 38), link style, arrowhead on either end, longer link, edge label form, subgraph with direction, edge to a subgraph, `classDef`/`class`/`:::`/`style`/`linkStyle` |
+| `elements-sequence.mmd` | Sequence Diagram | message arrow, participant/actor/alias, `box`, activation, frame (`alt`, `loop`, `par`, `opt`, `break`, `critical`, `rect`), note form, `autonumber`, link |
+| `elements-class.mmd` | Class Diagram | relation kind, cardinality, member visibility, generics, `<<interface>>`, note, `namespace`, `classDef`/`class`/`:::` |
+| `elements-state.mmd` | State Diagram | start/end, described state, labeled and self transition, composite state, `<<fork>>`/`<<join>>`/`<<choice>>`, note |
+| `elements-er.mmd` | Entity Relationship Diagram | cardinality on both sides, identifying and non-identifying line, attribute type, PK/FK/UK, attribute comment, label |
+| `elements-mindmap.mmd` | Mindmap | the seven v13 shapes (default, square, rounded, circle, cloud, bang, hexagon), nested branch |
+| `elements-pie.mmd` | Pie Chart | `showData`, `title`, slices |
+
+mermaid 13.0.0 details these fixtures pinned down (the engine matches them):
+composite states close with `}`; ER "one or more" on the right is `|{`
+(`|}` is rejected); multi-word ER labels must be quoted; a `:::` class
+attaches to a class's `class` line in class diagrams and to an edge's
+source id in flowcharts.
 
 ## Files
 
@@ -33,7 +64,7 @@ a `-beta` and a bare variant, the variant that renders under 13.0.0 is used
 | `gantt.mmd`         | `gantt`               | Two sections with chained and dated tasks. |
 | `gitgraph.mmd`      | `gitGraph`            | Main branch with a `develop` branch and merge. |
 | `ishikawa.mmd`      | `ishikawa`            | Fishbone: problem with Process and User cause branches. |
-| `journey.mmd`       | `journey`             | User journey with two sections and scored tasks. |
+| `journey.mmd`       | `journey`             | User Journey with two sections and scored tasks. |
 | `kanban.mmd`        | `kanban`              | Todo / in-progress / done columns with one card each. |
 | `mindmap.mmd`       | `mindmap`             | Root node with idea and task sub-branches. |
 | `packet.mmd`        | `packet-beta`         | 32-bit packet with source and destination fields. |
@@ -56,7 +87,7 @@ a `-beta` and a bare variant, the variant that renders under 13.0.0 is used
 
 ## Known failures
 
-None — all 38 files render with mermaid 13.0.0 as committed.
+None - all 45 files render with mermaid 13.0.0 as committed.
 
 ## Maintenance
 
@@ -75,7 +106,7 @@ None — all 38 files render with mermaid 13.0.0 as committed.
 | File | Host keyword | Description |
 | --- | --- | --- |
 | `embedded-flowchart.mmd` | `flowchart LR` | Flowchart hosting an embedded `sequenceDiagram` block (`mermaid <id> { ... }`) |
-| `embedded-state.mmd` | `stateDiagram` | State diagram hosting an embedded flowchart block |
+| `embedded-state.mmd` | `stateDiagram` | State Diagram hosting an embedded flowchart block |
 
 Embedded blocks are captured verbatim by the flowchart/state parsers: the
 host stays structured (canvas ops on outer nodes work), the inner diagram

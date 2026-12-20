@@ -22,10 +22,14 @@ export function parsePie(
     if (t.length === 0) continue;
     const n = line.n;
 
-    if (t === "pie") continue;
-    const titleOnHeader = /^pie\s+title\s+(.+)$/.exec(t);
-    if (titleOnHeader) {
-      title = unquote((titleOnHeader[1] ?? "").trim());
+    // Header: `pie`, optionally `showData` and `title ...` in either order
+    // (`pie showData title Effort`, `pie title Effort showData`).
+    const header = /^pie\b(.*)$/.exec(t);
+    if (header) {
+      const rest = header[1] ?? "";
+      if (/\bshowData\b/.test(rest)) showData = true;
+      const titleOnHeader = /\btitle\s+(.+)$/.exec(rest);
+      if (titleOnHeader) title = unquote((titleOnHeader[1] ?? "").trim());
       continue;
     }
     const titleMatch = /^title\s+(.+)$/.exec(t);
@@ -54,9 +58,12 @@ export function parsePie(
 }
 
 export function serializePie(m: PieModel): string[] {
-  const out: string[] = ["pie"];
-  if (m.title !== null && m.title.length > 0) out.push(`title ${m.title}`);
-  if (m.showData) out.push("showData");
+  // mermaid 13 reads `showData` and `title` on the header line only
+  // (`pie showData title Effort`); separate lines are silently ignored.
+  const header = ["pie"];
+  if (m.showData) header.push("showData");
+  if (m.title !== null && m.title.length > 0) header.push(`title ${m.title}`);
+  const out: string[] = [header.join(" ")];
   for (const s of m.slices) {
     // Quoted always; inner quotes become the #quot; entity so the line
     // stays valid mermaid by design.

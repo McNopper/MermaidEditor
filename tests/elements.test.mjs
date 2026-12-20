@@ -1,0 +1,140 @@
+// Element coverage: every diagram type mermaid 13 ships is exercised by a
+// fixture, and for every editable (visual-tier) family the "elements-*"
+// fixtures use EACH element the editor offers - every shape, arrow, line,
+// cardinality, frame, note form and styling statement - so nothing the
+// palette or the properties panel can produce is untested.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  parseDiagram,
+  detectType,
+  DIAGRAM_TYPES,
+  FC_SHAPE_INFO,
+  NAMED_SHAPES,
+} from "../.gate/engine.mjs";
+
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
+const dir = join(root, "testdata", "diagrams");
+const files = readdirSync(dir).filter((f) => f.endsWith(".mmd")).sort();
+const load = (name) => parseDiagram(readFileSync(join(dir, name), "utf8").replace(/\r\n?/g, "\n"));
+const model = (name) => {
+  const p = load(name);
+  assert.equal(p.ok, true, `${name} parses`);
+  return p.doc;
+};
+
+test("every mermaid 13 diagram type the editor knows is used in a fixture", () => {
+  const covered = new Set(files.map((f) => detectType(readFileSync(join(dir, f), "utf8"))));
+  const missing = DIAGRAM_TYPES.map((d) => d.type).filter((t) => t !== "generic" && !covered.has(t));
+  assert.deepEqual(missing, [], `diagram types without a fixture: ${missing.join(", ")}`);
+  assert.ok(files.length >= 45, `fixture corpus size ${files.length}`);
+});
+
+test("flowchart fixture uses every shape, link style, arrowhead and styling element", () => {
+  const m = model("elements-flowchart.mmd").model;
+  const shapes = new Set(m.nodes.map((n) => n.shape));
+  for (const s of FC_SHAPE_INFO) assert.ok(shapes.has(s.shape), `classic shape used: ${s.name}`);
+  for (const n of NAMED_SHAPES) assert.ok(shapes.has(`named:${n.short}`), `named shape used: ${n.name}`);
+  const combos = new Set(m.edges.map((e) => `${e.head}/${e.line}/${e.headStart ? e.headStartSym ?? "arrow" : "-"}`));
+  for (const want of [
+    "arrow/solid/-", "open/solid/-", "circle/solid/-", "cross/solid/-",
+    "arrow/dotted/-", "open/dotted/-", "arrow/thick/-", "open/thick/-",
+    "circle/solid/o", "cross/solid/x", "arrow/solid/arrow", "circle/solid/x",
+  ]) {
+    assert.ok(combos.has(want), `link style/arrowhead used: ${want}`);
+  }
+  assert.ok(m.edges.some((e) => e.invisible), "invisible link used");
+  assert.ok(m.edges.some((e) => (e.minLen ?? 1) > 1), "minimum-length link used");
+  assert.ok(m.edges.some((e) => e.label), "edge labels used");
+  assert.ok(m.groups.length >= 1 && m.groups.some((g) => g.direction), "subgraph with direction used");
+  assert.ok(m.classDefs.length >= 1, "classDef used");
+  assert.ok(m.nodes.some((n) => n.classes.length > 0), "class attachment (:::) used");
+  assert.ok(m.nodes.some((n) => n.styleText), "style statement used");
+  assert.ok(m.extras.some((l) => l.trim().startsWith("linkStyle")), "linkStyle kept verbatim");
+  assert.ok(m.groups.some((g) => m.edges.some((e) => e.from === g.id || e.to === g.id)), "edge to a subgraph used");
+  assert.equal(m.nodes.some((n) => m.groups.some((g) => g.id === n.id)), false, "a subgraph id never becomes a node");
+});
+
+test("sequence fixture uses every message arrow, participant kind, frame and note form", () => {
+  const m = model("elements-sequence.mmd").model;
+  assert.equal(m.autonumber, true, "autonumber used");
+  assert.ok(m.participants.some((p) => p.actor), "actor used");
+  assert.ok(m.participants.some((p) => !p.actor && p.label !== p.id), "participant with alias used");
+  assert.ok(m.participants.some((p) => p.box), "box grouping used");
+  const arrows = new Set(m.items.filter((i) => "arrow" in i).map((i) => i.arrow));
+  for (const a of ["solid", "dashed", "cross", "async", "asyncDashed"]) {
+    assert.ok(arrows.has(a), `message arrow used: ${a}`);
+  }
+  const anchors = new Set(m.items.filter((i) => "anchor" in i).map((i) => i.anchor));
+  for (const a of ["left", "right", "over"]) assert.ok(anchors.has(a), `note anchor used: ${a}`);
+  const raw = m.items.filter((i) => "line" in i).map((i) => i.line.trim()).join("\n");
+  for (const kw of ["alt ", "else", "loop ", "par ", "and ", "opt ", "break ", "critical ", "option ", "rect ", "activate ", "deactivate ", "link ", "<<-->>", "->"]) {
+    assert.ok(raw.includes(kw), `sequence element used: ${kw.trim()}`);
+  }
+});
+
+test("class fixture uses every relation kind, cardinalities, members, notes and namespaces", () => {
+  const m = model("elements-class.mmd").model;
+  const kinds = new Set(m.rels.map((r) => r.kind));
+  for (const k of ["extends", "realizes", "composition", "aggregation", "association", "dependency", "link"]) {
+    assert.ok(kinds.has(k), `relation kind used: ${k}`);
+  }
+  assert.ok(m.rels.some((r) => r.cardFrom && r.cardTo), "cardinalities used");
+  assert.ok(m.rels.some((r) => r.label), "relation labels used");
+  assert.ok(m.entities.some((e) => e.generic), "generic class used");
+  assert.ok(m.entities.some((e) => e.namespace), "namespace used");
+  const members = m.entities.flatMap((e) => e.members).join("\n");
+  for (const vis of ["+", "-", "#", "~"]) assert.ok(members.includes(`\n${vis}`) || members.startsWith(vis), `visibility used: ${vis}`);
+  assert.ok(members.includes("<<interface>>"), "annotation used");
+  const extras = m.extras.join("\n");
+  assert.ok(extras.includes("note "), "notes kept");
+  assert.ok(extras.includes("classDef"), "classDef kept");
+});
+
+test("state fixture uses start/end, described, composite, fork, join, choice and note", () => {
+  const m = model("elements-state.mmd").model;
+  assert.ok(m.rels.some((r) => r.from === "[*]") && m.rels.some((r) => r.to === "[*]"), "start and end used");
+  assert.ok(m.entities.some((e) => e.label && e.label !== e.id), "described state used");
+  assert.ok(m.entities.some((e) => e.composite && e.inner.length > 0), "composite state used");
+  const stereotypes = new Set(m.entities.map((e) => e.stereotype).filter(Boolean));
+  for (const s of ["fork", "join", "choice"]) assert.ok(stereotypes.has(s), `stereotype used: ${s}`);
+  assert.ok(m.rels.some((r) => r.label), "transition labels used");
+  assert.ok(m.rels.some((r) => r.from === r.to), "self transition used");
+  assert.ok(m.extras.some((l) => l.startsWith("note ")), "note kept");
+});
+
+test("ER fixture uses every cardinality on both sides, both line kinds, keys and comments", () => {
+  const m = model("elements-er.mmd").model;
+  const cards = ["zeroOrOne", "exactlyOne", "zeroOrMore", "oneOrMore"];
+  for (const c of cards) {
+    assert.ok(m.rels.some((r) => r.left === c), `left cardinality used: ${c}`);
+    assert.ok(m.rels.some((r) => r.right === c), `right cardinality used: ${c}`);
+  }
+  assert.ok(m.rels.some((r) => r.identifying) && m.rels.some((r) => !r.identifying), "identifying and non-identifying lines used");
+  assert.ok(m.rels.some((r) => r.label), "relationship labels used");
+  const attrs = m.entities.flatMap((e) => e.attrs);
+  for (const key of ["PK", "FK", "UK"]) assert.ok(attrs.some((a) => a.keys.includes(key)), `attribute key used: ${key}`);
+  assert.ok(attrs.some((a) => a.comment), "attribute comment used");
+  assert.ok(attrs.some((a) => a.type), "attribute type used");
+});
+
+test("mindmap fixture uses every mermaid v13 shape; pie fixture uses every pie element", () => {
+  const mm = model("elements-mindmap.mmd").model;
+  const wraps = new Set();
+  const walk = (n) => {
+    wraps.add(n.wrapOpen);
+    for (const c of n.children) walk(c);
+  };
+  walk(mm.root);
+  for (const w of ["", "[", "(", "((", ")", "))", "{{"]) assert.ok(wraps.has(w), `mindmap shape used: ${JSON.stringify(w)}`);
+  assert.ok(mm.root.children.some((c) => c.children.length > 0), "nested branch used");
+
+  const pie = model("elements-pie.mmd").model;
+  assert.ok(pie.title, "pie title used");
+  assert.equal(pie.showData, true, "pie showData used");
+  assert.ok(pie.slices.length >= 3, "pie slices used");
+});

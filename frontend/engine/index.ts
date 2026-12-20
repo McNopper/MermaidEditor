@@ -28,6 +28,28 @@ export { detectType, tierFor, templateFor, DIAGRAM_TYPES } from "./registry";
 export { shiftPathD, pointInBox, pathEndpoints } from "./pathsurgery";
 export { routeEdge, borderAnchor, boxCenter, unionBox, shiftBox } from "./routing";
 export type { Box, RouteEnd } from "./routing";
+export { applyPinsToModel } from "./pinlayout";
+export type {
+  PinGraph,
+  PinModel,
+  PinModelEdge,
+  PinModelGroup,
+  PinModelNode,
+  PinRoutePoint,
+  PinSide,
+} from "./pinlayout";
+export {
+  FC_SHAPE_INFO,
+  NAMED_SHAPES,
+  PALETTE_NAMED_SHORTS,
+  isNamedShape,
+  namedShape,
+  namedShapeName,
+  shapeInfoFor,
+  shapeDisplayName,
+  shapeTooltip,
+} from "./shapes";
+export type { ShapeInfo, NamedShapeInfo } from "./shapes";
 export { findMermaidFence } from "./mdfence";
 export { parseAstId, baseAstId, astNode, astEdge, astGroup } from "./astmap";
 export { splitLines } from "./text";
@@ -93,8 +115,13 @@ export function parseDiagram(text: string): ParseResult {
     // Layout pins for families without official position syntax travel as
     // plain mermaid comment lines (`%% me-pin key@{ x, y }`): extracted here
     // so no family parser ever sees them, re-emitted sorted by the
-    // serializer. Last occurrence of a key wins.
+    // serializer. Last occurrence of a key wins. Other full-line comments
+    // are kept too: the structured non-flowchart parsers work on masked
+    // lines, so the comments are collected and re-emitted after the body.
+    const detected = detectType(afterFrontmatter.join("\n"));
+    const keepsCommentsInPlace = detected === "flowchart" || detected === "generic";
     const pins: PinComment[] = [];
+    const comments: string[] = [];
     const contentLines: string[] = [];
     for (const line of afterFrontmatter) {
       const pin = parsePinComment(line);
@@ -102,6 +129,8 @@ export function parseDiagram(text: string): ParseResult {
         const at = pins.findIndex((p) => p.key === pin.key);
         if (at >= 0) pins[at] = pin;
         else pins.push(pin);
+      } else if (!keepsCommentsInPlace && /^\s*%%(?!\{)/.test(line)) {
+        comments.push(line);
       } else {
         contentLines.push(line);
       }
@@ -111,7 +140,7 @@ export function parseDiagram(text: string): ParseResult {
     // 3. Detect + parse. Flowchart positions persist as official mermaid
     //    v13 pin syntax (`A@{ x: 40, y: 120 }`); every other visual family
     //    persists them as the comment pins extracted above.
-    const type = detectType(contentLines.join("\n"));
+    const type = detected;
     const body = maskComments(contentLines);
 
     let model: MeDoc["model"];
@@ -178,6 +207,7 @@ export function parseDiagram(text: string): ParseResult {
       model,
       degraded,
       pins,
+      comments,
     };
     return { ok: true, doc };
   } catch (e) {
@@ -240,7 +270,9 @@ export function pinCommentLine(pin: PinComment): string {
       out.push(...serializeGeneric(doc.model));
       break;
   }
-  // Comment-carried layout pins follow the body, sorted by key.
+  // Kept comments follow the body (families whose parsers mask them), then
+  // the comment-carried layout pins, sorted by key.
+  if (doc.comments.length > 0) out.push(...doc.comments);
   for (const pin of doc.pins) out.push(pinCommentLine(pin));
 
   // No unconditional trailing newline: round-trip identity holds for text

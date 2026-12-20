@@ -9,8 +9,15 @@
 // pointer events always reach the page. File drops keep working through the
 // Tauri drag-drop event.
 
-import type { MeDoc, MeOp, Pt } from "../engine/types";
+import type { FcShape, MeDoc, MeOp, Pt } from "../engine/types";
 import { metaFor } from "../engine/registry";
+import {
+  FC_SHAPE_INFO,
+  NAMED_SHAPES,
+  PALETTE_NAMED_SHORTS,
+  namedShape,
+  shapeTooltip,
+} from "../engine/shapes";
 
 export interface PaletteHandlers {
   /** Current diagram family (model kind) or null when not editable. */
@@ -25,7 +32,10 @@ interface ChipDef {
   kind: string;
   /** Small glyph shown on the chip. */
   glyph: string;
+  /** The chip's label: mermaid v13's official name, one line. */
   label: string;
+  /** Tooltip: official name with its semantic meaning. */
+  title?: string;
   /** Builds the ops for a drop (or palette click). */
   build: (pt: Pt, doc: MeDoc | null) => MeOp[];
 }
@@ -35,24 +45,38 @@ interface CategoryDef {
   chips: ChipDef[];
 }
 
-const FC_SHAPES: Array<[string, string, string, string]> = [
-  ["square", "▭", "Rectangle", "Step"],
-  ["round", "▢", "Rounded", "Step"],
-  ["stadium", "▢", "Stadium", "Start / end"],
-  ["diamond", "◇", "Diamond", "Decision"],
-  ["circle", "○", "Circle", "Connector"],
-  ["dblcircle", "◎", "Double circle", "Stop"],
-  ["hexagon", "⬡", "Hexagon", "Prepare"],
-  ["cylinder", "☸", "Cylinder", "Database"],
-  ["subroutine", "⊟", "Subroutine", "Subprocess"],
-  ["parallelogram", "▰", "Parallelogram", "Input"],
-  ["parallelogramAlt", "▱", "Parallelogram alt", "Output"],
-  ["trapezoid", "⏢", "Trapezoid", "Manual"],
-  ["flag", "⚑", "Flag", "Tag"],
-];
+/** Glyphs per classic shape (named shapes share a document-like glyph). */
+const SHAPE_GLYPHS: Record<string, string> = {
+  square: "▭",
+  round: "▢",
+  stadium: "▢",
+  diamond: "◇",
+  circle: "○",
+  dblcircle: "◎",
+  hexagon: "⬡",
+  cylinder: "☸",
+  subroutine: "⊟",
+  parallelogram: "▰",
+  parallelogramAlt: "▱",
+  trapezoid: "⏢",
+  trapezoidAlt: "⏢",
+  flag: "⚑",
+  text: "≡",
+};
+
+const FC_SHAPES: Array<[FcShape, string, string, string]> = FC_SHAPE_INFO.filter(
+  (s) => s.shape !== "text",
+).map((s) => [s.shape, SHAPE_GLYPHS[s.shape] ?? "▭", s.name, s.hint]);
+
+/** The palette's named shapes (metadata syntax), in the official list's
+ *  order, with their official names. */
+const NAMED_CHIPS: Array<[FcShape, string, string, string]> = PALETTE_NAMED_SHORTS.map((short) => {
+  const info = NAMED_SHAPES.find((n) => n.short === short);
+  return [namedShape(short), "▰", info?.name ?? short, info?.semantic ?? short];
+});
 
 const nodeChip = (
-  shape: string,
+  shape: FcShape,
   glyph: string,
   label: string,
   hint: string,
@@ -60,7 +84,8 @@ const nodeChip = (
   kind: "node",
   glyph,
   label,
-  build: (pt) => [{ op: "addNode", shape: shape as "square", label: hint, pt }],
+  title: shapeTooltip(shape),
+  build: (pt) => [{ op: "addNode", shape, label: hint, pt }],
 });
 
 function categoriesFor(kind: string): CategoryDef[] {
@@ -70,6 +95,12 @@ function categoriesFor(kind: string): CategoryDef[] {
         {
           label: "Shapes",
           chips: FC_SHAPES.map(([shape, glyph, label, hint]) =>
+            nodeChip(shape, glyph, label, hint),
+          ),
+        },
+        {
+          label: "More shapes",
+          chips: NAMED_CHIPS.map(([shape, glyph, label, hint]) =>
             nodeChip(shape, glyph, label, hint),
           ),
         },
@@ -251,7 +282,7 @@ export class Palette {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "pal-chip";
-    btn.title = `Drag onto the canvas — ${chip.label}`;
+    btn.title = `Drag onto the canvas — ${chip.title ?? chip.label}`;
     const glyph = document.createElement("span");
     glyph.className = "pal-glyph";
     glyph.textContent = chip.glyph;

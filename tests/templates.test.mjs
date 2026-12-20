@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import mermaid from "mermaid";
-import { DIAGRAM_TYPES, parseDiagram, serializeDiagram } from "../.gate/engine.mjs";
+import { DIAGRAM_TYPES, parseDiagram, serializeDiagram, applyOp, NAMED_SHAPES, FC_SHAPE_INFO } from "../.gate/engine.mjs";
 
 mermaid.initialize({ startOnLoad: false });
 
@@ -32,6 +32,28 @@ test("every New-diagram template renders with mermaid 13", async (t) => {
       // Canonical-form stability: serialize(parse(serialize(t))) === serialize(t).
       const text2 = serializeDiagram(reparsed.doc);
       assert.equal(text2, text1, `round-trip drift for ${meta.type}`);
+    });
+  }
+});
+
+test("every shape the palette offers renders with mermaid 13 under its official name", async (t) => {
+  // Classic shapes through their classic syntax, named shapes through
+  // `@{ shape: <short> }` - a short name mermaid rejects fails here, never
+  // in front of the user.
+  const quote = (s) => s.replace(/"/g, "#quot;");
+  const base = parseDiagram("flowchart TD\n  A[Note]").doc;
+  for (const s of FC_SHAPE_INFO) {
+    await t.test(`classic shape renders: ${s.name}`, async () => {
+      const body = serializeDiagram(applyOp(base, { op: "setShape", key: "A", shape: s.shape }));
+      await mermaid.render(`shape-c-${s.short}`, body);
+    });
+  }
+  for (const n of NAMED_SHAPES) {
+    await t.test(`named shape renders: ${n.name}`, async () => {
+      await mermaid.render(
+        `shape-n-${n.short.replace(/[^\w-]/g, "-")}`,
+        `flowchart TD\n  A@{ shape: ${n.short}, label: ${JSON.stringify(quote(n.name))} }\n  A --> B[End]`,
+      );
     });
   }
 });

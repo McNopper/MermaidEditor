@@ -122,7 +122,10 @@
       #me-palette {
         grid-column: 1;
         grid-row: 1;
-        width: 96px;
+        /* Wide enough for the longest official shape name on one line
+           ("Trapezoid Base Bottom", "Half-Rounded Rectangle"). */
+        width: 176px;
+        overflow-x: hidden;
         overflow-y: auto;
         border-right: 1px solid var(--me-border);
         background: var(--me-panel);
@@ -154,7 +157,9 @@
       }
       .pal-chip:hover { border-color: var(--me-accent); background: var(--me-accent-soft); }
       .pal-chip:active { cursor: grabbing; }
-      .pal-glyph { width: 16px; text-align: center; }
+      /* Names never break inside a chip or a category header. */
+      .pal-label, .pal-cat > span:not(.pal-chevron) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .pal-glyph { width: 16px; text-align: center; flex: none; }
       /* collapsible categories (draw.io-style) */
       .pal-cat {
         display: flex;
@@ -197,6 +202,8 @@
       }
       /* Extra (shift-selected) nodes: thinner, solid, accent-colored. */
       .me-sel-extra { stroke: var(--me-accent); stroke-width: 1.5; stroke-dasharray: none; }
+      /* Shift+drag marquee on empty canvas. */
+      .me-marquee { fill: var(--me-accent-soft); stroke: var(--me-accent); stroke-width: 1; stroke-dasharray: 4 3; pointer-events: none; }
       .me-connect-src { stroke: var(--me-accent); stroke-width: 2.5; fill: none; }
 
       #me-canvas-error {
@@ -486,6 +493,7 @@
       <button id="tb-p-text" class="active" title="Toggle text panel">Text</button>
       <button id="tb-p-visual" class="active" title="Toggle visual editor panel">Visual</button>
       <button id="tb-p-output" class="active" title="Toggle rendered output panel">Rendering</button>
+      <button id="tb-p-palette" class="active" title="Toggle the element palette (gives the canvas its width back)">Palette</button>
       <span class="sep"></span>
       <button id="tb-zoomout" title="Zoom out">−</button>
       <span id="tb-zoom">100%</span>

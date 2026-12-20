@@ -9,6 +9,7 @@ import {
   unquote,
 } from "./text";
 import type { BodyLine } from "./text";
+import { isNamedShape, namedShape, namedShapeName } from "./shapes";
 import type {
   FcDef,
   FcEdge,
@@ -103,7 +104,11 @@ export function parseNodeMeta(
   let pin: { x: number; y: number } | null = null;
   const shapeMatch = /(?:^|,)\s*shape\s*:\s*"?([\w-]+)"?/.exec(body);
   if (shapeMatch) {
-    shape = META_SHAPE_NAMES.get(shapeMatch[1] ?? "") ?? null;
+    const name = shapeMatch[1] ?? "";
+    // The classic aliases map onto modeled shapes; every other well-formed
+    // name is an official named shape (`doc`, `bolt`, ...) and is carried
+    // as `named:<name>` so a save never silently turns it into a rectangle.
+    shape = META_SHAPE_NAMES.get(name) ?? (name.length > 0 ? namedShape(name) : null);
   }
   const labelMatch = /(?:^|,)\s*label\s*:\s*"([^"]*)"/.exec(body);
   if (labelMatch) label = labelMatch[1] ?? null;
@@ -159,10 +164,12 @@ const META_SHAPE_NAMES = new Map<string, FcShape>([
   ["trapezoid-bottom", "trapezoid"],
   ["trap-t", "trapezoidAlt"],
   ["trapezoid-top", "trapezoidAlt"],
+  ["text", "text"],
 ]);
 
 /** The canonical v13 metadata shape name for a model shape. */
 export function metaShapeName(shape: FcShape): string {
+  if (isNamedShape(shape)) return namedShapeName(shape);
   for (const [name, model] of META_SHAPE_NAMES) {
     if (model === shape) return name;
   }
@@ -175,6 +182,10 @@ function escapeRe(s: string): string {
 
 const LINK_TOKENS = [
   "~~~",
+  "<-->",
+  "<==>",
+  "<-.->",
+  "<--",
   "==>",
   "===",
   "==o",
@@ -196,6 +207,58 @@ const LINK_TOKENS = [
   "--",
 ];
 const LINK_RE = new RegExp(LINK_TOKENS.map((t) => escapeRe(t)).join("|"), "g");
+
+/**
+ * Longer links (`----->`, `=====`, `-...->`) add ranks between the nodes.
+ * Each extra dash/equals/dot is one more rank; the canonical token carries
+ * the style, the count rides on the edge as `minLen`.
+ */
+const LONG_LINK_RE = /(-{4,}>?|={4,}>?|-\.{2,}->?)/g;
+
+function shortenLinks(text: string): { text: string; extra: number[] } {
+  const extra: number[] = [];
+  const out = text.replace(LONG_LINK_RE, (tok) => {
+    let core = tok;
+    let tail = "";
+    if (core.endsWith(">")) {
+      tail = ">";
+      core = core.slice(0, -1);
+    }
+    if (core[0] === "=") {
+      extra.push(core.length - 2);
+      return "==" + tail;
+    }
+    if (core.startsWith("-.")) {
+      const dots = (core.match(/\./g) ?? []).length;
+      extra.push(Math.max(0, dots - 1));
+      return "-." + (tail ? "->" : "-");
+    }
+    extra.push(core.length - 2);
+    return (tail ? "--" : "---") + tail;
+  });
+  return { text: out, extra };
+}
+
+/** The canonical link token for an edge model, with its extra length. */
+function linkTokenWithLength(e: {
+  head: FcHead;
+  headStart: boolean;
+  headStartSym: "o" | "x" | null;
+  line: FcLine;
+  invisible: boolean;
+  minLen?: number;
+}): string {
+  const base = edgeToken(e);
+  const extra = Math.max(0, (e.minLen ?? 1) - 1);
+  if (extra === 0) return base;
+  // A start arrowhead (`<-->`) wraps the lengthened token.
+  if (base.startsWith("<")) {
+    return `<${linkTokenWithLength({ ...e, headStart: false, minLen: e.minLen })}`;
+  }
+  if (e.line === "thick") return base.replace("==", "=".repeat(2 + extra));
+  if (e.line === "dotted") return base.replace("-.", "-." + ".".repeat(extra));
+  return base.replace("--", "-".repeat(2 + extra));
+}
 
 interface LinkProps {
   head: FcHead;
@@ -222,7 +285,11 @@ export function tokenProps(token: string): LinkProps {
   let headStart = false;
   let headStartSym: "o" | "x" | null = null;
   const start = token[0];
-  if ((start === "o" || start === "x") && token.length >= 3) {
+  if (start === "<" && token.length >= 3) {
+    // `<-->`: an arrowhead at the start end.
+    headStart = true;
+    headStartSym = null;
+  } else if ((start === "o" || start === "x") && token.length >= 3) {
     headStart = true;
     headStartSym = start === "o" ? "o" : "x";
   }
@@ -243,10 +310,12 @@ export function edgeToken(e: {
   invisible: boolean;
 }): string {
   if (e.invisible) return "~~~";
+  // A start arrowhead on dotted/thick links is the `<` form (`<-.->`, `<==>`).
+  const startArrow = e.headStart && e.headStartSym === null ? "<" : "";
   if (e.line === "dotted") {
     switch (e.head) {
       case "arrow":
-        return "-.->";
+        return `${startArrow}-.->`;
       case "circle":
         return "-.o-";
       case "cross":
@@ -258,7 +327,7 @@ export function edgeToken(e: {
   if (e.line === "thick") {
     switch (e.head) {
       case "arrow":
-        return "==>";
+        return `${startArrow}==>`;
       case "circle":
         return "==o";
       case "cross":
@@ -270,7 +339,8 @@ export function edgeToken(e: {
   const endSym =
     e.head === "arrow" ? ">" : e.head === "circle" ? "o" : e.head === "cross" ? "x" : "";
   if (e.headStart) {
-    return `${e.headStartSym ?? "o"}--${endSym}`;
+    // No start symbol means an arrowhead there: `<-->`.
+    return `${e.headStartSym ?? "<"}--${endSym}`;
   }
   return `--${endSym}`;
 }
@@ -312,6 +382,9 @@ interface Ctx {
   nodes: Map<string, FcNode>;
   nodeOrder: string[];
   groupStack: FcGroup[];
+  /** Every subgraph id seen so far: an edge may start or end at a
+   *  subgraph (`sg1 --> A`) without that id becoming a node. */
+  groupIds: Set<string>;
 }
 
 function ensureNode(
@@ -349,7 +422,7 @@ function ensureNode(
 export function parseFlowchart(
   lines: BodyLine[],
 ): FlowchartParse | { error: ParseError } {
-  const ctx: Ctx = { nodes: new Map(), nodeOrder: [], groupStack: [] };
+  const ctx: Ctx = { nodes: new Map(), nodeOrder: [], groupStack: [], groupIds: new Set() };
   const edges: FcEdge[] = [];
   const groups: FcGroup[] = [];
   const classDefs: FcDef[] = [];
@@ -369,6 +442,7 @@ export function parseFlowchart(
     props: LinkProps,
     label: string | null,
     n: number,
+    minLen = 1,
   ): void => {
     edgeCounter += 1;
     edges.push({
@@ -381,6 +455,7 @@ export function parseFlowchart(
       headStartSym: props.headStart && props.line === "solid" ? props.headStartSym : null,
       line: props.line,
       invisible: props.invisible,
+      minLen,
       srcLine: n,
     });
   };
@@ -458,6 +533,10 @@ export function parseFlowchart(
           : null;
       const group: FcGroup = { id, label, direction: null, parent, srcLine: n };
       groups.push(group);
+      ctx.groupIds.add(id);
+      // An edge written before the subgraph (`A --> sg1`) created a node
+      // under the subgraph's id: it is the subgraph, not a node.
+      if (ctx.nodes.delete(id)) ctx.nodeOrder = ctx.nodeOrder.filter((x) => x !== id);
       ctx.groupStack.push(group);
       continue;
     }
@@ -608,9 +687,13 @@ function parseEdgeLine(
     props: LinkProps,
     label: string | null,
     n: number,
+    minLen?: number,
   ) => void,
 ): EdgeParseResult {
-  const links = findLinks(t);
+  // Longer links (`----->`) are shortened to their canonical token first;
+  // the extra length of link i rides on its edges as `minLen`.
+  const shortened = shortenLinks(t);
+  const links = findLinks(shortened.text);
   if (links.length === 0) return "no";
 
   const resolvePart = (
@@ -622,13 +705,36 @@ function parseEdgeLine(
     for (const piece of rest.split("&")) {
       const pieceT = piece.trim();
       if (pieceT.length === 0) return null;
-      const def = parseNodeDef(pieceT);
+      // A node defined by metadata (`b@{ shape: doc, label: "x" }`) may sit
+      // at either end of an edge.
+      const meta = parseNodeMeta(pieceT);
+      if (meta) {
+        const node = ensureNode(ctx, meta.id, n);
+        if (meta.shape) node.shape = meta.shape;
+        if (meta.label !== null) node.label = meta.label;
+        if (meta.pin) node.pin = meta.pin;
+        ids.push(meta.id);
+        continue;
+      }
+      // `id:::class` / `id[Label]:::class`: classes attach to the node (the
+      // part before the `:::` must not itself end in a colon).
+      const clsMatch = /^(.*?[^:\s])\s*((?:::[\w-]+)+)$/.exec(pieceT);
+      const bare = clsMatch ? (clsMatch[1] ?? "").trim() : pieceT;
+      const classes = clsMatch
+        ? (clsMatch[2] ?? "").split(":::").filter((c) => c.length > 0)
+        : [];
+      const def = parseNodeDef(bare);
       if (def) {
-        ensureNode(ctx, def.id, n, { shape: def.shape, label: def.label });
+        const node = ensureNode(ctx, def.id, n, { shape: def.shape, label: def.label });
+        for (const c of classes) if (!node.classes.includes(c)) node.classes.push(c);
         ids.push(def.id);
-      } else if (ID_RE.test(pieceT)) {
-        ensureNode(ctx, pieceT, n);
-        ids.push(pieceT);
+      } else if (ctx.groupIds.has(bare)) {
+        // A subgraph as an edge end: no node for it.
+        ids.push(bare);
+      } else if (ID_RE.test(bare)) {
+        const node = ensureNode(ctx, bare, n);
+        for (const c of classes) if (!node.classes.includes(c)) node.classes.push(c);
+        ids.push(bare);
       } else {
         return null;
       }
@@ -639,16 +745,17 @@ function parseEdgeLine(
 
   // parts[i] holds the ids between link i-1 and link i; each part after the
   // first may carry the incoming edge's |label| prefix.
+  const src = shortened.text;
   const parts: { ids: string[]; label: string | null }[] = [];
-  const pre = resolvePart(t.slice(0, links[0]?.start ?? 0), true);
+  const pre = resolvePart(src.slice(0, links[0]?.start ?? 0), true);
   if (!pre) return "no";
   parts.push({ ids: pre.ids, label: null });
 
   for (let i = 0; i < links.length; i++) {
     const link = links[i];
     if (!link) continue;
-    const gapEnd = i + 1 < links.length ? (links[i + 1]?.start ?? t.length) : t.length;
-    const gap = t.slice(link.end, gapEnd);
+    const gapEnd = i + 1 < links.length ? (links[i + 1]?.start ?? src.length) : src.length;
+    const gap = src.slice(link.end, gapEnd);
     const [label, rest] = peelLabel(gap);
     const resolved = resolvePart(rest, i === links.length - 1);
     if (!resolved) return "no";
@@ -656,13 +763,14 @@ function parseEdgeLine(
   }
 
   for (let i = 0; i < links.length; i++) {
-    const src = parts[i];
+    const srcPart = parts[i];
     const tgt = parts[i + 1];
-    if (!src || !tgt) continue;
+    if (!srcPart || !tgt) continue;
     const props = tokenProps(links[i]?.token ?? "-->");
-    for (const from of src.ids) {
+    const minLen = 1 + (shortened.extra[i] ?? 0);
+    for (const from of srcPart.ids) {
       for (const to of tgt.ids) {
-        addEdge(from, to, props, tgt.label, n);
+        addEdge(from, to, props, tgt.label, n, minLen);
       }
     }
   }
@@ -672,10 +780,20 @@ function parseEdgeLine(
 export function serializeFlowchart(m: FlowchartModel): string[] {
   const out: string[] = [`flowchart ${m.direction}`];
 
+  // Named shapes use the metadata syntax; a pin rides in the same
+  // `@{ ... }` statement (one metadata line per node).
+  const metaDef = (node: FcNode): string => {
+    const label = `"${node.label.replace(/"/g, "#quot;")}"`;
+    const pin =
+      node.pin ? `, x: ${Math.round(node.pin.x)}, y: ${Math.round(node.pin.y)}` : "";
+    const short = isNamedShape(node.shape) ? namedShapeName(node.shape) : metaShapeName(node.shape);
+    return `${node.id}@{ shape: ${short}, label: ${label}${pin} }`;
+  };
+
   const nodeDef = (node: FcNode): string => {
-    if (node.shape === "text") {
-      return `${node.id} ${quoteShapeLabel(node.label)}`;
-    }
+    // Text Block and the named shapes only exist in the metadata syntax
+    // (`id "label"` is not valid mermaid).
+    if (node.shape === "text" || isNamedShape(node.shape)) return metaDef(node);
     const { open, close } = shapeWrappers(node.shape);
     return `${node.id}${open}${quoteShapeLabel(node.label)}${close}`;
   };
@@ -723,7 +841,8 @@ export function serializeFlowchart(m: FlowchartModel): string[] {
       }
     }
     out.push(`${"  ".repeat(openGroups.length)}${nodeDef(node)}`);
-    if (node.pin) {
+    // Metadata-defined nodes carry their pin inside the same statement.
+    if (node.pin && node.shape !== "text" && !isNamedShape(node.shape)) {
       out.push(
         `${"  ".repeat(openGroups.length)}${node.id}@{ x: ${Math.round(node.pin.x)}, y: ${Math.round(node.pin.y)} }`,
       );
@@ -748,7 +867,7 @@ export function serializeFlowchart(m: FlowchartModel): string[] {
   }
 
   for (const edge of m.edges) {
-    const token = edgeToken(edge);
+    const token = linkTokenWithLength(edge);
     if (edge.label !== null && edge.label.length > 0) {
       out.push(`${edge.from} ${token}${edgeLabelText(edge.label)} ${edge.to}`);
     } else {

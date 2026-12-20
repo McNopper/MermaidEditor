@@ -59,12 +59,25 @@ exposes are experimental and may change in any release.
 - **Templates are render-tested**: a New-diagram template that mermaid 13
   rejects fails the gate in `tests/templates.test.mjs`. Fix the keyword
   there, never in front of the user.
+- **Render parity is law** (`tests/parity.test.mjs`): for every fixture and
+  template, stock mermaid must draw the original text and the engine's
+  round-trip text identically. A serializer change that alters the drawing
+  - a dropped comment form, a reordered statement, a renamed token - fails
+  the gate; never relax the comparison, fix the engine.
+- **Every element is used** (`tests/elements.test.mjs`): a new element the
+  editor offers (a shape, an arrow, a frame, a cardinality ...) gets a line
+  in the matching `testdata/diagrams/elements-*.mmd` fixture and an
+  assertion in the coverage test.
+- **Names come from mermaid v13**: user-visible element names are mermaid's
+  own (Shape / Semantic / Short names in `frontend/engine/shapes.ts`,
+  diagram titles per the v13 docs navigation) - never invented labels.
 - Workflow/tracking is `ROADMAP.md` alone.
 
 ## The verification gate
 
 `npm run gate` — steps: frontend build (also regenerates the About credits) ·
-typecheck · ESLint · engine tests · `cargo fmt --check` ·
+typecheck · ESLint · engine tests (incl. render parity and element
+coverage) · `cargo fmt --check` ·
 `cargo clippy -D warnings` · `cargo deny check licenses bans sources`
 (the `deny.toml` policy) · `cargo build --release` · `cargo test` ·
 About-credits freshness. The gate exits non-zero unless **every** step exits

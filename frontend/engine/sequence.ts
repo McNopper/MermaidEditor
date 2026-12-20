@@ -80,10 +80,14 @@ export function parseSequence(
   let autonumber = false;
   let counter = 0;
 
+  // `box <title> ... end` groups participants; frames (alt/loop/...) may be
+  // nested inside a box, so `end` only closes the box at frame depth zero.
+  let currentBox: string | null = null;
+  let frameDepth = 0;
   const ensureParticipant = (id: string, n: number): SeqParticipant => {
     const existing = byId.get(id);
     if (existing) return existing;
-    const p: SeqParticipant = { id, label: id, actor: false, srcLine: n };
+    const p: SeqParticipant = { id, label: id, actor: false, box: currentBox, srcLine: n };
     participants.push(p);
     byId.set(id, p);
     return p;
@@ -99,6 +103,21 @@ export function parseSequence(
     if (t === "autonumber") {
       autonumber = true;
       continue;
+    }
+    const boxMatch = /^box\s+(.+)$/.exec(t);
+    if (boxMatch) {
+      currentBox = (boxMatch[1] ?? "").trim();
+      frameDepth = 0;
+      continue;
+    }
+    if (t === "end" && currentBox !== null) {
+      if (frameDepth > 0) frameDepth -= 1;
+      else currentBox = null;
+      continue;
+    }
+    if (currentBox !== null && /^(alt|else|loop|par|and|opt|break|critical|option|rect|box)\b/.test(t)) {
+      // Openers nest; else/and/option stay on the same level.
+      if (!/^(else|and|option)\b/.test(t)) frameDepth += 1;
     }
     if (t.startsWith("%%")) {
       counter += 1;
@@ -123,10 +142,12 @@ export function parseSequence(
       continue;
     }
 
-    const noteMatch = /^Note\s+(left of|right of|over)\s+(.+?)\s*:\s*(.+)$/.exec(t);
-    if (noteMatch) {
-      const anchor = (noteMatch[1] ?? "over") as "left" | "right" | "over";
-      const of = (noteMatch[2] ?? "")
+    // mermaid accepts `Note` and `note`; the anchor is left/right/over.
+    const sideMatch = /^note\s+(left|right)\s+of\s+(.+?)\s*:\s*(.+)$/i.exec(t);
+    const overMatch = sideMatch ? null : /^note\s+over\s+(.+?)\s*:\s*(.+)$/i.exec(t);
+    if (sideMatch || overMatch) {
+      const anchor = (sideMatch ? sideMatch[1] : "over") as "left" | "right" | "over";
+      const of = ((sideMatch ? sideMatch[2] : overMatch?.[1]) ?? "")
         .split(",")
         .map((s) => s.trim())
         .filter((s) => s.length > 0);
@@ -135,7 +156,7 @@ export function parseSequence(
         key: `N${counter}`,
         anchor,
         of,
-        text: unquote((noteMatch[3] ?? "").trim()),
+        text: unquote(((sideMatch ? sideMatch[3] : overMatch?.[2]) ?? "").trim()),
         srcLine: n,
       });
       for (const id of of) if (ID_RE.test(id)) ensureParticipant(id, n);
@@ -176,13 +197,23 @@ export function parseSequence(
 export function serializeSequence(m: SequenceModel): string[] {
   const out: string[] = ["sequenceDiagram"];
   if (m.autonumber) out.push("autonumber");
+  // Participants keep their declaration order; a `box ... end` opens at
+  // its first participant and closes when the box changes (or at the end).
+  let openBox: string | null | undefined = undefined;
   for (const p of m.participants) {
+    const box = p.box ?? null;
+    if (box !== openBox) {
+      if (openBox) out.push("end");
+      openBox = box;
+      if (box) out.push(`box ${box}`);
+    }
     if (p.label && p.label !== p.id) {
       out.push(`${p.actor ? "actor" : "participant"} ${p.id} as ${p.label}`);
     } else {
       out.push(`${p.actor ? "actor" : "participant"} ${p.id}`);
     }
   }
+  if (openBox) out.push("end");
   for (const item of m.items) {
     if ("line" in item) {
       out.push(item.line);

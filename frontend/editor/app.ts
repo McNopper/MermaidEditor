@@ -7,7 +7,7 @@ import {
   loadSettings,
   saveSettings,
 } from "../bridge/bridge";
-import type { AppSettings, MenuItemSpec } from "../contract/messages";import { DIAGRAM_TYPES, templateFor, findMermaidFence, docStats } from "../engine";
+import type { AppSettings, MenuItemSpec } from "../contract/messages";import { DIAGRAM_TYPES, templateFor, findMermaidFence, docStats, FC_SHAPE_INFO, NAMED_SHAPES, PALETTE_NAMED_SHORTS, namedShape } from "../engine";
 import type { DiagramType } from "../engine/types";
 import { applySkin, effectiveDark, ensureMermaid, type Skin } from "./themes";
 import { Sync } from "./sync";
@@ -493,32 +493,24 @@ export async function startApp(): Promise<void> {
     ).map((t) => item(t.label, () => void guardUnsaved(() => newDocument(t.type)))),
   ];
 
-  const FC_SHAPE_ITEMS: MenuItemSpec[] = (
-    [
-      ["Rectangle", "square", "Step"],
-      ["Rounded", "round", "Step"],
-      ["Stadium", "stadium", "Start / end"],
-      ["Diamond", "diamond", "Decision"],
-      ["Circle", "circle", "Connector"],
-      ["Double circle", "dblcircle", "Stop"],
-      ["Hexagon", "hexagon", "Prepare"],
-      ["Cylinder", "cylinder", "Database"],
-      ["Subroutine", "subroutine", "Subprocess"],
-      ["Parallelogram", "parallelogram", "Input"],
-      ["Parallelogram alt", "parallelogramAlt", "Output"],
-      ["Trapezoid", "trapezoid", "Manual"],
-      ["Flag", "flag", "Tag"],
-    ] as Array<[string, string, string]>
-  ).map(([label, shape, hint]) =>
-    item(label, () =>
-      sync.canvasOp({
-        op: "addNode",
-        shape: shape as "square",
-        label: hint,
-        pt: sync.canvas.centerPt(),
-      }),
+  // Node shapes under their mermaid v13 names (engine/shapes.ts is the one
+  // table the palette, the menu and the properties panel read).
+  const FC_SHAPE_ITEMS: MenuItemSpec[] = FC_SHAPE_INFO.filter((s) => s.shape !== "text").map((s) =>
+    item(s.classic ? `${s.name} (${s.classic})` : s.name, () =>
+      sync.canvasOp({ op: "addNode", shape: s.shape, label: s.hint, pt: sync.canvas.centerPt() }),
     ),
   );
+  const FC_NAMED_ITEMS: MenuItemSpec[] = PALETTE_NAMED_SHORTS.map((short) => {
+    const info = NAMED_SHAPES.find((n) => n.short === short);
+    return item(info ? `${info.name} (${info.semantic})` : short, () =>
+      sync.canvasOp({
+        op: "addNode",
+        shape: namedShape(short),
+        label: info?.semantic ?? short,
+        pt: sync.canvas.centerPt(),
+      }),
+    );
+  });
 
   function diagramMenu(): MenuItemSpec[] {
     const kind = sync.doc?.model.kind;
@@ -527,6 +519,7 @@ export async function startApp(): Promise<void> {
       case "flowchart":
         base = [
           sub("Add node", FC_SHAPE_ITEMS),
+          sub("Add named shape", FC_NAMED_ITEMS),
           item("Add subgraph", () => sync.canvasOp({ op: "addGroup", label: "Group" })),
           sep(),
           check("Connect mode", sync.canvas.connectMode, () =>
@@ -631,6 +624,15 @@ export async function startApp(): Promise<void> {
     await rebuildNativeMenu();
   }
 
+  /** Collapse/expand the element palette (View menu); the canvas refits. */
+  async function togglePalette(): Promise<void> {
+    settings_.panels.palette = settings_.panels.palette === false;
+    applyPanelVisibility(settings_.panels);
+    void saveSettings(settings_);
+    await rebuildNativeMenu();
+    window.setTimeout(() => sync.canvas.fitToContent(), 60);
+  }
+
   async function rebuildNativeMenu(): Promise<void> {
     await bridge.setApplicationMenu([
       {
@@ -703,6 +705,7 @@ export async function startApp(): Promise<void> {
           check("Rendering panel", settings_.panels.output, () =>
             ($("tb-p-output") as HTMLButtonElement).click(),
           ),
+          check("Element palette", settings_.panels.palette !== false, () => void togglePalette()),
           sep(),
           item("Zoom In", () => sync.canvas.zoomBy(1.2)),
           item("Zoom Out", () => sync.canvas.zoomBy(1 / 1.2)),
@@ -809,7 +812,14 @@ export async function startApp(): Promise<void> {
     // subelement of the visual pane and hides with it automatically.
     $("me-split-a").hidden = !(panels.text && panels.visual);
     $("me-split-b").hidden = !(panels.visual && panels.output);
+    // The element palette collapses to give the canvas its width back.
+    const paletteOff = panels.palette === false;
+    $("me-palette").hidden = paletteOff;
+    $("me-palette").style.display = paletteOff ? "none" : "";
+    $("tb-p-palette").classList.toggle("active", !paletteOff);
   }
+
+  $("tb-p-palette").addEventListener("click", () => void togglePalette());
 
   for (const btnId of Object.keys(paneTargets)) {
     $(btnId).addEventListener("click", () => {

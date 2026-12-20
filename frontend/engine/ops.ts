@@ -269,6 +269,7 @@ function applySequence(
         id,
         label: op.label,
         actor: op.actor ?? false,
+        box: null,
         srcLine: 0,
       });
       return;
@@ -346,7 +347,7 @@ function applyClass(m: ClassModel, op: MeOp): void {
       const base = (op.label ?? "Class").replace(/[^A-Za-z0-9_]/g, "") || "Class";
       const taken = new Set(m.entities.map((x) => x.id));
       const id = isPlainId(base) && !taken.has(base) ? base : nextId(taken, base);
-      m.entities.push({ id, members: [], srcLine: 0 });
+      m.entities.push({ id, members: [], generic: null, namespace: null, srcLine: 0 });
       return;
     }
     case "setMembers": {
@@ -364,7 +365,7 @@ function applyClass(m: ClassModel, op: MeOp): void {
     case "addRel": {
       const ensure = (id: string): void => {
         if (!m.entities.some((x) => x.id === id)) {
-          m.entities.push({ id, members: [], srcLine: 0 });
+          m.entities.push({ id, members: [], generic: null, namespace: null, srcLine: 0 });
         }
       };
       ensure(op.from);
@@ -415,7 +416,14 @@ function applyState(m: StateModel, op: MeOp): void {
       const base = (op.label ?? "state").replace(/[^A-Za-z0-9_]/g, "") || "state";
       const taken = new Set(m.entities.map((x) => x.id));
       const id = isPlainId(base) && !taken.has(base) ? base : nextId(taken, base);
-      m.entities.push({ id, label: op.label ?? id, composite: false, inner: [], srcLine: 0 });
+      m.entities.push({
+        id,
+        label: op.label ?? id,
+        composite: false,
+        inner: [],
+        stereotype: null,
+        srcLine: 0,
+      });
       return;
     }
     case "addRel": {
@@ -536,6 +544,7 @@ function applyMindmap(m: MindmapModel, op: MeOp): void {
       const counter = countDescendants(m.root);
       parent.children.push({
         key: `m${counter}`,
+        id: null,
         text: op.text ?? "New idea",
         wrapOpen: "",
         wrapClose: "",

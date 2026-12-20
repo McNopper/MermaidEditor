@@ -8,7 +8,7 @@ export interface AppSettings {
   skin: "light" | "dark" | "system";
   paneRatio: number;
   recents: string[];
-  panels: { visual: boolean; output: boolean; text: boolean };
+  panels: { visual: boolean; output: boolean; text: boolean; palette?: boolean };
   /** Snap element drags to the grid (View menu; default off). */
   snap?: boolean;
 }

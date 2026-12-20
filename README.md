@@ -26,7 +26,10 @@ Flowchart, sequence, class, state, ER, mindmap and pie diagrams have a
 structured model behind the canvas:
 
 - **Add** nodes/elements from a palette (shapes for flowcharts, participants
-  for sequence, entities for ER, …)
+  for sequence, entities for ER, …) — every shape under its **mermaid v13
+  name** (Rectangle, Rounded Rectangle, Framed Rectangle, Lean Right …,
+  plus all named shapes such as Document, Notched Rectangle or Lightning
+  Bolt), one name per line; the palette collapses when you need the width
 - **Connect** tool: click source, then target — creates edges, messages,
   relations or transitions per diagram family
 - **Drag** elements freely in every visual family — flowchart and
@@ -39,7 +42,11 @@ structured model behind the canvas:
   and notes with them. Positions persist in the file — flowchart as
   **official mermaid v13 pin syntax** (`A@{ x: 40, y: 120 }`), every other
   family as plain mermaid comment lines (`%% me-pin Dog@{ x: 300, y: 40 }`)
-  that mermaid ignores and other tools just see as comments.
+  that mermaid ignores and other tools just see as comments. Flowchart
+  pins are honoured at layout time by the editor's own **pin-aware layout
+  plugin** (mermaid 13's stock layout ignores pins): mermaid itself routes
+  the edges, draws the arrowheads on the right sides, places the labels and
+  sizes the viewBox.
 - **Subgraphs** grow around dragged members and travel when all their
   members move; dragging a subgraph moves all its members (one undo step).
 - **Auto layout** (toolbar button and Diagram menu) drops every manual
@@ -80,11 +87,13 @@ built in. Export copies Mermaid text or SVG and saves SVG/PNG.
 | Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) | Undo / Redo — one history for typing and visual edits, in every pane |
 | Ctrl+A | Select every element on the canvas |
 | Shift+click | Add / remove an element from the selection |
+| Shift+drag on empty canvas | Marquee: select every element the rectangle touches |
 | Delete | Delete the selection (every selected element; cascades edges) |
 | F2 | Rename the selected element inline (double-click works too) |
 | Ctrl+0 | Fit the diagram to the view |
 | Esc | Cancel connect mode, close menus and dialogs |
 | Mouse wheel / drag on empty canvas | Zoom / pan |
+| View → Element palette (or the toolbar's Palette button) | Collapse / expand the element palette |
 
 ## Build
 
@@ -109,11 +118,15 @@ npm run gate       # the verification gate (see below)
 ```
 
 The gate runs, in order: frontend build (which also regenerates the About
-credits) · `tsc --noEmit` · ESLint · the headless engine test suite (202
+credits) · `tsc --noEmit` · ESLint · the headless engine test suite (365
 tests: parse/serialize round-trips for every diagram family, visual ops,
-path surgery incl. self-loop congruence, edge routing math, comment-pin
-round-trips, plus a **render smoke test that
-renders every New-diagram template through mermaid 13 in Node**) · `cargo
+path surgery, edge routing and pin-layout math, comment pins, **render
+smoke tests** for every template, fixture and shape through mermaid 13 in
+Node, the **render-parity gate** — stock mermaid's drawing of the original
+text and of the engine's round-trip text must be identical for all 45
+fixtures and every template — and the **element-coverage gate** — every
+diagram type and every element the editor offers is exercised by a
+fixture) · `cargo
 fmt --check` · `cargo clippy -D warnings` · **`cargo deny check licenses
 bans sources`** (the `deny.toml` policy) · `cargo build --release` ·
 `cargo test` · the **About-credits freshness check** (regenerates
@@ -127,10 +140,10 @@ wipe the WebView cache and launch the app themselves):
 node tools/ui-run.mjs phase1     # boot, palette add/drag, panels, rename, delete
 node tools/ui-run.mjs phase3     # connect + delete on flowchart/sequence/class
 node tools/ui-run.mjs deltest    # cascade deletions
-node tools/ui-run.mjs dragtest   # flowchart drag with arrow-follow (30 checks)
+node tools/ui-run.mjs dragtest   # flowchart drag with arrow-follow (31 checks)
 node tools/ui-run.mjs dragtest2  # class/state/ER/mindmap/sequence drags, subgraphs
-node tools/ui-run.mjs edittest   # unified undo, multi-select, align/distribute, snap, auto layout
-node tools/ui-run.mjs renderall  # all 38 fixture diagrams render error-free
+node tools/ui-run.mjs edittest   # unified undo, multi-select, align/distribute, snap, auto layout, palette
+node tools/ui-run.mjs renderall  # all 45 fixtures render; the editor canvas matches the plain mermaid render
 ```
 
 Individual commands: `npm test` (engine), `npm run lint`, `npm run
@@ -141,8 +154,8 @@ typecheck`, `cargo test` (in `src-tauri/`).
 | Path | What it is |
 |---|---|
 | `src-tauri/` | The Tauri shell: window, lifecycle, native dialogs, file IO, settings, clipboard — the only crate that talks to Tauri. |
-| `frontend/engine/` | The pure-TypeScript editing brain: document model, per-family parsers and serializers, visual ops, path surgery, edge routing (`routing.ts`), layout pins (official and comment-carried), AST-id mapping, markdown-fence handling. No DOM, no Tauri — fully unit-tested. |
-| `frontend/editor/` | The DOM layer: canvas (mermaid render, pin wraps, edge routing via `edges.ts`, selection/drag, overlay), sequence layout surgery (`seqdom.ts`), text pane (highlighting, gutter), output pane, properties panel, sync controller (history), app shell. |
+| `frontend/engine/` | The pure-TypeScript editing brain: document model, per-family parsers and serializers, visual ops, path surgery, edge routing (`routing.ts`), the pin-aware layout post-pass (`pinlayout.ts`), official shape names (`shapes.ts`), layout pins (official and comment-carried), AST-id mapping, markdown-fence handling. No DOM, no Tauri — fully unit-tested. |
+| `frontend/editor/` | The DOM layer: canvas (mermaid render, pin wraps, edge routing via `edges.ts`, selection/drag, overlay), the registered pin-aware mermaid layout (`pinlayoutPlugin.ts`), sequence layout surgery (`seqdom.ts`), text pane (highlighting, gutter), output pane, properties panel, sync controller (history), app shell. |
 | `frontend/bridge/` | The only module allowed to import `@tauri-apps/*`. |
 | `frontend/contract/` | The IPC wire types (mirror of the shell commands). |
 | `tools/` | Frontend bundler, engine bundler, icon generator, About-credits generator, verification-gate driver, CDP UI-test runner/driver. |
@@ -156,22 +169,28 @@ The editor is **model-driven**: text in → tolerant per-family parser →
 ops mutate the model → deterministic serializer → mermaid text → mermaid 13
 renders it. "What you see" is mermaid's own rendering, so the promise is
 honest: if mermaid accepts the text, you see the same diagram any other
-mermaid tool would show. Manual layout is applied post-render: mermaid
-v13's official node-pin syntax for flowcharts, plain `%% me-pin` comment
-lines for every other visual family (the engine extracts and re-emits
-them); moved elements are translated and their edges re-routed between
-the actual boxes (`frontend/engine/routing.ts`). Click-to-source mapping
-rides mermaid 13's `data-ast` attributes.
+mermaid tool would show - and the **render-parity gate** keeps that promise
+testable: for every fixture, stock mermaid draws the original text and the
+engine's round-trip text identically. Manual layout: mermaid v13's official
+node-pin syntax for flowcharts, plain `%% me-pin` comment lines for every
+other visual family (the engine extracts and re-emits them). Flowchart pins
+are honoured by the editor's registered **pin-aware layout plugin** (mermaid
+13's stock layout ignores pins); during a drag the canvas re-routes edges
+between the live boxes (`frontend/engine/routing.ts`), and the commit hands
+the result to the layout. Element names come from one table of mermaid v13's
+own Shape / Semantic / Short names (`frontend/engine/shapes.ts`). Click-to-
+source mapping rides mermaid 13's `data-ast` attributes.
 
 ## Status
 
-v0.1.4 - the project is 0.x software. Drag works in every visual family
+v0.1.5 - the project is 0.x software. Drag works in every visual family
 with re-routed edges, following arrowheads and labels, and subgraphs that
 follow or travel with their members; an Auto layout button, multi-selection
 with align/distribute, grid snap and a unified undo history round off the
-editing flow. Open on the roadmap: a pin-aware layout plugin (edge
-avoidance and label collision inside mermaid's own layout) and
-group-relative pin semantics.
+editing flow; every element of every mermaid 13 diagram is exercised by the
+fixture corpus and gated for coverage and render parity. Open on the
+roadmap: edge avoidance between re-routed edges and label-collision
+refinement inside mermaid's layout engine, and group-relative pin semantics.
 
 ## License
 

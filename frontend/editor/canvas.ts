@@ -168,13 +168,10 @@ export class Canvas {
     const myGen = ++this.gen;
     ensureMermaid();
     try {
-      // Mermaid interprets @{x,y} pins with its own coordinate mapping,
-      // which disagrees with our drop-point conversion (nodes would land
-      // outside the visible pane). Render WITHOUT pins and place pinned
-      // nodes ourselves (applyPins below) — the pin stays in the document
-      // text as official syntax. Strip the pin token wherever it appears:
-      // it may follow a full node shape like `n1[Step]@{ x: 1, y: 2 }`.
-      const renderText = text.replace(/@\{\s*x:\s*-?\d+\s*,\s*y:\s*-?\d+\s*\}/g, "");
+      // Pins stay in the rendered text: the pin-aware layout plugin
+      // (pinlayoutPlugin.ts) positions pinned nodes and routes their edges
+      // at layout time — mermaid's stock engine would ignore the pins.
+      const renderText = text;
       const result = await mermaid.render(`me-svg-${myGen}`, renderText);
       if (myGen !== this.gen) return;
       this.canvasEl.innerHTML = result.svg;
@@ -187,6 +184,10 @@ export class Canvas {
       svgEl.style.height = "auto";
 
       this.doc = doc;
+      // A render cancels any marquee in flight (its rect belongs to the
+      // previous DOM).
+      this.marqueeEl?.remove();
+      this.marqueeEl = null;
       // Order matters: the svg must carry its final (viewBox-sized) geometry
       // BEFORE pin math — applyPins converts pin user units through the svg's
       // screen CTM, and buildGeom is what pins that CTM down by setting the
@@ -482,6 +483,14 @@ export class Canvas {
     for (const [groupId, clusterEl] of this.groupMap ?? []) {
       const members = doc.model.nodes.filter((n) => n.group === groupId);
       if (members.length === 0) continue;
+      // The pin-aware layout already sizes clusters around moved members;
+      // the DOM pass only acts during live drags and for members this
+      // editor wrapped itself (comment-pin families never reach here).
+      const displaced = members.some((m) => {
+        const n = geom.nodes.get(m.id);
+        return n !== undefined && (n.baseDelta.x !== 0 || n.baseDelta.y !== 0);
+      });
+      if (!live && !displaced) continue;
       const rect = clusterEl.querySelector(":scope > rect");
       const label = clusterEl.querySelector("text.cluster-label");
       if (!(rect instanceof SVGRectElement)) continue;
@@ -545,12 +554,15 @@ export class Canvas {
     this.svgHost = svg;
     svg.style.overflow = "visible";
     // Remove marks from the previous render.
-    for (const old of [...svg.querySelectorAll(".me-hit, .me-sel-rect, .me-connect-src")]) {
+    for (const old of [
+      ...svg.querySelectorAll(".me-hit, .me-sel-rect, .me-connect-src, .me-marquee"),
+    ]) {
       old.remove();
     }
     this.hitInfo.clear();
     this.selRects = [];
     this.connectFromEl = null;
+    this.marqueeEl = null;
     this.edgeGhosts.clear();
     if (!this.geom) return;
 
@@ -922,6 +934,12 @@ export class Canvas {
   private onPointerDown(ev: PointerEvent): void {
     const hit = this.hitFromEvent(ev);
     if (!hit) {
+      // Shift+drag on empty canvas: marquee selection (extends the current
+      // selection). Plain drag pans.
+      if (ev.button === 0 && ev.shiftKey && this.geom) {
+        this.beginMarquee(ev);
+        return;
+      }
       // Empty canvas: start a pan gesture.
       if (ev.button === 0 && ev.target instanceof Element) {
         this.panning = {
@@ -966,6 +984,62 @@ export class Canvas {
       this.handlers.onSelect(this.selection);
     }
   }
+
+  /** Shift+drag on empty canvas: a marquee rect; on release every node it
+   *  touches joins the selection. */
+  private beginMarquee(ev: PointerEvent): void {
+    const start = this.svgPointFromClient(ev.clientX, ev.clientY);
+    const rect = document.createElementNS(SVG_NS, "rect");
+    rect.setAttribute("class", "me-marquee");
+    this.svgHost?.appendChild(rect);
+    this.marqueeEl = rect;
+    const boxOf = (e: PointerEvent): Box => {
+      const p = this.svgPointFromClient(e.clientX, e.clientY);
+      return {
+        x: Math.min(start.x, p.x),
+        y: Math.min(start.y, p.y),
+        w: Math.abs(p.x - start.x),
+        h: Math.abs(p.y - start.y),
+      };
+    };
+    const move = (e: PointerEvent): void => {
+      const b = boxOf(e);
+      rect.setAttribute("x", String(b.x));
+      rect.setAttribute("y", String(b.y));
+      rect.setAttribute("width", String(b.w));
+      rect.setAttribute("height", String(b.h));
+    };
+    const up = (e: PointerEvent): void => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      const box = boxOf(e);
+      rect.remove();
+      this.marqueeEl = null;
+      if (box.w < 3 && box.h < 3) return;
+      const keys = new Set(this.selectedNodeKeys());
+      for (const [key, n] of this.geom?.nodes ?? []) {
+        const b = n.bbox;
+        if (b.x < box.x + box.w && b.x + b.w > box.x && b.y < box.y + box.h && b.y + b.h > box.y) {
+          keys.add(key);
+        }
+      }
+      if (keys.size === 0) return;
+      const list = [...keys];
+      if (!this.selection || this.selection.kind !== "node" || !keys.has(this.selection.key)) {
+        this.selection = { kind: "node", key: list[0] as string };
+      }
+      const primary = this.selection.key;
+      this.extraSelections = list
+        .filter((k) => k !== primary)
+        .map((key) => ({ kind: "node" as const, key }));
+      this.drawSelection();
+      this.handlers.onSelect(this.selection);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  }
+
+  private marqueeEl: SVGRectElement | null = null;
 
   private canDrag(): boolean {
     const kind = this.doc?.model.kind;
