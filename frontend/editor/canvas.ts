@@ -41,7 +41,10 @@ interface NodeGeom {
   el: SVGGElement;
   wrap: SVGGElement | null;
   baseDelta: Pt;
+  /** VISIBLE box in svg-root user space (all transforms applied). */
   bbox: { x: number; y: number; w: number; h: number };
+  /** Box in the CONTENT coordinate space (mermaid edge paths' space). */
+  contentBox: { x: number; y: number; w: number; h: number };
 }
 
 interface EdgeGeom {
@@ -56,6 +59,9 @@ interface Geom {
   svg: SVGSVGElement;
   nodes: Map<string, NodeGeom>;
   edges: Map<string, EdgeGeom>;
+  /** User-unit extent (viewBox), enforced as CSS pixel layout size. */
+  userW: number;
+  userH: number;
 }
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -82,7 +88,7 @@ export class Canvas {
   private canvasEl: HTMLElement;
   private innerEl: HTMLElement;
   private scrollEl: HTMLElement;
-  private overlay: SVGSVGElement;
+  private svgHost: SVGSVGElement | null = null;
   private errorEl: HTMLElement;
   private emptyEl: HTMLElement;
 
@@ -114,7 +120,6 @@ export class Canvas {
     this.canvasEl = document.getElementById("me-canvas") as HTMLElement;
     this.innerEl = document.getElementById("me-canvas-inner") as HTMLElement;
     this.scrollEl = document.getElementById("me-canvas-scroll") as HTMLElement;
-    this.overlay = document.getElementById("me-overlay") as unknown as SVGSVGElement;
     this.errorEl = document.getElementById("me-canvas-error") as HTMLElement;
     this.emptyEl = document.getElementById("me-canvas-empty") as HTMLElement;
     this.wireGestures();
@@ -126,7 +131,14 @@ export class Canvas {
     const myGen = ++this.gen;
     ensureMermaid();
     try {
-      const result = await mermaid.render(`me-svg-${myGen}`, text);
+      // Mermaid interprets @{x,y} pins with its own coordinate mapping,
+      // which disagrees with our drop-point conversion (nodes would land
+      // outside the visible pane). Render WITHOUT pins and place pinned
+      // nodes ourselves (applyPins below) — the pin stays in the document
+      // text as official syntax. Strip the pin token wherever it appears:
+      // it may follow a full node shape like `n1[Step]@{ x: 1, y: 2 }`.
+      const renderText = text.replace(/@\{\s*x:\s*-?\d+\s*,\s*y:\s*-?\d+\s*\}/g, "");
+      const result = await mermaid.render(`me-svg-${myGen}`, renderText);
       if (myGen !== this.gen) return;
       this.canvasEl.innerHTML = result.svg;
       const svgEl = this.canvasEl.querySelector("svg") as SVGSVGElement | null;
@@ -138,6 +150,11 @@ export class Canvas {
       svgEl.style.height = "auto";
 
       this.doc = doc;
+      // Order matters: the svg must carry its final (viewBox-sized) geometry
+      // BEFORE pin math — applyPins converts pin user units through the svg's
+      // screen CTM, and buildGeom is what pins that CTM down by setting the
+      // svg's width/height style.
+      this.sizeSvgForGeom(svgEl);
       this.applyPins(doc, svgEl);
       this.buildGeom(doc, svgEl);
       this.buildOverlay(svgEl);
@@ -146,8 +163,7 @@ export class Canvas {
       if (opts?.fit) this.fitToContent(svgEl);
       else this.applyTransform();
       this.drawSelection();
-      this.handlers.onRendered({ ok: true, text });
-    } catch (e) {
+      this.handlers.onRendered({ ok: true, text });    } catch (e) {
       if (myGen !== this.gen) return;
       const err = e as { message?: string; shortMessage?: string; line?: number; column?: number };
       const msg = err.shortMessage ?? err.message ?? String(e);
@@ -166,11 +182,11 @@ export class Canvas {
   showEmpty(message?: string): void {
     this.gen++;
     this.canvasEl.innerHTML = "";
-    this.overlay.innerHTML = "";
     this.errorEl.hidden = true;
     this.emptyEl.hidden = false;
     if (message) this.emptyEl.innerHTML = message;
     this.geom = null;
+    this.svgHost = null;
     this.doc = null;
     this.clearSelection();
   }
@@ -181,28 +197,69 @@ export class Canvas {
 
   // ----------------------------------------------------------- pins
 
-  /** Apply the model's pins: wrap node containers in translate groups. */
+  /** Apply the model's pins: wrap node containers in translate groups.
+   *
+   * Positions are measured through getBoundingClientRect + the svg's CTM so
+   * intermediate mermaid transforms cannot skew the result: the wrap moves
+   * the node's VISUAL position to exactly the pin, regardless of any
+   * container transforms between the svg root and the node. The rendered
+   * text has pins stripped (see render), so mermaid's own pin handling
+   * cannot interfere.
+   */
   private applyPins(doc: MeDoc, svg: SVGSVGElement): void {
     if (doc.model.kind !== "flowchart") return;
+    const rootCtm = svg.getScreenCTM();
+    if (!rootCtm) return;
     const mapping = mapEntities(doc, svg);
     for (const node of doc.model.nodes) {
       if (!node.pin) continue;
       const el = mapping.nodes.get(node.id);
-      if (!el) continue;
-      let bbox: DOMRect;
+      if (!el || !el.parentNode) continue;
+      let r: DOMRect;
       try {
-        bbox = el.getBBox();
+        r = el.getBoundingClientRect();
       } catch {
         continue;
       }
-      const dx = Math.round(node.pin.x - bbox.x);
-      const dy = Math.round(node.pin.y - bbox.y);
+      // The pin is stored in svg-root user units; convert it to SCREEN px,
+      // measure the node's current SCREEN position, and apply the screen
+      // delta in the wrap's parent space (scaled by the parent's CTM).
+      // This is exact regardless of any cluster transforms in between.
+      const pinScreen = new DOMPoint(node.pin.x, node.pin.y).matrixTransform(rootCtm);
+      const dxScreen = pinScreen.x - r.left;
+      const dyScreen = pinScreen.y - r.top;
+      const parentEl = el.parentNode;
+      const parentCtm = parentEl instanceof SVGGraphicsElement ? parentEl.getScreenCTM() : null;
+      const scale = parentCtm && parentCtm.a > 0 ? parentCtm.a : 1;
+      const dx = Math.round(dxScreen / scale);
+      const dy = Math.round(dyScreen / scale);
       if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
       const wrap = document.createElementNS(SVG_NS, "g");
-      wrap.setAttribute("transform", `translate(${dx} ${dy})`);
+      wrap.setAttribute("transform", `translate(${dx}, ${dy})`);
       el.parentNode?.insertBefore(wrap, el);
       wrap.appendChild(el);
     }
+  }
+
+  /** Enforce 1 svg user unit == 1 CSS px at zoom 1 BEFORE any screen-CTM
+   *  math (pin placement, hit measurement). Layout size comes from the
+   *  viewBox (never the style-auto aspect fill), so the overlay svg, hit
+   *  rects, pins and every client<->svg conversion stay exact. */
+  private sizeSvgForGeom(svg: SVGSVGElement): void {
+    const vb = svg.getAttribute("viewBox") ?? "";
+    const vbParts = vb.split(/[\s,]+/).map(parseFloat);
+    let vw = parseFloat(svg.getAttribute("width") ?? "") || 0;
+    let vh = parseFloat(svg.getAttribute("height") ?? "") || 0;
+    if (vbParts.length === 4 && (vbParts[2] ?? 0) > 0 && (vbParts[3] ?? 0) > 0) {
+      vw = vbParts[2] as number;
+      vh = vbParts[3] as number;
+    }
+    if (!(vw > 0)) vw = 800;
+    if (!(vh > 0)) vh = 600;
+    svg.style.width = `${vw}px`;
+    svg.style.height = `${vh}px`;
+    this.userW = vw;
+    this.userH = vh;
   }
 
   private buildGeom(doc: MeDoc, svg: SVGSVGElement): void {
@@ -228,18 +285,38 @@ export class Canvas {
       if (wrap && wrap.childElementCount === 1) {
         bboxEl = wrap.firstElementChild as SVGGElement;
       }
-      let bbox: DOMRect;
+      // contentBox: the node's box in the CONTENT coordinate space (the same
+      // space mermaid's edge paths are drawn in) — used for edge anchoring.
+      let contentBox: { x: number; y: number; w: number; h: number };
       try {
-        bbox = bboxEl.getBBox();
+        const bb = bboxEl.getBBox();
+        contentBox = { x: bb.x, y: bb.y, w: bb.width, h: bb.height };
       } catch {
         continue;
+      }
+      // visualBox: the node's VISIBLE box in svg-ROOT user space (screen
+      // rect converted through the svg's CTM) — includes every intermediate
+      // transform and the pin wrap. Used for hits, selection and markers.
+      let visualBox = contentBox;
+      try {
+        const ctm = svg.getScreenCTM();
+        if (ctm) {
+          const inv = ctm.inverse();
+          const r = el.getBoundingClientRect();
+          const p1 = new DOMPoint(r.left, r.top).matrixTransform(inv);
+          const p2 = new DOMPoint(r.right, r.bottom).matrixTransform(inv);
+          visualBox = { x: p1.x, y: p1.y, w: p2.x - p1.x, h: p2.y - p1.y };
+        }
+      } catch {
+        /* keep contentBox */
       }
       nodes.set(key, {
         key,
         el,
         wrap,
         baseDelta,
-        bbox: { x: bbox.x, y: bbox.y, w: bbox.width, h: bbox.height },
+        bbox: visualBox,
+        contentBox,
       });
     }
 
@@ -261,19 +338,26 @@ export class Canvas {
       edges.set(key, { key, pathEl, baseD, labelEl: entry.label, labelBase });
     }
 
-    this.geom = { svg, nodes, edges };
+    this.geom = { svg, nodes, edges, userW: this.userW, userH: this.userH };
   }
 
   // ----------------------------------------------------------- overlay
+  //
+  // Hit rects, the selection rectangle and the connect-source marker are
+  // appended DIRECTLY to the mermaid svg (after its content): they share the
+  // content's user space and every transform, so alignment is structural —
+  // no overlay coordinate math to drift.
 
   private buildOverlay(svg: SVGSVGElement): void {
-    this.overlay.innerHTML = "";
+    this.svgHost = svg;
+    svg.style.overflow = "visible";
+    // Remove marks from the previous render.
+    for (const old of [...svg.querySelectorAll(".me-hit, .me-sel-rect, .me-connect-src")]) {
+      old.remove();
+    }
     this.hitInfo.clear();
     this.selRect = null;
-    const w = parseFloat(svg.getAttribute("width") ?? "800") || 800;
-    const h = parseFloat(svg.getAttribute("height") ?? "600") || 600;
-    this.overlay.setAttribute("width", String(w));
-    this.overlay.setAttribute("height", String(h));
+    this.connectFromEl = null;
     if (!this.geom) return;
 
     const addHit = (
@@ -288,23 +372,17 @@ export class Canvas {
       rect.setAttribute("height", String(box.h + 6));
       rect.setAttribute("class", "me-hit");
       (rect as unknown as Record<string, unknown>).pointerEvents = "all";
-      this.overlay.appendChild(rect);
+      svg.appendChild(rect);
       this.hitInfo.set(rect, { kind, key });
     };
 
     for (const node of this.geom.nodes.values()) {
-      let box = node.bbox;
-      if (node.wrap && node.baseDelta) {
-        box = {
-          x: box.x + node.baseDelta.x,
-          y: box.y + node.baseDelta.y,
-          w: box.w,
-          h: box.h,
-        };
-      }
-      addHit("node", node.key, box);
+      // node.bbox is the VISIBLE box (pin transform included) — never add
+      // baseDelta on top.
+      addHit("node", node.key, node.bbox);
     }
-    // Edge hits: wide transparent strokes cloned from the rendered paths.
+    // Edge hits: wide transparent strokes cloned from the rendered paths,
+    // appended INTO the same container as the path (same coordinate space).
     for (const edge of this.geom.edges.values()) {
       if (!(edge.pathEl instanceof SVGPathElement)) continue;
       const ghost = document.createElementNS(SVG_NS, "path");
@@ -314,7 +392,7 @@ export class Canvas {
       ghost.setAttribute("stroke-width", String(HIT_STROKE));
       ghost.setAttribute("class", "me-hit");
       ghost.style.pointerEvents = "stroke";
-      this.overlay.appendChild(ghost);
+      edge.pathEl.parentNode?.appendChild(ghost);
       this.hitInfo.set(ghost, { kind: "edge", key: edge.key });
     }
     for (const key of this.geom_groups()) {
@@ -331,6 +409,14 @@ export class Canvas {
   }
 
   private groupMap: Map<string, SVGGElement> | null = null;
+  private userW = 800;
+  private userH = 600;
+
+  /** Total svg-units-per-screen-px scale (zoom x any base scaling). */
+  private currentScale(): number {
+    const ctm = this.geom?.svg.getScreenCTM();
+    return ctm && ctm.a > 0 ? ctm.a : this.zoom;
+  }
 
   private geom_groups(): string[] {
     return this.groupMap ? [...this.groupMap.keys()] : [];
@@ -340,21 +426,42 @@ export class Canvas {
   }
 
   private applyTransform(): void {
-    this.innerEl.style.transform = `translate(${this.panX}px ${this.panY}px) scale(${this.zoom})`;
+    // Comma-separated arguments: this WebView2's CSS parser rejects the
+    // space-separated translate() form, which silently dropped pan/zoom.
+    this.innerEl.style.transform = `translate(${this.panX}px, ${this.panY}px) scale(${this.zoom})`;
   }
 
   fitToContent(svg?: SVGSVGElement): void {
     const target = svg ?? this.geom?.svg;
-    if (!target) return;
-    const w = parseFloat(target.getAttribute("width") ?? "0") || 800;
-    const h = parseFloat(target.getAttribute("height") ?? "0") || 600;
+    if (!target || !this.geom) return;
     const cw = this.scrollEl.clientWidth;
     const ch = this.scrollEl.clientHeight;
     const pad = 28;
-    const scale = Math.min((cw - pad) / w, (ch - pad) / h);
+
+    // Content union in user units: the svg bounds plus every rendered node
+    // (pinned nodes may sit outside the auto layout).
+    let minX = 0;
+    let minY = 0;
+    let maxX = this.userW;
+    let maxY = this.userH;
+    for (const node of this.geom.nodes.values()) {
+      try {
+        // node.bbox is the visible box in root user space (pin included).
+        const bb = node.bbox;
+        minX = Math.min(minX, bb.x);
+        minY = Math.min(minY, bb.y);
+        maxX = Math.max(maxX, bb.x + bb.w);
+        maxY = Math.max(maxY, bb.y + bb.h);
+      } catch {
+        continue;
+      }
+    }
+    const uw = Math.max(1, maxX - minX);
+    const uh = Math.max(1, maxY - minY);
+    const scale = Math.min((cw - pad) / uw, (ch - pad) / uh);
     this.zoom = Math.max(0.05, Math.min(4, scale > 0 ? scale : 1));
-    this.panX = (cw - w * this.zoom) / 2;
-    this.panY = (ch - h * this.zoom) / 2;
+    this.panX = (cw - uw * this.zoom) / 2 - minX * this.zoom;
+    this.panY = (ch - uh * this.zoom) / 2 - minY * this.zoom;
     this.applyTransform();
     this.handlers_onZoom?.(this.zoom);
   }
@@ -380,11 +487,12 @@ export class Canvas {
   }
 
   svgPointFromClient(x: number, y: number): Pt {
-    const rect = this.scrollEl.getBoundingClientRect();
-    return {
-      x: (x - rect.left - this.panX) / this.zoom,
-      y: (y - rect.top - this.panY) / this.zoom,
-    };
+    const svg = this.geom?.svg;
+    if (!svg) return { x: 0, y: 0 };
+    const ctm = svg.getScreenCTM();
+    if (!ctm) return { x: 0, y: 0 };
+    const p = new DOMPoint(x, y).matrixTransform(ctm.inverse());
+    return { x: p.x, y: p.y };
   }
 
   centerPt(): Pt {
@@ -422,13 +530,9 @@ export class Canvas {
     let box: { x: number; y: number; w: number; h: number } | null = null;
     if (sel.kind === "node") {
       const node = this.geom.nodes.get(sel.key);
-      if (node) {
-        box = node.bbox;
-        if (node.wrap) {
-          box = { x: box.x + node.baseDelta.x, y: box.y + node.baseDelta.y, w: box.w, h: box.h };
-        }
-      }
-    } else if (sel.kind === "edge") {
+      if (node) box = node.bbox; // visible box (pin included) — no delta.
+    }
+    if (!box && sel.kind === "edge") {
       const edge = this.geom.edges.get(sel.key);
       if (edge && edge.pathEl instanceof SVGPathElement) {
         try {
@@ -438,7 +542,7 @@ export class Canvas {
           box = null;
         }
       }
-    } else if (sel.kind === "group") {
+    } else if (!box && sel.kind === "group") {
       const el = this.groupMap?.get(sel.key);
       if (el) {
         try {
@@ -456,31 +560,23 @@ export class Canvas {
     rect.setAttribute("width", String(box.w + 8));
     rect.setAttribute("height", String(box.h + 8));
     rect.setAttribute("class", "me-sel-rect");
-    this.overlay.appendChild(rect);
+    this.svgHost?.appendChild(rect);
     this.selRect = rect;
   }
 
   // ----------------------------------------------------------- gestures
 
   private wireGestures(): void {
-    this.overlay.addEventListener("pointerdown", (ev) => this.onPointerDown(ev));
-    this.overlay.addEventListener("dblclick", (ev) => this.onDblClick(ev));
+    // Gestures ride the main svg: every click inside the content reaches the
+    // svg first, and hit rects live there too. Misses (empty canvas) fall
+    // through to the scroll pane's own pan handler.
+    this.scrollEl.addEventListener("pointerdown", (ev) => this.onPointerDown(ev));
+    this.scrollEl.addEventListener("dblclick", (ev) => this.onDblClick(ev));
     this.scrollEl.addEventListener("wheel", (ev) => {
       ev.preventDefault();
       const rect = this.scrollEl.getBoundingClientRect();
       this.zoomAt(ev.clientX - rect.left, ev.clientY - rect.top, this.zoom * (ev.deltaY < 0 ? 1.12 : 0.9));
     }, { passive: false });
-    this.scrollEl.addEventListener("pointerdown", (ev) => {
-      if (ev.target === this.scrollEl || (ev.target as Element).id === "me-canvas") {
-        this.panning = {
-          startX: ev.clientX,
-          startY: ev.clientY,
-          baseX: this.panX,
-          baseY: this.panY,
-        };
-        this.scrollEl.setPointerCapture(ev.pointerId);
-      }
-    });
     this.scrollEl.addEventListener("pointermove", (ev) => {
       if (!this.panning) return;
       this.panX = this.panning.baseX + (ev.clientX - this.panning.startX);
@@ -492,22 +588,51 @@ export class Canvas {
     });
   }
 
-  private hitFromEvent(ev: Event): { kind: SelectionKind; key: string } | null {
+  private hitFromEvent(ev: Event & { clientX?: number; clientY?: number }): { kind: SelectionKind; key: string } | null {
     const target = ev.target as Element | null;
-    if (!target) return null;
-    return this.hitInfo.get(target) ?? null;
+    if (target) {
+      const direct = this.hitInfo.get(target);
+      if (direct) return direct;
+    }
+    // The overlay is rebuilt on every render; a click that raced a re-render
+    // lands on a detached rect. Re-hit-test the coordinates instead.
+    const cx = ev.clientX;
+    const cy = ev.clientY;
+    if (cx === undefined || cy === undefined) return null;
+    const at = document.elementFromPoint(cx, cy);
+    return at ? (this.hitInfo.get(at) ?? null) : null;
   }
 
   private onPointerDown(ev: PointerEvent): void {
     const hit = this.hitFromEvent(ev);
-    if (!hit) return;
+    if (!hit) {
+      // Empty canvas: start a pan gesture.
+      if (ev.button === 0 && ev.target instanceof Element) {
+        this.panning = {
+          startX: ev.clientX,
+          startY: ev.clientY,
+          baseX: this.panX,
+          baseY: this.panY,
+        };
+        this.scrollEl.setPointerCapture(ev.pointerId);
+      }
+      return;
+    }
     ev.preventDefault();
+    this.panning = null;
     if (this.connectMode) {
       this.handleConnectPick(hit);
       return;
     }
     if (hit.kind === "node" && ev.button === 0 && this.canDrag()) {
       this.beginDrag(hit.key, ev);
+      return;
+    }
+    // Families without node dragging (sequence, class, …): a plain click
+    // selects the element so the properties panel and delete work there too.
+    if (ev.button === 0) {
+      this.setSelection({ kind: hit.kind, key: hit.key });
+      this.handlers.onSelect(this.selection);
     }
   }
 
@@ -524,10 +649,10 @@ export class Canvas {
     if (!modelNode) return;
 
     const nodeBox = {
-      x: node.bbox.x - 6,
-      y: node.bbox.y - 6,
-      w: node.bbox.w + 12,
-      h: node.bbox.h + 12,
+      x: node.contentBox.x - 6,
+      y: node.contentBox.y - 6,
+      w: node.contentBox.w + 12,
+      h: node.contentBox.h + 12,
     };
     const startAnchorEdges: { key: string; start: boolean; end: boolean }[] = [];
     for (const edge of this.geom?.edges.values() ?? []) {
@@ -544,8 +669,8 @@ export class Canvas {
       startY: ev.clientY,
       basePin: modelNode.pin
         ? { ...modelNode.pin }
-        : { x: node.bbox.x + node.baseDelta.x, y: node.bbox.y + node.baseDelta.y },
-      baseBBox: { x: node.bbox.x + node.baseDelta.x, y: node.bbox.y + node.baseDelta.y },
+        : { x: node.contentBox.x + node.baseDelta.x, y: node.contentBox.y + node.baseDelta.y },
+      baseBBox: { x: node.contentBox.x + node.baseDelta.x, y: node.contentBox.y + node.baseDelta.y },
       startAnchorEdges,
       moved: false,
     };
@@ -553,8 +678,9 @@ export class Canvas {
     const move = (e: PointerEvent): void => {
       const d = this.dragging;
       if (!d || !this.geom) return;
-      const dx = (e.clientX - d.startX) / this.zoom;
-      const dy = (e.clientY - d.startY) / this.zoom;
+      const scale = this.currentScale();
+      const dx = (e.clientX - d.startX) / scale;
+      const dy = (e.clientY - d.startY) / scale;
       if (Math.abs(dx) > 2 || Math.abs(dy) > 2) d.moved = true;
       const node2 = this.geom.nodes.get(d.key);
       if (node2?.wrap) {
@@ -590,8 +716,9 @@ export class Canvas {
       this.dragging = null;
       if (!d || !this.doc) return;
       if (d.moved) {
-        const dx = (e.clientX - d.startX) / this.zoom;
-        const dy = (e.clientY - d.startY) / this.zoom;
+        const scale = this.currentScale();
+        const dx = (e.clientX - d.startX) / scale;
+        const dy = (e.clientY - d.startY) / scale;
         // Round to whole pixels: the official pin syntax uses integers.
         const pin = { x: Math.round(d.basePin.x + dx), y: Math.round(d.basePin.y + dy) };
         this.handlers.onOp({ op: "movePin", key: d.key, pt: pin });
@@ -621,7 +748,7 @@ export class Canvas {
     rect.setAttribute("width", String(box.w + 8));
     rect.setAttribute("height", String(box.h + 8));
     rect.setAttribute("class", "me-sel-rect");
-    this.overlay.appendChild(rect);
+    this.svgHost?.appendChild(rect);
     this.selRect = rect;
   }
 
@@ -631,14 +758,19 @@ export class Canvas {
       this.connectFrom = hit.key;
       const el = this.geom?.nodes.get(hit.key);
       if (el) {
-        const box = el.bbox;
+        const box = {
+          x: el.bbox.x + el.baseDelta.x,
+          y: el.bbox.y + el.baseDelta.y,
+          w: el.bbox.w,
+          h: el.bbox.h,
+        };
         const rect = document.createElementNS(SVG_NS, "rect");
         rect.setAttribute("x", String(box.x - 5));
         rect.setAttribute("y", String(box.y - 5));
         rect.setAttribute("width", String(box.w + 10));
         rect.setAttribute("height", String(box.h + 10));
         rect.setAttribute("class", "me-connect-src");
-        this.overlay.appendChild(rect);
+        this.svgHost?.appendChild(rect);
         this.connectFromEl = rect;
       }
       return;

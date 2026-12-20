@@ -99,8 +99,9 @@
         overflow: hidden;
         outline: none;
         background: var(--me-canvas);
-        display: flex;
-        flex-direction: column;
+        display: grid;
+        grid-template-columns: auto 1fr;
+        grid-template-rows: 1fr auto;
       }
       #me-canvas-pane.focused { box-shadow: inset 0 0 0 2px var(--me-accent-soft); }
       /* Screen-space orienting grid: minor dots at 16px, major dots every
@@ -112,16 +113,16 @@
         background-size: 64px 64px, 16px 16px;
         background-position: 8px 8px, 8px 8px;
         min-width: 0;
-        overflow: hidden;
-        flex: 1 1 auto;
         min-height: 0;
+        overflow: hidden;
+        grid-column: 2;
+        grid-row: 1;
       }
       /* element palette strip (drag chips onto the canvas) */
-      #me-canvas-pane { flex-direction: row; flex-wrap: wrap; }
       #me-palette {
-        flex: none;
+        grid-column: 1;
+        grid-row: 1;
         width: 96px;
-        align-self: stretch;
         overflow-y: auto;
         border-right: 1px solid var(--me-border);
         background: var(--me-panel);
@@ -179,10 +180,13 @@
         outline: 2px dashed var(--me-accent);
         outline-offset: -3px;
       }
-      #me-props { flex-basis: 100%; }
+      #me-props {
+        grid-column: 1 / -1;
+        grid-row: 2;
+        max-height: 190px;
+      }
       #me-canvas-inner { position: relative; transform-origin: 0 0; }
-      #me-canvas svg { display: block; }
-      #me-overlay { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
+      #me-canvas svg { display: block; overflow: visible; }
       .me-hit { cursor: pointer; fill: transparent; pointer-events: all; }
       .me-hit:hover { fill: var(--me-accent-soft); }
       .me-sel-rect {
@@ -504,7 +508,6 @@
         <div id="me-canvas-scroll">
           <div id="me-canvas-inner">
             <div id="me-canvas"></div>
-            <svg id="me-overlay"></svg>
           </div>
         </div>
         <div id="me-canvas-error" hidden></div>
@@ -534,6 +537,6 @@
     <input id="me-inline-edit" hidden />
     <div id="me-drop-ring"></div>
 
-    <script type="module" src="./app.js"></script>
+    <script type="module" src="./app-2ZQSJAH4.js"></script>
   </body>
 </html>

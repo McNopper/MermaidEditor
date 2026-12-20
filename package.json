@@ -12,6 +12,11 @@
     "lint": "eslint . --max-warnings=0",
     "typecheck": "tsc --noEmit",
     "test": "node tools/build-engine.mjs && node --test tests/engine.test.mjs tests/templates.test.mjs tests/fixtures.test.mjs",
+    "ui": "node tools/ui-run.mjs",
+    "ui:phase1": "node tools/ui-run.mjs phase1",
+    "ui:phase3": "node tools/ui-run.mjs phase3",
+    "ui:deltest": "node tools/ui-run.mjs deltest",
+    "ui:renderall": "node tools/ui-run.mjs renderall",
     "gate": "node tools/verify.mjs"
   },
   "dependencies": {

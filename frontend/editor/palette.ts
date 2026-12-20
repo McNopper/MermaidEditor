@@ -10,6 +10,7 @@
 // Tauri drag-drop event.
 
 import type { MeDoc, MeOp, Pt } from "../engine/types";
+import { metaFor } from "../engine/registry";
 
 export interface PaletteHandlers {
   /** Current diagram family (model kind) or null when not editable. */
@@ -208,7 +209,7 @@ export class Palette {
 
     const head = document.createElement("div");
     head.className = "pal-head";
-    head.textContent = "Elements";
+    head.textContent = doc ? `Elements — ${metaFor(doc.type).label}` : "Elements";
     this.el.appendChild(head);
 
     for (const cat of cats) {

@@ -41,6 +41,28 @@ tests). No ticket store.
       (svg-pan-zoom, interact.js, lucide, CodeMirror + language-service)
       tracked below
 
+## v0.1.1 — real-UI interaction campaign
+
+- [x] Editing verified with real CDP pointer input on the visual-tier core
+      families: flowchart / sequence / class — drag-with-pin, connect,
+      delete (node, edge, cascade) — `tools/ui-run.mjs phase3` 29/29,
+      `deltest` green, `renderall` 38/38 fixtures render error-free in the
+      UI, `phase1` 13/13, full gate PASS
+- [x] Campaign bug fixes: pin placement now sizes the svg from its viewBox
+      *before* the pin screen-CTM math (`sizeSvgForGeom`); pins are stripped
+      from the render text (mermaid's native `@{x,y}` mapping disagreed with
+      the drop-point conversion and pushed nodes outside the pane); a plain
+      click selects nodes/edges in non-draggable families (sequence, class,
+      …) so properties/delete work there; temp `__meLog` instrumentation
+      removed after verification
+- [x] `embedded-flowchart.mmd` fixture rewritten: mermaid 13 rejects an
+      embedded-diagram block whose id is also an edge endpoint (duplicate
+      id) — the block stands alone
+- [x] Toolchain: canonical UI-test target dir is `target-ui-test/` at the
+      repo root (`--target-dir` resolves against the CWD, not the manifest
+      dir — the old `src-tauri\target-ui-test` exe went stale unnoticed);
+      `ui-run.mjs` default exe path aligned
+
 ## v0.2 — layout quality
 
 - [ ] Validated diagram fixture corpus (`testdata/diagrams/`, one file per

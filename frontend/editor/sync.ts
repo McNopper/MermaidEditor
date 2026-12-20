@@ -33,10 +33,15 @@ export class Sync {
   private redoStack: MeDoc[] = [];
   private selection: Selection | null = null;
   private renderGen = 0;
-  /** Previous doc held while a visual edit's render is in flight. */
+  private renderPromise: Promise<void> = Promise.resolve();  /** Previous doc held while a visual edit's render is in flight. */
   private rollbackDoc: MeDoc | null = null;
   /** The text of the in-flight visual-edit render (rollback key). */
   private lastVisualText: string | null = null;
+
+  /** Resolves when the currently requested render cycle has completed. */
+  async renderSettled(): Promise<void> {
+    await this.renderPromise;
+  }
 
   readonly textPane: TextPane;
   readonly canvas: Canvas;
@@ -96,6 +101,10 @@ export class Sync {
       onOp: (op) => this.canvasOp(op),
     });
     this.canvas.setOnZoom(() => undefined);
+    // Test hook for the CDP driver (tools/ui-drive.mjs): lets the automated
+    // UI tests read the canvas pan/zoom state directly. Not used by the app.
+    (window as unknown as { __meCanvas?: Canvas }).__meCanvas = this.canvas;
+    (window as unknown as { __meSync?: Sync }).__meSync = this;
   }
 
   // ---------------------------------------------------------- text -> model
@@ -147,6 +156,13 @@ export class Sync {
     let doc = prev;
     for (const op of ops) doc = applyOp(doc, op);
     this.doc = doc;
+    // A deleted selection must not linger (tb-delete would re-delete).
+    for (const op of ops) {
+      if (op.op === "delete" && this.selection && this.selection.key === op.key) {
+        this.selection = null;
+        this.canvas.setSelection(null);
+      }
+    }
     this.markDirty();
     void this.renderAll(true);
   }
@@ -187,6 +203,9 @@ export class Sync {
   /** Load a document from text (open / new / undo target). */
   loadText(text: string): void {
     const parsed = parseDiagram(text);
+    // Any previous selection points into the OLD document — clear it.
+    this.selection = null;
+    this.canvas.setSelection(null);
     if (!parsed.ok) {
       // Keep the text even when unparseable; canvas will show the error.
       this.textPane.setValue(text);
@@ -247,30 +266,34 @@ export class Sync {
 
   private async renderAll(withText: boolean): Promise<void> {
     if (!this.doc) return;
-    const myGen = ++this.renderGen;
-    const text = serializeDiagram(this.doc);
-    if (withText) this.textPane.setValue(text);
-    // The serialize step may normalize whitespace: reflect once, quietly.
-    if (!withText && text !== this.textPane.getValue()) {
-      // Only rewrite when structure changed (never mid-typing).
-      const typed = this.textPane.getValue();
-      const typedParsed = parseDiagram(typed);
-      const reserialized = typedParsed.ok ? serializeDiagram(typedParsed.doc) : "";
-      if (reserialized !== typed) {
-        this.textPane.setValue(text);
+    ++this.renderGen;
+    const run = async (): Promise<void> => {
+      const text = serializeDiagram(this.doc as MeDoc);
+      if (withText) this.textPane.setValue(text);
+      // The serialize step may normalize whitespace: reflect once, quietly.
+      if (!withText && text !== this.textPane.getValue()) {
+        // Only rewrite when structure changed (never mid-typing).
+        const typed = this.textPane.getValue();
+        const typedParsed = parseDiagram(typed);
+        const reserialized = typedParsed.ok ? serializeDiagram(typedParsed.doc) : "";
+        if (reserialized !== typed) {
+          this.textPane.setValue(text);
+        }
       }
-    }
-    await this.canvas.render(text, this.doc, { fit: false });
-    if (myGen !== this.renderGen) return;
-    this.outputPane.update(text);
-    this.props.show(this.doc, this.selection);
-    this.handlers.onStatus({
-      ok: true,
-      dirty: this.dirty,
-      stats: docStats(this.doc),
-    });
-    // Keep selection highlight in the text (srcLine of the selected entity).
-    this.updateTextHighlight();
+      await this.canvas.render(text, this.doc as MeDoc, { fit: false });
+      this.outputPane.update(text);
+      this.props.show(this.doc as MeDoc, this.selection);
+      this.handlers.onStatus({
+        ok: true,
+        dirty: this.dirty,
+        stats: docStats(this.doc as MeDoc),
+      });
+      // Keep selection highlight in the text (srcLine of the selected entity).
+      this.updateTextHighlight();
+    };
+    const p = run().catch(() => undefined);
+    this.renderPromise = p;
+    await p;
   }
 
   private selectionChanged(sel: Selection | null): void {

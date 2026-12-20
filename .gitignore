@@ -20,3 +20,6 @@ gate-logs/
 # OS noise
 Thumbs.db
 .DS_Store
+
+target-ui-test/
+.webview2-data/

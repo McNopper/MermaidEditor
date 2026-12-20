@@ -2,7 +2,7 @@ import js from "@eslint/js";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist/**", "node_modules/**", ".gate/**", "gate-logs/**", "src-tauri/**", "target/**"] },
+  { ignores: ["dist/**", "node_modules/**", ".gate/**", "gate-logs/**", "src-tauri/**", "target*/**", "target-ui-test/**"], },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

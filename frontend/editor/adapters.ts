@@ -110,9 +110,17 @@ export function mapEntities(doc: MeDoc, svg: SVGSVGElement): EntityMap {
         const [from, to] = ast.name.split(">");
         const edge = m.edges.find((e) => e.from === from && e.to === to);
         if (edge && !edgeMatches.has(edge.id)) {
-          const path = nearest(el, (e) => e.tagName.toLowerCase() === "path");
+          // v13 puts the data-ast on the g.edge group; the path is a child.
+          const path =
+            el.tagName.toLowerCase() === "path"
+              ? el
+              : (el.querySelector("path") ??
+                nearest(el, (e) => e.tagName.toLowerCase() === "path"));
           if (path) {
-            edgeMatches.set(edge.id, { path: path as SVGPathElement, label: null });
+            edgeMatches.set(edge.id, {
+              path: path as SVGPathElement,
+              label: null,
+            });
           }
         }
       }

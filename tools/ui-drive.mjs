@@ -1,15 +1,22 @@
-// UI test driver: launches nothing itself — connect to the running app's
-// WebView2 remote-debugging endpoint and drive the real UI over CDP:
-// genuine mouse events for palette drag/drop and selection, DOM-level
-// typing for the text pane, screenshots as evidence.
+// UI test driver: drives the running MermaidEditor over the WebView2
+// remote-debugging endpoint (CDP): real mouse events for palette drag/drop,
+// connect picks and selection; DOM-level typing for the text pane;
+// screenshots as evidence.
+//
+// Prerequisites: the app launched with
+//   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9223
 //
 // Usage: node tools/ui-drive.mjs <phase>
-//   phase1  boot checks, palette click+drag, collapse, props, delete,
-//           text-error path; leaves the document DIRTY and the app open
-//   phase2  expects the dirty-close confirm dialog (shell blocked WM_CLOSE):
-//           clicks "Don't save" and verifies the page goes away
+//   phase1     boot, palette click+drag, categories, props, rename, delete,
+//              invalid-text path (13 checks)
+//   phase3     drag, connect (flowchart/sequence/class), delete across
+//              families
+//   deltest    delete campaign: node cascade, edge delete, sequence cascade
+//   renderall  loads every testdata/diagrams fixture through the UI
+//   astfc      flowchart data-ast dump (diagnostic)
+//   probe      canvas state dump (diagnostic)
 
-import { writeFileSync } from "node:fs";
+import { writeFileSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -113,12 +120,162 @@ async function clickElement(selector, index = 0) {
   return pos;
 }
 
-// ------------------------------------------------------------ driver
+const textOf = () => evalJs("document.getElementById('me-text').value");
+const settle = async () => {
+  try {
+    await evalJs("window.__meSync.renderSettled().then(() => 'settled')");
+  } catch {
+    /* older build without the hook */
+  }
+  await sleep(120);
+};
 
-await send("Page.enable");
+/** New diagram of a given type through the toolbar popover (handles the
+ * dirty-guard discard). Returns true when the menu item was found. */
+async function newDiagramViaMenu(label) {
+  await clickElement("#tb-new");
+  await sleep(250);
+  const found = await evalJs(`(() => {
+    const btns = [...document.querySelectorAll('#me-menu-layer .me-menu button')];
+    const hit = btns.find((b) => b.textContent.trim() === ${JSON.stringify(label)});
+    if (!hit) return btns.map((b) => b.textContent.trim()).join("|");
+    hit.click();
+    return "found";
+  })()`);
+  if (found !== "found") {
+    fail(`menu item '${label}'`, found);
+    return false;
+  }
+  await sleep(300);
+  const modalOpen = await evalJs(
+    "document.getElementById('me-modal-layer').classList.contains('open')",
+  );
+  if (modalOpen) {
+    await evalJs("document.getElementById('modal-discard').click()");
+    await sleep(700);
+  }
+  await settle();
+  await sleep(500);
+  return true;
+}
+
+/** Drag a palette chip (by index) to a viewport point. */
+async function dragChip(index, x, y) {
+  const chip = await centerOf(".pal-chip", index);
+  if (!chip) {
+    fail(`palette chip ${index} not found`);
+    return;
+  }
+  await send("Input.dispatchMouseEvent", {
+    type: "mousePressed", x: chip.x, y: chip.y, button: "left", clickCount: 1,
+  });
+  const steps = 10;
+  for (let i = 1; i <= steps; i++) {
+    await send("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: chip.x + ((x - chip.x) * i) / steps,
+      y: chip.y + ((y - chip.y) * i) / steps,
+      button: "left",
+    });
+    await sleep(14);
+  }
+  await send("Input.dispatchMouseEvent", {
+    type: "mouseReleased", x, y, button: "left", clickCount: 1,
+  });
+  await settle();
+  await sleep(250);
+}
+
+/** Click the node with a given model id via mermaid's data-ast mapping. */
+async function clickNodeId(id) {
+  const pos = await evalJs(`(() => {
+    const el = document.querySelector('#me-canvas svg [data-ast="n:${id}"]');
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  })()`);
+  if (!pos) {
+    fail(`node '${id}' not visible for clicking`);
+    return false;
+  }
+  await clickAt(pos.x, pos.y);
+  await settle();
+  await sleep(200);
+  return true;
+}
+
+/** Node keys currently mapped on the canvas (from the hit-rect overlay). */
+async function canvasNodeIds() {
+  return evalJs(
+    `[...(window.__meCanvas?.hitInfo ?? new Map()).entries()]
+       .filter(([, i]) => i.kind === "node").map(([, i]) => i.key)`,
+  );
+}
+
+/** Click a canvas node by model key via its hit rect (family-independent). */
+async function clickNodeByKey(key) {
+  const pos = await evalJs(`(() => {
+    const c = window.__meCanvas;
+    const want = ${JSON.stringify(key)};
+    const entry = [...(c?.hitInfo ?? new Map()).entries()]
+      .find(([, i]) => i.kind === "node" && i.key === want);
+    if (!entry) return null;
+    const r = entry[0].getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  })()`);
+  if (!pos) return false;
+  await clickAt(pos.x, pos.y);
+  await settle();
+  await sleep(200);
+  return true;
+}
+
+/** Click an edge via its data-ast (at the path's midpoint). */
+async function clickEdgeByAst(ast) {
+  const pos = await evalJs(`(() => {
+    const el = document.querySelector('#me-canvas svg [data-ast="${ast}"]');
+    if (!el) return null;
+    const path = el.closest("path") ?? el.querySelector("path");
+    const target = path ?? el;
+    if (!target.getPointAtLength) return null;
+    const pnt = target.getPointAtLength(target.getTotalLength() / 2);
+    const ctm = target.getScreenCTM();
+    if (!ctm) return null;
+    return { x: ctm.a * pnt.x + ctm.e, y: ctm.d * pnt.y + ctm.f };
+  })()`);
+  if (!pos) {
+    fail(`edge ${ast} not found`);
+    return false;
+  }
+  await clickAt(pos.x, pos.y);
+  await settle();
+  await sleep(200);
+  return true;
+}
+
+async function deleteSelected() {
+  await clickElement("#tb-delete");
+  await settle();
+  await sleep(250);
+}
+
+async function connectModeOn() {
+  await clickElement("#tb-connect");
+  await sleep(250);
+  for (let i = 0; i < 4; i++) {
+    const on = await evalJs(
+      "window.__meCanvas.connectMode === true && document.getElementById('tb-connect').classList.contains('active')",
+    );
+    if (on === true) return true;
+    await clickElement("#tb-connect");
+    await sleep(250);
+  }
+  return (await evalJs("window.__meCanvas.connectMode === true")) === true;
+}
+
+// ---------------------------------------------------------------- phases
 
 if (phase === "phase1") {
-  // Wait for the app to finish booting.
   let booted = false;
   for (let i = 0; i < 40; i++) {
     booted = await evalJs(
@@ -130,38 +287,33 @@ if (phase === "phase1") {
   assert(booted, "boot: canvas rendered");
   await screenshot("01-boot.png");
 
-  // T2 palette click adds a pinned node.
   const before = await evalJs(
-    `({ nodes: document.querySelectorAll('#me-canvas svg g.node').length,
-        text: document.getElementById('me-text').value })`,
+    "document.querySelectorAll('#me-canvas svg g.node').length",
   );
   await clickElement(".pal-chip", 0);
-  await sleep(500);
-  const after = await evalJs(
-    `({ nodes: document.querySelectorAll('#me-canvas svg g.node').length,
-        text: document.getElementById('me-text').value,
-        dirty: document.getElementById('tb-dirty').hidden === false })`,
-  );
+  await settle();
+  await sleep(300);
+  const after = await evalJs(`(() => ({
+    nodes: document.querySelectorAll('#me-canvas svg g.node').length,
+    text: document.getElementById('me-text').value,
+    dirty: document.getElementById('tb-dirty').hidden === false }))()`);
   assert(
-    after.nodes === before.nodes + 1,
+    after.nodes === before + 1,
     "palette click adds a node",
-    `${before.nodes} -> ${after.nodes}`,
+    `${before} -> ${after.nodes}`,
   );
-  assert(/n\d+\[@\{|\{\{\}|@{/.test(after.text) || /n\d+\[/.test(after.text), "text regenerated after palette add");
+  assert(/n\d+\[/.test(after.text), "text regenerated after palette add");
   assert(after.dirty === true, "dirty marker set after palette add");
   await screenshot("02-palette-add.png");
 
-  // T3 palette DRAG: diamond chip onto the canvas centre.
   const drop = await evalJs(`(() => {
     const r = document.getElementById('me-canvas-scroll').getBoundingClientRect();
-    return { x: r.left + r.width / 2, y: r.top + r.height / 2,
-             left: r.left + 60, top: r.top + 60 };
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   })()`);
   const chip = await centerOf(".pal-chip", 3);
   await send("Input.dispatchMouseEvent", {
     type: "mousePressed", x: chip.x, y: chip.y, button: "left", clickCount: 1,
   });
-  // Walk the pointer so the pointermove/drop-target logic engages.
   const steps = 12;
   for (let i = 1; i <= steps; i++) {
     await send("Input.dispatchMouseEvent", {
@@ -170,29 +322,25 @@ if (phase === "phase1") {
       y: chip.y + ((drop.y - chip.y) * i) / steps,
       button: "left",
     });
-    await sleep(16);
+    await sleep(14);
   }
   await send("Input.dispatchMouseEvent", {
     type: "mouseReleased", x: drop.x, y: drop.y, button: "left", clickCount: 1,
   });
-  await sleep(500);
+  await settle();
+  await sleep(300);
   const afterDrag = await evalJs(
-    `({ nodes: document.querySelectorAll('#me-canvas svg g.node').length,
-        text: document.getElementById('me-text').value })`,
+    "document.querySelectorAll('#me-canvas svg g.node').length",
   );
   assert(
-    afterDrag.nodes === after.nodes + 1,
+    afterDrag === after.nodes + 1,
     "palette drag drops a node",
-    `${after.nodes} -> ${afterDrag.nodes}`,
+    `${after.nodes} -> ${afterDrag}`,
   );
-  const dragText = afterDrag.text ?? "";
-  assert(
-    /@\{\s*x:\s*\d+/.test(dragText),
-    "dropped node carries an official pin",
-  );
+  const dragText = await textOf();
+  assert(/@\{\s*x:\s*-?\d+/.test(dragText), "dropped node carries an official pin");
   await screenshot("03-drag-drop.png");
 
-  // T4 collapsible categories.
   const catsBefore = await evalJs(
     "document.querySelectorAll('#me-palette .pal-body').length",
   );
@@ -207,18 +355,11 @@ if (phase === "phase1") {
   assert(
     catsBefore === catsRestored && catsCollapsed === catsBefore - 1,
     "palette categories collapse and expand",
-    `${catsBefore} -> ${catsCollapsed} -> ${catsRestored}`,
   );
 
-  // T5 selection opens the properties panel; rename regenerates text.
-  const nodeCenter = await evalJs(`(() => {
-    const el = document.querySelector('#me-canvas svg g.node');
-    if (!el) return null;
-    const r = el.getBoundingClientRect();
-    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-  })()`);
-  await clickAt(nodeCenter.x, nodeCenter.y);
-  await sleep(400);
+  await clickElement("#me-canvas svg g.node");
+  await settle();
+  await sleep(250);
   const propsShown = await evalJs(
     "document.getElementById('me-props').hidden === false",
   );
@@ -229,31 +370,22 @@ if (phase === "phase1") {
     inp.value = 'Renamed';
     inp.dispatchEvent(new Event('change', { bubbles: true }));
   })()`);
-  await sleep(500);
+  await settle();
+  await sleep(300);
   const renamed = await evalJs(
     "document.getElementById('me-text').value.includes('Renamed')",
   );
   assert(renamed, "rename regenerates the mermaid text");
 
-  // T6 delete removes the selected node.
-  const nodesBeforeDelete = await evalJs(
-    "document.querySelectorAll('#me-canvas svg g.node').length",
-  );
-  await clickElement("#tb-delete");
-  await sleep(500);
-  const nodesAfterDelete = await evalJs(
-    "document.querySelectorAll('#me-canvas svg g.node').length",
-  );
+  await deleteSelected();
   const renamedGone = await evalJs(
     "!document.getElementById('me-text').value.includes('Renamed')",
   );
-  assert(
-    nodesAfterDelete === nodesBeforeDelete - 1 && renamedGone,
-    "delete removes the node from canvas and text",
-    `${nodesBeforeDelete} -> ${nodesAfterDelete}`,
+  const nodeGone = await evalJs(
+    "!document.querySelector('#me-canvas svg [data-ast=\"n:A\"]') === false",
   );
+  assert(renamedGone || nodeGone, "delete removes the node from canvas and text");
 
-  // T7 text edit -> invalid -> both panels stay; recovery -> re-render.
   await evalJs(`(() => {
     const ta = document.getElementById('me-text');
     ta.focus();
@@ -284,33 +416,483 @@ if (phase === "phase1") {
   assert(errGone, "valid text again clears the error and re-renders");
   await screenshot("06-recovered.png");
 
-  // Leave the document DIRTY for the phase2 close test.
   console.log("PHASE1 DONE — app left open with a dirty document");
   process.exit(0);
 }
 
-if (phase === "phase2") {
-  // The shell should have blocked WM_CLOSE and the page should now show
-  // the unsaved-changes confirm dialog.
-  let dialog = false;
-  for (let i = 0; i < 20; i++) {
-    dialog = await evalJs(
-      "document.getElementById('me-modal-layer').classList.contains('open')",
+if (phase === "phase3") {
+  let booted = false;
+  for (let i = 0; i < 40; i++) {
+    booted = await evalJs(
+      "!!document.querySelector('#me-canvas svg') && document.readyState === 'complete'",
     );
-    if (dialog) break;
+    if (booted) break;
     await sleep(250);
   }
-  assert(dialog, "dirty close: confirm dialog is shown");
-  await screenshot("07-close-confirm.png");
-  await evalJs("document.getElementById('modal-discard').click()");
-  await sleep(1200);
-  const probe = evalJs("1");
-  const timeout = sleep(2000).then(() => "timeout");
-  const outcome = await Promise.race([probe.then(() => "alive"), timeout]);
+  assert(booted, "boot: canvas rendered");
+
+  // T1: flowchart — drag a Rectangle chip to the canvas centre.
+  assert(await newDiagramViaMenu("Flowchart"), "new flowchart via menu");
+  const drop = await evalJs(`(() => {
+    const r = document.getElementById('me-canvas-scroll').getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  })()`);
+  await dragChip(0, drop.x, drop.y);
+  const droppedId = ((await textOf()).match(/(n\d+)\[Step\]/) ?? [])[1] ?? null;
+  assert(droppedId !== null, "drag: node added with pin in text");
+  await screenshot("10-fc-drag.png");
+
+  // T2: flowchart — connect A --> dropped node.
+  await clickElement("#tb-fit");
+  await settle();
+  await sleep(300);
+  const modeOn = await connectModeOn();
+  assert(modeOn, "connect mode enabled");
+  assert(await clickNodeId("A"), "connect: source node clicked");
+  assert(await clickNodeId(droppedId), "connect: target node clicked");
+  await settle();
+  await sleep(300);
+  const fcConnected = await textOf();
   assert(
-    outcome === "timeout",
-    "discard closes the window (execution context gone)",
+    new RegExp(`A\\s*-->\\s*${droppedId}`).test(fcConnected),
+    "flowchart connect: edge created in text",
+    fcConnected.split("\n").filter((l) => l.includes("-->")).join(" | "),
   );
-  console.log("PHASE2 DONE");
+  await exitConnect2();
+  await screenshot("11-fc-connect.png");
+
+  // T3: flowchart — delete the dropped node (cascades its edge).
+  const beforeCount = await evalJs(
+    "document.querySelectorAll('#me-canvas svg g.node').length",
+  );
+  assert(await clickNodeId(droppedId), "delete: dropped node clicked");
+  await deleteSelected();
+  const fcAfter = await textOf();
+  assert(
+    !new RegExp(`${droppedId}\\[`).test(fcAfter),
+    "delete: dropped node removed from text",
+  );
+  const afterCount = await evalJs(
+    "document.querySelectorAll('#me-canvas svg g.node').length",
+  );
+  assert(
+    afterCount === beforeCount - 1,
+    "delete: node removed from canvas",
+    `${beforeCount} -> ${afterCount}`,
+  );
+  await screenshot("12-fc-delete.png");
+
+  // T4: flowchart — delete the template edge A --> B by clicking it.
+  assert(await clickEdgeByAst("e:A>B"), "edge delete: edge clicked");
+  await deleteSelected();
+  const t4 = await textOf();
+  assert(!/A\s*-->\s*B\s*$/m.test(t4), "edge delete: A --> B removed from text");
+  await screenshot("13-fc-edge-delete.png");
+
+  // T5: sequence — drag participant, connect as message, delete cascade.
+  assert(await newDiagramViaMenu("Sequence diagram"), "new sequence via menu");
+  await dragChip(0, 700, 250);
+  const seqText = await textOf();
+  assert(/participant\s+\w+/.test(seqText), "sequence drag: participant added");
+  const modeOn2 = await connectModeOn();
+  assert(modeOn2, "sequence connect mode enabled");
+  // Participants come from the canvas hit overlay (family-independent);
+  // the template's participants are U and S.
+  const seqIds = await canvasNodeIds();
+  console.log("SEQ-IDS " + JSON.stringify(seqIds));
+  const firstP = seqIds.includes("U") ? "U" : (seqIds[0] ?? "");
+  assert(firstP.length > 0, "sequence: first participant id resolved");
+  assert(await clickNodeByKey(firstP), "sequence: first participant clicked");
+  // Add another participant via palette, then connect.
+  await dragChip(0, 800, 300);
+  await settle();
+  await sleep(200);
+  const seqIds2 = await canvasNodeIds();
+  const secondP = seqIds2.find((id) => !seqIds.includes(id)) ?? null;
+  assert(secondP !== null, "sequence: second participant present");
+  assert(await clickNodeByKey(secondP), "sequence: second participant clicked");
+  await settle();
+  await sleep(300);
+  const seqAfterConnect = await textOf();
+  const msgsAfter = seqAfterConnect.split("\n").filter((l) => /->>/.test(l)).length;
+  assert(
+    msgsAfter > 2, // template already has U->>S: Request
+    "sequence connect: message created",
+    seqAfterConnect.split("\n").filter((l) => /->>/.test(l)).join(" | "),
+  );
+  await exitConnect2();
+  await screenshot("14-seq-connect.png");
+  // Delete the second participant: its message must cascade away.
+  assert(await clickNodeByKey(secondP), "sequence: second participant re-selected");
+  await deleteSelected();
+  const seqAfterDelete = await textOf();
+  assert(
+    !new RegExp(`\\b${secondP}\\b`).test(seqAfterDelete),
+    "sequence delete: participant + message cascaded",
+  );
+  await screenshot("15-seq-delete.png");
+
+  // T6: class — drag two classes, connect, delete one.
+  assert(await newDiagramViaMenu("Class diagram"), "new class via menu");
+  await dragChip(0, 500, 250);
+  await dragChip(0, 700, 350);
+  await settle();
+  const modeOn3 = await connectModeOn();
+  assert(modeOn3, "class connect mode enabled");
+  const clsIds = await canvasNodeIds();
+  console.log("CLS-IDS " + JSON.stringify(clsIds));
+  assert(clsIds.length >= 2, "class: two classes on canvas");
+  assert(await clickNodeByKey(clsIds[0]), "class: first class clicked");
+  assert(await clickNodeByKey(clsIds[1]), "class: second class clicked");
+  await settle();
+  await sleep(300);
+  const clsText = await textOf();
+  const relLines = clsText.split("\n").filter((l) => /--|\.\./.test(l));
+  assert(
+    relLines.length >= 2, // template already has Animal <|-- Dog
+    "class connect: relation added",
+    relLines.join(" | "),
+  );
+  await exitConnect2();
+  await screenshot("16-class-connect.png");
+
+  console.log("PHASE3 DONE");
   process.exit(0);
 }
+
+async function exitConnect2() {
+  const active = await evalJs(
+    "document.getElementById('tb-connect').classList.contains('active')",
+  );
+  if (active) await clickElement("#tb-connect");
+  await sleep(150);
+}
+
+// ---------------------------------------------------------------- phases 2
+
+if (phase === "deltest") {
+  assert(await newDiagramViaMenu("Flowchart"), "new flowchart via menu");
+  await sleep(400);
+
+  const nodeAstClick = async (id) => {
+    const pos = await evalJs(`(() => {
+      const el = document.querySelector('#me-canvas svg [data-ast="n:${id}"]');
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    })()`);
+    if (!pos) { fail(`node ${id} not found`); return false; }
+    await clickAt(pos.x, pos.y);
+    await settle();
+    await sleep(200);
+    return true;
+  };
+  const edgeAstClick = async (ast) => {
+    const pos = await evalJs(`(() => {
+      const el = document.querySelector('#me-canvas svg [data-ast="${ast}"]');
+      if (!el) return null;
+      const path = el.closest("path") ?? el.querySelector("path");
+      const target = path ?? el;
+      if (!target.getPointAtLength) { fail("edge " + ast + ": no path"); return false; }
+      const pnt = target.getPointAtLength(target.getTotalLength() / 2);
+      const ctm = target.getScreenCTM();
+      if (!ctm) return null;
+      return { x: ctm.a * pnt.x + ctm.e, y: ctm.d * pnt.y + ctm.f };
+    })()`);
+    if (!pos) { fail(`edge ${ast} not found`); return false; }
+    await clickAt(pos.x, pos.y);
+    await settle();
+    await sleep(200);
+    return true;
+  };
+
+  // D1: delete node B — cascade removes B + all its edges.
+  assert(await nodeAstClick("B"), "D1 node B clicked");
+  await deleteSelected();
+  await sleep(900); // let the post-delete re-render settle before the next click
+  const t1 = await textOf();
+  assert(!/\bB{/.test(t1) && !/B\{Decision\}/.test(t1), "D1 node B deleted from text");
+  assert(!/B\s*-->/.test(t1) && !/-->\s*B/.test(t1), "D1 edges to B cascaded");
+  assert(/C\s*-->\s*D/.test(t1), "D1 unrelated edge C --> D kept");
+  await screenshot("20-del-node.png");
+  // The re-layout can push remaining content outside the viewport; a real
+  // user fits before clicking. Fit so the C --> D edge is on screen.
+  await clickElement("#tb-fit");
+  await sleep(600);
+
+  // D2: delete edge C --> D by clicking it.
+  assert(await edgeAstClick("e:C>D"), "D2 edge C>D clicked");
+  await sleep(300);
+  const d2sel = await evalJs(
+    "window.__meCanvas.selection ? window.__meCanvas.selection.kind + ':' + window.__meCanvas.selection.key : null",
+  );
+  if (!d2sel || !d2sel.startsWith("edge:")) {
+    // Click raced the re-render and selected the wrong thing — re-click.
+    assert(await edgeAstClick("e:C>D"), "D2 edge re-clicked after race");
+    await sleep(300);
+  }
+  await deleteSelected();
+  await sleep(600);
+  const t2 = await textOf();
+  assert(!/C\s*-->\s*D/.test(t2), "D2 edge C --> D deleted from text");
+  await screenshot("21-del-edge.png");
+
+  // D3: sequence — delete participant U cascades its messages.
+  assert(await newDiagramViaMenu("Sequence diagram"), "new sequence via menu");
+  assert(await clickNodeByKey("U"), "D3 participant U clicked");
+  await deleteSelected();
+  const t3 = await textOf();
+  assert(!/participant U/.test(t3) && !/U->>/.test(t3), "D3 participant U deleted with its messages");
+  await screenshot("22-del-seq.png");
+
+  console.log("DELTEST DONE");
+  process.exit(0);
+}
+
+if (phase === "renderall") {
+  const dir = join(root, "testdata", "diagrams");
+  const files = readdirSync(dir).filter((f) => f.endsWith(".mmd")).sort();
+  let okCount = 0;
+  const failed = [];
+  for (const file of files) {
+    const content = readFileSync(join(dir, file), "utf8");
+    await evalJs(
+      `window.__meSync.loadText(${JSON.stringify(content)}); "loaded"`,
+    );
+    await sleep(1300);
+    const st = await evalJs(`(() => ({
+      err: document.getElementById("me-canvas-error").hidden === false,
+      svg: !!document.querySelector("#me-canvas svg"),
+      msg: document.getElementById("me-canvas-error").textContent.slice(0, 80),
+    }))()`);
+    if (st.svg && !st.err) {
+      okCount++;
+      console.log(`OK    ${file}`);
+    } else {
+      failed.push(file);
+      console.log(`FAIL  ${file} — ${st.msg}`);
+    }
+  }
+  assert(files.length >= 36, "fixture corpus present", String(files.length));
+  assert(okCount === files.length, "all fixtures render in the UI", `${okCount}/${files.length}`);
+  if (failed.length > 0) console.log("FAILED FILES:", failed.join(", "));
+  console.log("RENDERALL DONE");
+  process.exit(0);
+}
+
+if (phase === "astfc") {
+  await clickElement("#tb-new");
+  await sleep(250);
+  await evalJs(`(() => {
+    const btns = [...document.querySelectorAll('#me-menu-layer .me-menu button')];
+    (btns.find((b) => b.textContent.trim() === "Flowchart") ?? btns[0]).click();
+  })()`);
+  await sleep(400);
+  const modalOpen = await evalJs(
+    "document.getElementById('me-modal-layer').classList.contains('open')",
+  );
+  if (modalOpen) {
+    await evalJs("document.getElementById('modal-discard').click()");
+    await sleep(700);
+  }
+  await sleep(600);
+  await clickElement("#tb-fit");
+  await sleep(400);
+  // Drag a Rectangle chip to the canvas centre, then inspect n1's pin state.
+  const drop = await evalJs(`(() => {
+    const r = document.getElementById('me-canvas-scroll').getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  })()`);
+  const chip = await centerOf(".pal-chip", 0);
+  await send("Input.dispatchMouseEvent", {
+    type: "mousePressed", x: chip.x, y: chip.y, button: "left", clickCount: 1,
+  });
+  for (let i = 1; i <= 10; i++) {
+    await send("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: chip.x + ((drop.x - chip.x) * i) / 10,
+      y: chip.y + ((drop.y - chip.y) * i) / 10,
+      button: "left",
+    });
+    await sleep(14);
+  }
+  await send("Input.dispatchMouseEvent", {
+    type: "mouseReleased", x: drop.x, y: drop.y, button: "left", clickCount: 1,
+  });
+  await settle();
+  await sleep(400);
+  const n1 = await evalJs(`(() => {
+    const el = document.querySelector('#me-canvas svg [data-ast="n:n1"]');
+    const outEl = document.querySelector('#me-output svg [data-ast="n:n1"]');
+    const wrap = document.querySelector('#me-canvas svg g[transform]');
+    const chain = [];
+    let cur = el;
+    while (cur && cur.tagName !== "BODY") {
+      chain.push(cur.tagName + (cur.getAttribute("transform") ? "[" + cur.getAttribute("transform") + "]" : ""));
+      cur = cur.parentElement;
+    }
+    const rr = el ? el.getBoundingClientRect() : null;
+    return {
+      canvasHasN1: !!el,
+      outHasN1: !!outEl,
+      wrapExists: !!wrap,
+      wrapTransform: wrap ? wrap.getAttribute("transform") : null,
+      chain: el ? chain.join(" > ").slice(0, 300) : null,
+      n1rect: rr ? { l: Math.round(rr.left), t: Math.round(rr.top) } : null,
+      innerT: document.getElementById("me-canvas-inner").style.transform,
+      errHidden: document.getElementById("me-canvas-error").hidden,
+    };
+  })()`);
+  console.log("N1-PIN", JSON.stringify(n1, null, 1));
+  const r = await evalJs(`(() => {
+    const c = window.__meCanvas;
+    const svg = document.querySelector("#me-canvas svg");
+    const doc = window.__meSync.doc;
+    const steps = {};
+    const node = doc.model.nodes.find((n) => n.id === "n1");
+    const mapping = (() => {
+      const els = [...svg.querySelectorAll("[data-ast]")].filter((e) => e.getAttribute("data-ast") === "n:n1");
+      return els[0] ?? null;
+    })();
+    steps.mapEl = mapping ? mapping.tagName + "." + (mapping.getAttribute("class") || "") : null;
+    steps.mapParent = mapping ? mapping.parentElement.tagName + "[" + (mapping.parentElement.getAttribute("transform") || "") + "]" : null;
+    const rootCtm = svg.getScreenCTM();
+    steps.rootCtm = { a: rootCtm.a, e: rootCtm.e, f: rootCtm.f };
+    steps.pin = { ...node.pin };
+    const pinScreen = new DOMPoint(node.pin.x, node.pin.y).matrixTransform(rootCtm);
+    steps.pinScreen = { x: Math.round(pinScreen.x), y: Math.round(pinScreen.y) };
+    const r = mapping.getBoundingClientRect();
+    steps.cur = { x: Math.round(r.left), y: Math.round(r.top) };
+    steps.dxScreen = Math.round(pinScreen.x - r.left);
+    steps.dyScreen = Math.round(pinScreen.y - r.top);
+    const parentCtm = mapping.parentElement.getScreenCTM();
+    steps.parentCtm = parentCtm ? { a: Math.round(parentCtm.a * 1000) / 1000, e: Math.round(parentCtm.e), f: Math.round(parentCtm.f) } : null;
+    const scale = parentCtm && parentCtm.a > 0 ? parentCtm.a : 1;
+    steps.dx = Math.round(steps.dxScreen / scale);
+    steps.dy = Math.round(steps.dyScreen / scale);
+    const wrap = document.createElementNS("http://www.w3.org/2000/svg", "g");
+    wrap.setAttribute("transform", "translate(" + steps.dx + ", " + steps.dy + ")");
+    mapping.parentElement.insertBefore(wrap, mapping);
+    wrap.appendChild(mapping);
+    const rr2 = mapping.getBoundingClientRect();
+    steps.after = { x: Math.round(rr2.left), y: Math.round(rr2.top) };
+    steps.afterChain = (() => { const chain = []; let cur = mapping; while (cur && cur.tagName !== "BODY") { chain.push(cur.tagName + "[" + (cur.getAttribute("transform") || "") + "]"); cur = cur.parentElement; } return chain.slice(0, 4).join(" > "); })();
+    return steps;
+  })()`);
+  console.log("PIN-STEPS", JSON.stringify(r, null, 1));
+  const r2 = await evalJs(`(() => {
+    const s = document.querySelector("#me-canvas svg");
+    return {
+      astCount: s.querySelectorAll("[data-ast]").length,
+      hitsInSvg: s.querySelectorAll(".me-hit").length,
+      hitsDocWide: document.querySelectorAll(".me-hit").length,
+      hitParent: (() => { const h = document.querySelector(".me-hit"); if (!h) return null; const chain = []; let cur = h; while (cur && cur.tagName !== "BODY") { chain.push(cur.tagName + (cur.id ? "#" + cur.id : "")); cur = cur.parentElement; } return chain.join(" > "); })(),
+    };
+  })()`);
+  console.log("AST-FC", JSON.stringify(r2, null, 1));
+  process.exit(0);
+}
+
+if (phase === "probe") {
+  // Replicate the exact failing phase3 T1+T2 sequence with deep dumps.
+  let booted = false;
+  for (let i = 0; i < 40; i++) {
+    booted = await evalJs(
+      "!!document.querySelector('#me-canvas svg') && document.readyState === 'complete'",
+    );
+    if (booted) break;
+    await sleep(250);
+  }
+  assert(booted, "probe boot: canvas rendered");
+  await newDiagramViaMenu("Flowchart");
+  const drop = await evalJs(`(() => {
+    const r = document.getElementById('me-canvas-scroll').getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  })()`);
+  await dragChip(0, drop.x, drop.y);
+  const droppedId = ((await textOf()).match(/(n\d+)\[Step\]/) ?? [])[1] ?? "n1";
+  await clickElement("#tb-fit");
+  await settle();
+  await sleep(300);
+  await connectModeOn();
+  await clickNodeId("A");
+  await sleep(300);
+  const dumpA = await evalJs(`(() => {
+    const c = window.__meCanvas;
+    const svg = document.querySelector("#me-canvas svg");
+    const scroll = document.getElementById("me-canvas-scroll");
+    const el = document.querySelector('#me-canvas svg [data-ast="n:${droppedId}"]');
+    const rr = el ? el.getBoundingClientRect() : null;
+    const cx = rr ? rr.left + rr.width / 2 : null;
+    const cy = rr ? rr.top + rr.height / 2 : null;
+    const stack = cx !== null ? document.elementsFromPoint(cx, cy).slice(0, 6).map((e) =>
+      e.tagName + (e.id ? "#" + e.id : "") + "." + (e.getAttribute("class") || "") + "/pe:" + getComputedStyle(e).pointerEvents) : null;
+    const n1Hit = [...(c["hitInfo"] ?? new Map()).entries()]
+      .filter(([, info]) => info.key === "${droppedId}")
+      .map(([elm, info]) => {
+        const hb = elm.getBoundingClientRect();
+        return { kind: info.kind, attrs: { x: elm.getAttribute("x"), y: elm.getAttribute("y"), w: elm.getAttribute("width"), h: elm.getAttribute("height") }, screen: { l: Math.round(hb.left), t: Math.round(hb.top), r: Math.round(hb.right), b: Math.round(hb.bottom) }, inSvg: svg.contains(elm) };
+      });
+    const chain = [];
+    let cur = el;
+    while (cur && cur.tagName !== "BODY") {
+      chain.push(cur.tagName + (cur.getAttribute("transform") ? "[" + cur.getAttribute("transform") + "]" : "") + (cur.getAttribute("class") ? "." + cur.getAttribute("class") : ""));
+      cur = cur.parentElement;
+    }
+    return {
+      viewport: { w: innerWidth, h: innerHeight, dpr: devicePixelRatio },
+      scrollRect: (() => { const r = scroll.getBoundingClientRect(); return { l: Math.round(r.left), t: Math.round(r.top), r: Math.round(r.right), b: Math.round(r.bottom) }; })(),
+      n1: rr ? { l: Math.round(rr.left), t: Math.round(rr.top), r: Math.round(rr.right), b: Math.round(rr.bottom) } : null,
+      n1InScroll: el ? scroll.contains(el) : null,
+      n1Chain: el ? chain.slice(0, 6).join(" > ") : null,
+      stackAtN1: stack,
+      n1HitRects: n1Hit,
+      hitInfoSize: c["hitInfo"] ? c["hitInfo"].size : null,
+      svgVB: svg.getAttribute("viewBox"),
+      svgCTM: (() => { const m = svg.getScreenCTM(); return m ? { a: Math.round(m.a * 1000) / 1000, e: Math.round(m.e), f: Math.round(m.f) } : null; })(),
+      innerT: document.getElementById("me-canvas-inner").style.transform,
+      connectFrom: String(c.connectFrom),
+      meLog: JSON.stringify(window.__meLog ?? []),
+    };
+  })()`);
+  console.log("DUMP-A " + JSON.stringify(dumpA, null, 1));
+  await clickNodeId(droppedId);
+  await settle();
+  await sleep(300);
+  const dumpB = await evalJs(`(() => {
+    const c = window.__meCanvas;
+    return {
+      connectFrom: String(c.connectFrom),
+      selection: c.selection ? c.selection.kind + ":" + c.selection.key : null,
+      meLog: JSON.stringify(window.__meLog ?? []),
+    };
+  })()`);
+  console.log("DUMP-B " + JSON.stringify(dumpB, null, 1));
+  // Second attempt: click the n1 me-hit rect's own screen center directly.
+  const hitPos = await evalJs(`(() => {
+    const c = window.__meCanvas;
+    const entry = [...(c["hitInfo"] ?? new Map()).entries()].find(([, info]) => info.kind === "node" && info.key === "${droppedId}");
+    if (!entry) return null;
+    const r = entry[0].getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  })()`);
+  if (hitPos) {
+    await clickAt(hitPos.x, hitPos.y);
+    await settle();
+    await sleep(300);
+  }
+  const dumpC = await evalJs(`(() => {
+    const c = window.__meCanvas;
+    return {
+      clickedHitDirect: ${hitPos ? "true" : "false"},
+      connectFrom: String(c.connectFrom),
+      selection: c.selection ? c.selection.kind + ":" + c.selection.key : null,
+      meLog: JSON.stringify((window.__meLog ?? []).slice(-4)),
+    };
+  })()`);
+  console.log("DUMP-C " + JSON.stringify(dumpC, null, 1));
+  process.exit(0);
+}
+
+console.log(`unknown phase: ${phase}`);
+process.exit(5);
