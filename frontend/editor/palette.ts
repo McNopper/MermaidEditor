@@ -9,7 +9,7 @@
 // pointer events always reach the page. File drops keep working through the
 // Tauri drag-drop event.
 
-import type { FcShape, MeDoc, MeOp, Pt } from "../engine/types";
+import type { FcShape, MeDoc, MeOp, Pt, SeqFrameKind } from "../engine/types";
 import { metaFor } from "../engine/registry";
 import {
   FC_SHAPE_INFO,
@@ -88,6 +88,17 @@ const nodeChip = (
   build: (pt) => [{ op: "addNode", shape, label: hint, pt }],
 });
 
+/** Sequence frames: keyword (mermaid's own), chip label, default condition. */
+const SEQ_FRAMES: Array<[SeqFrameKind, string, string]> = [
+  ["loop", "Loop", "every time"],
+  ["alt", "Alt", "yes"],
+  ["par", "Par", "in parallel"],
+  ["opt", "Opt", "maybe"],
+  ["break", "Break", "on error"],
+  ["critical", "Critical", "critical action"],
+  ["rect", "Rect", "rgb(230, 240, 255)"],
+];
+
 function categoriesFor(kind: string): CategoryDef[] {
   switch (kind) {
     case "flowchart":
@@ -161,6 +172,18 @@ function categoriesFor(kind: string): CategoryDef[] {
               },
             },
           ],
+        },
+        {
+          label: "Frames",
+          // mermaid v13's frame keywords, title-cased; the chip adds the
+          // frame with its default condition text.
+          chips: SEQ_FRAMES.map(([kind, label, condition]) => ({
+            kind: "frame",
+            glyph: "▢",
+            label,
+            title: `${label} frame`,
+            build: () => [{ op: "addFrame", kind, label: condition }],
+          })),
         },
       ];
     case "class":

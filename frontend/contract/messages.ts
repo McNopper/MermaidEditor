@@ -7,6 +7,8 @@ export interface SettingsData {
 export interface AppSettings {
   skin: "light" | "dark" | "system";
   paneRatio: number;
+  /** Last dragged splitter widths (px); restored on the next start. */
+  paneWidths?: { text?: number; canvas?: number };
   recents: string[];
   panels: { visual: boolean; output: boolean; text: boolean; palette?: boolean };
   /** Snap element drags to the grid (View menu; default off). */

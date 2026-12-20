@@ -4,6 +4,72 @@ All notable changes to MermaidEditor, newest first. Versions follow
 [Semantic Versioning](https://semver.org/); each release is a portable
 one-file build per platform (`npx tauri build`, no installer).
 
+## [0.1.6] - 2026-12-20
+
+Sequence editing depth and edge-routing feel: frames as editable elements,
+the complete mermaid v13 arrow table (with two engine output bugs fixed on
+the way), edge avoidance for re-routed edges, and the two feel fixes.
+
+### Added
+
+- **Sequence frames as editable elements**: `loop`, `alt`, `par`, `opt`,
+  `break`, `critical` and `rect` parse into structured, nestable items
+  (`SeqFrame` with branches) instead of verbatim lines. The palette offers
+  a "Frames" category; a frame selects on its label box, shows Kind,
+  Condition and content count in the properties panel, grows through
+  **Add message** / **Add note** (into its last branch), and Delete removes
+  the frame with everything inside it. The text cursor on a frame's opener
+  line selects the frame, and a selected frame highlights its source line.
+- **The complete sequence arrow table**: all 18 forms mermaid v13 accepts —
+  `->`, `-->`, `->>`, `-->>`, `<<->>`, `<<-->>`, `-x`, `--x`, `-)`, `--)`
+  and the eight half arrows (`-|/`, `--|/`, `/|-`, `/|--`, `-//`, `--//`,
+  `//-`, `//--`) — parse, serialize and round-trip losslessly under the
+  docs' own names ("Solid line with reverse top half arrowhead" ...).
+  Activation shortcuts (`A ->>+ B` activates the target, `B -->>- A`
+  deactivates the source) and central connections (`A()->>B`, `A->>()B`)
+  are message properties with panel controls; mermaid 13 accepts either on
+  one message, never both - the combination stays verbatim for the renderer
+  to report. A contract test (`tests/parity.test.mjs`) renders every token
+  and flag combination the engine can write through stock mermaid.
+- **Edge avoidance**: an edge whose straight route crosses another node
+  detours orthogonally around it (over/under for horizontal edges,
+  left/right for vertical ones) instead of crossing - live while dragging
+  (a node dragged into the way pushes the edge around; dragged away the
+  detour releases), and in the pin-aware layout so the committed drawing
+  matches (`frontend/engine/routing.ts`: `detourRoute`, `segmentHitsBox`,
+  `polylinePath`/`polylineMid` with tests).
+- **Sequence messages are selectable on the canvas**: a hit band over the
+  message line and its text, parallel messages mapping one-to-one (the
+  same `m:A>B` token is shared by every `A->>B`), the properties panel
+  editing message text, arrow, activation and central connection,
+  double-click rename and Del - including messages inside frames.
+
+### Fixed
+
+- **The engine could write text that mermaid rejects**: the "Open" (`-o`)
+  and "Bidirectional" (`<->>`) arrow options are syntax errors in mermaid
+  13 (and a valid `<<->>` round-tripped to `<->>`); `--x` round-tripped to
+  `-x`, silently turning a dotted line solid. The eight half-arrow forms
+  the docs list with a bare `|` or `\` (`-|`, `|-`, `-\`, `\-`) are also
+  rejected by 13.0.0 - all of these now stay verbatim instead of being
+  rewritten, and only verified forms are offered.
+- Undo in the text pane kept the caret where it was instead of jumping to
+  the end of the text (caret restored, clamped to the new value).
+- Splitter widths persist across launches (`paneWidths` in the settings
+  file, clamped to half the window); the settings loader no longer drops
+  unknown keys it does not know about yet.
+
+### Changed
+
+- Sequence serialization is canonical: implicit participants declared,
+  spaces around ids, markers glued (`A()->>()B`), the activation shortcut
+  glued to the arrow (`A ->>+ B : on`).
+- `docStats` counts messages and verbatim lines inside frames (a framed
+  diagram is no longer reported as degraded).
+- Element coverage (`tests/elements.test.mjs`) now asserts every frame
+  kind, branch keyword, arrow form, activation and central connection of
+  the sequence fixture structurally - not just as raw text.
+
 ## [0.1.5] - 2026-12-20
 
 Mermaid v13 fidelity: a pin-aware layout plugin, official names everywhere,

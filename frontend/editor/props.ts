@@ -3,9 +3,10 @@
 // canvas regenerate together.
 
 import type { ErAttr, ErCard, MeDoc, MeOp } from "../engine/types";
-import type { FcShape } from "../engine/types";
+import type { FcShape, SeqArrow } from "../engine/types";
 import type { Selection } from "./canvas";
 import { FC_SHAPE_INFO, NAMED_SHAPES, namedShape } from "../engine/shapes";
+import { allItems, SEQ_ARROWS } from "../engine";
 
 export interface PropsHandlers {
   onOp: (op: MeOp) => void;
@@ -29,14 +30,16 @@ const FC_LINES: Array<[string, string]> = [
   ["dotted", "Dotted"],
   ["thick", "Thick"],
 ];
-const SEQ_ARROWS: Array<[string, string]> = [
-  ["solid", "Solid"],
-  ["dashed", "Dashed"],
-  ["cross", "Cross"],
-  ["open", "Open"],
-  ["async", "Async"],
-  ["asyncDashed", "Async dashed"],
-  ["bidi", "Bidirectional"],
+const SEQ_ACTIVATIONS: Array<[string, string]> = [
+  ["", "None"],
+  ["+", "Activate (+)"],
+  ["-", "Deactivate (-)"],
+];
+const SEQ_CENTRAL: Array<[string, string]> = [
+  ["none", "None"],
+  ["from", "At source"],
+  ["to", "At target"],
+  ["both", "At source and target"],
 ];
 const CLS_KINDS: Array<[string, string]> = [
   ["association", "Association"],
@@ -101,7 +104,7 @@ export class PropsPanel {
   private select(
     id: string,
     label: string,
-    options: Array<[string, string]>,
+    options: ReadonlyArray<readonly [string, string]>,
     value: string,
   ): string {
     const opts = options
@@ -169,13 +172,32 @@ export class PropsPanel {
       if (p) {
         return head + this.field("p-label", "Display name", p.label) + deleteBtn;
       }
-      const item = m.items.find((i) => i.key === sel.key);
+      // Frames are selectable by their label box: the condition is edited
+      // through the first branch's text; Delete removes the whole frame.
+      if (sel.kind === "group") {
+        const frame = allItems(m.items).find((i) => i.key === sel.key);
+        if (!frame || !("kind" in frame)) return null;
+        const title = frame.kind === "rect" ? "Rect" : frame.kind.charAt(0).toUpperCase() + frame.kind.slice(1);
+        return (
+          `<h3>Frame: ${escapeHtml(title)}</h3>` +
+          this.field("p-label", "Condition", frame.branches[0]?.label ?? "") +
+          `<span class="pf"><label>Contains</label><b>${allItems(frame.branches.flatMap((b) => b.items)).length} elements</b></span>` +
+          `<button id="p-addmsg">Add message</button>` +
+          `<button id="p-addnote">Add note</button>` +
+          deleteBtn
+        );
+      }
+      const item = allItems(m.items).find((i) => i.key === sel.key);
       if (item && "arrow" in item) {
+        const central =
+          item.centralFrom && item.centralTo ? "both" : item.centralFrom ? "from" : item.centralTo ? "to" : "none";
         return (
           head +
           `<span class="pf"><label>Between</label><b>${escapeHtml(item.from)} → ${escapeHtml(item.to)}</b></span>` +
           this.field("p-label", "Message", item.label) +
           this.select("p-arrow", "Arrow", SEQ_ARROWS, item.arrow) +
+          this.select("p-act", "Activation", SEQ_ACTIVATIONS, item.act ?? "") +
+          this.select("p-central", "Central connection", SEQ_CENTRAL, central) +
           deleteBtn
         );
       }
@@ -357,10 +379,23 @@ export class PropsPanel {
 
     const arrowEl = document.getElementById("p-arrow") as HTMLSelectElement | null;
     arrowEl?.addEventListener("change", () => {
+      this.handlers.onOp({ op: "setArrow", key: sel.key, arrow: arrowEl.value as SeqArrow });
+    });
+    // mermaid 13 accepts an activation shortcut or central markers, never
+    // both: each op clears the other (engine side), the panel re-renders.
+    const actEl = document.getElementById("p-act") as HTMLSelectElement | null;
+    actEl?.addEventListener("change", () => {
+      const act = actEl.value === "+" || actEl.value === "-" ? actEl.value : null;
+      this.handlers.onOp({ op: "setActivation", key: sel.key, act });
+    });
+    const centralEl = document.getElementById("p-central") as HTMLSelectElement | null;
+    centralEl?.addEventListener("change", () => {
+      const v = centralEl.value;
       this.handlers.onOp({
-        op: "setArrow",
+        op: "setCentral",
         key: sel.key,
-        arrow: arrowEl.value as "solid",
+        from: v === "from" || v === "both",
+        to: v === "to" || v === "both",
       });
     });
 
@@ -411,6 +446,20 @@ export class PropsPanel {
     document.getElementById("p-addchild")?.addEventListener("click", () => {
       this.handlers.onOp({ op: "addChild", parent: sel.key, text: "New idea" });
     });
+
+    // A sequence frame grows through its panel: a message (between the
+    // first two participants, declared if needed) or a note lands in the
+    // frame's last branch.
+    if (sel.kind === "group" && m.kind === "sequence") {
+      const first = m.participants[0]?.id ?? "A";
+      const second = m.participants[1]?.id ?? (m.participants[0] ? first : "B");
+      document.getElementById("p-addmsg")?.addEventListener("click", () => {
+        this.handlers.onOp({ op: "addMessage", from: first, to: second, label: "New message", into: sel.key });
+      });
+      document.getElementById("p-addnote")?.addEventListener("click", () => {
+        this.handlers.onOp({ op: "addNote", anchor: "over", of: [first], text: "Note", into: sel.key });
+      });
+    }
 
     const valueEl = document.getElementById("p-value") as HTMLInputElement | null;
     valueEl?.addEventListener("change", () => {

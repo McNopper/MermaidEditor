@@ -26,8 +26,8 @@ import { docStats } from "./ops";
 export { applyOp, docStats };
 export { detectType, tierFor, templateFor, DIAGRAM_TYPES } from "./registry";
 export { shiftPathD, pointInBox, pathEndpoints } from "./pathsurgery";
-export { routeEdge, borderAnchor, boxCenter, unionBox, shiftBox } from "./routing";
-export type { Box, RouteEnd } from "./routing";
+export { routeEdge, borderAnchor, boxCenter, unionBox, shiftBox, detourRoute, polylinePath, polylineMid, segmentHitsBox } from "./routing";
+export type { Box, RouteEnd, DetourPoint, DetourRoute, SideName } from "./routing";
 export { applyPinsToModel } from "./pinlayout";
 export type {
   PinGraph,
@@ -50,6 +50,8 @@ export {
   shapeTooltip,
 } from "./shapes";
 export type { ShapeInfo, NamedShapeInfo } from "./shapes";
+export { seqBranchKeyword, SEQ_ARROWS, SEQ_ARROW_FORMS, seqArrowToken } from "./sequence";
+export { allItems } from "./ops";
 export { findMermaidFence } from "./mdfence";
 export { parseAstId, baseAstId, astNode, astEdge, astGroup } from "./astmap";
 export { splitLines } from "./text";
@@ -157,7 +159,10 @@ export function parseDiagram(text: string): ParseResult {
         const r = parseSequence(body);
         if ("error" in r) return { ok: false, error: r.error };
         model = r.model;
-        degraded = r.model.items.some((i) => "line" in i);
+        // Frames are structured; only verbatim lines limit the canvas ops.
+        const hasRaw = (xs: typeof r.model.items): boolean =>
+          xs.some((i) => "line" in i || ("kind" in i && hasRaw(i.branches.flatMap((b) => b.items))));
+        degraded = hasRaw(r.model.items);
         break;
       }
       case "class": {

@@ -1,4 +1,4 @@
-MermaidEditor 0.1.5 - an offline see-what-you-get Mermaid diagram editor.
+MermaidEditor 0.1.6 - an offline see-what-you-get Mermaid diagram editor.
 Author: Norbert Nopper
 Bundled engines: mermaid 13.0.0
 Third-party components and their licenses, from the locked tree.
@@ -12,7 +12,7 @@ npm dev
 esbuild 0.28.2 - MIT
 eslint 10.17.0 - MIT
 typescript 5.9.3 - Apache-2.0
-typescript-eslint 8.74.0 - MIT
+typescript-eslint 8.76.0 - MIT
 
 Cargo
 base64 0.21.7 - MIT OR Apache-2.0

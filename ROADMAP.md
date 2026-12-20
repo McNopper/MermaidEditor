@@ -1,7 +1,7 @@
 # ROADMAP — MermaidEditor
 
 The tracker for decided work. Done lines carry the evidence (gate run,
-tests). No ticket store. **Current release: v0.1.5** — every checked line
+tests). No ticket store. **Current release: v0.1.6** — every checked line
 below is in the shipped build; unchecked lines are open.
 
 ## v0.1.0 — the working editor
@@ -160,9 +160,10 @@ below is in the shipped build; unchecked lines are open.
 - [x] Validated diagram fixture corpus (`testdata/diagrams/`, one file per
       mermaid 13 family, render-checked) wired into the gate
 - [x] Pin-aware layout plugin (v0.1.5): the editor's layout honours pins
-      and routes edges to the moved boxes; still open beneath it - edge
-      avoidance between re-routed edges and label-collision refinement
-      inside mermaid's own layout engine
+      and routes edges to the moved boxes; edge avoidance between
+      re-routed edges added in v0.1.6 (orthogonal detours around nodes,
+      live and in the layout) - still open beneath it: label-collision
+      refinement inside mermaid's own layout engine
 - [ ] Group-relative pins (spec-conform `tala.pins` semantics) — absolute
       pins plus subgraph drag cover the use case; relative semantics open
 - [x] Drag for state/class/ER entities and mindmap nodes (v0.1.3, plus
@@ -175,7 +176,13 @@ below is in the shipped build; unchecked lines are open.
 
 - [ ] Structured models for more families (timeline, gantt basics, quadrant,
       block) with palette ops
-- [ ] Sequence frames (loop/alt/par) as structured, editable items
+- [x] Sequence frames (loop/alt/par/opt/break/critical/rect) as
+      structured, editable items (v0.1.6): palette chips, label-box
+      selection, condition editing, messages/notes added into frames,
+      delete with contents; plus the complete mermaid v13 arrow table
+      (18 forms), activation shortcuts and central connections as
+      structured message properties, and sequence messages selectable on
+      the canvas
 - [ ] Styling panel (classDef/style/`:::` classes) for tier-visual families
 - [ ] Node resizing where the renderer supports it
 - [ ] Multi-document tabs

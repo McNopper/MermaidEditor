@@ -1,17 +1,19 @@
-// Sequence diagram parser + serializer: participants/actors, messages,
-// notes and autonumber are structured; frames (loop/alt/...), activations
-// and anything else stay as verbatim positional raw items, so the text
-// round-trips and renders while canvas ops concentrate on top-level items.
+// Sequence diagram parser + serializer: participants/actors (with `box`
+// grouping), messages, notes, autonumber and frames (loop/alt/par/opt/
+// break/critical/rect, nesting) are structured; activations and anything
+// else stay as verbatim positional raw items, so the text round-trips and
+// renders while canvas ops work on every structured element.
 
 import { unquote } from "./text";
 import type { BodyLine } from "./text";
 import type {
   ParseError,
   SeqArrow,
+  SeqFrame,
+  SeqFrameKind,
+  SeqItem,
   SeqMessage,
-  SeqNote,
   SeqParticipant,
-  SeqRaw,
   SequenceModel,
 } from "./types";
 
@@ -19,53 +21,57 @@ import type {
 const ID_SOURCE = "[A-Za-z_\\p{L}][\\p{L}\\p{N}_]*(?:-[\\p{L}\\p{N}_]+)*";
 const ID_RE = new RegExp(`^${ID_SOURCE}$`, "u");
 
+/**
+ * Every sequence arrow mermaid v13 accepts: token, engine kind, and the
+ * docs' own description - in the docs table's order. Verified against the
+ * pinned renderer: the eight half-arrows the docs list with a bare `|` or
+ * `\` (`-|`, `|-`, `-\`, `\-` and their dotted forms) are syntax errors in
+ * 13.0.0 and are not offered. The contract test renders each token.
+ */
+export const SEQ_ARROW_FORMS: ReadonlyArray<readonly [token: string, kind: SeqArrow, name: string]> = [
+  ["->", "solidLine", "Solid line without arrow"],
+  ["-->", "dashedLine", "Dotted line without arrow"],
+  ["->>", "solid", "Solid line with arrowhead"],
+  ["-->>", "dashed", "Dotted line with arrowhead"],
+  ["<<->>", "bidi", "Solid line with bidirectional arrowheads"],
+  ["<<-->>", "dashedBidi", "Dotted line with bidirectional arrowheads"],
+  ["-x", "cross", "Solid line with a cross at the end"],
+  ["--x", "dashedCross", "Dotted line with a cross at the end"],
+  ["-)", "async", "Solid line with an open arrow at the end (async)"],
+  ["--)", "asyncDashed", "Dotted line with an open arrow at the end (async)"],
+  ["-|/", "solidHalfBottom", "Solid line with bottom half arrowhead"],
+  ["--|/", "dashedHalfBottom", "Dotted line with bottom half arrowhead"],
+  ["/|-", "solidRevHalfTop", "Solid line with reverse top half arrowhead"],
+  ["/|--", "dashedRevHalfTop", "Dotted line with reverse top half arrowhead"],
+  ["-//", "solidStickBottom", "Solid line with bottom stick half arrowhead"],
+  ["--//", "dashedStickBottom", "Dotted line with bottom stick half arrowhead"],
+  ["//-", "solidRevStickTop", "Solid line with reverse top stick half arrowhead"],
+  ["//--", "dashedRevStickTop", "Dotted line with reverse top stick half arrowhead"],
+];
+
+/** The arrow choices for the properties panel: kind and official name. */
+export const SEQ_ARROWS: ReadonlyArray<readonly [SeqArrow, string]> = SEQ_ARROW_FORMS.map(
+  ([, kind, name]) => [kind, name],
+);
+
+const TOKEN_BY_KIND = new Map(SEQ_ARROW_FORMS.map(([token, kind]) => [kind, token]));
+
 export function seqArrowToken(a: SeqArrow): string {
-  switch (a) {
-    case "solid":
-      return "->>";
-    case "dashed":
-      return "-->>";
-    case "cross":
-      return "-x";
-    case "open":
-      return "-o";
-    case "async":
-      return "-)";
-    case "asyncDashed":
-      return "--)";
-    case "bidi":
-      return "<->>";
-  }
+  return TOKEN_BY_KIND.get(a) ?? "->>";
 }
 
 function arrowFromToken(t: string): SeqArrow | null {
-  switch (t) {
-    case "->>":
-      return "solid";
-    case "-->>":
-      return "dashed";
-    case "-x":
-      return "cross";
-    case "--x":
-      return "cross"; // dashed cross maps to cross
-    case "-o":
-      return "open";
-    case "--o":
-      return "open"; // dashed open maps to open
-    case "-)":
-      return "async";
-    case "--)":
-      return "asyncDashed";
-    case "<->>":
-      return "bidi";
-    case "<<->>":
-      return "bidi";
-    default:
-      return null;
-  }
+  return SEQ_ARROW_FORMS.find(([token]) => token === t)?.[1] ?? null;
 }
 
-const ARROW_RE = /<<->>|<->>|-x|--x|-o|--o|--\)|-\)|-->>|->>/;
+// Longest token first, so `->>` is never read as `->` followed by `>`.
+const ARROW_RE = new RegExp(
+  [...SEQ_ARROW_FORMS]
+    .map(([token]) => token)
+    .sort((a, b) => b.length - a.length)
+    .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .join("|"),
+);
 
 export interface SequenceParse {
   model: SequenceModel;
@@ -76,14 +82,22 @@ export function parseSequence(
 ): SequenceParse | { error: ParseError } {
   const participants: SeqParticipant[] = [];
   const byId = new Map<string, SeqParticipant>();
-  const items: (SeqMessage | SeqNote | SeqRaw)[] = [];
+  const items: SeqItem[] = [];
   let autonumber = false;
   let counter = 0;
 
-  // `box <title> ... end` groups participants; frames (alt/loop/...) may be
-  // nested inside a box, so `end` only closes the box at frame depth zero.
+  // `box <title> ... end` groups participants; frames (loop/alt/...) nest
+  // inside everything, so `end` closes the innermost frame first and the
+  // box only when no frame is open.
   let currentBox: string | null = null;
-  let frameDepth = 0;
+  const frameStack: SeqFrame[] = [];
+  /** Items go to the innermost open frame branch, else to the top level. */
+  const push = (item: SeqItem): void => {
+    const top = frameStack[frameStack.length - 1];
+    const branch = top?.branches[top.branches.length - 1];
+    if (branch) branch.items.push(item);
+    else items.push(item);
+  };
   const ensureParticipant = (id: string, n: number): SeqParticipant => {
     const existing = byId.get(id);
     if (existing) return existing;
@@ -107,21 +121,43 @@ export function parseSequence(
     const boxMatch = /^box\s+(.+)$/.exec(t);
     if (boxMatch) {
       currentBox = (boxMatch[1] ?? "").trim();
-      frameDepth = 0;
       continue;
     }
-    if (t === "end" && currentBox !== null) {
-      if (frameDepth > 0) frameDepth -= 1;
+    // Frames: `loop x`, `alt x`, `par x`, `opt x`, `break x`,
+    // `critical x`, `rect rgb(...)`; `else`/`and`/`option` open the next
+    // branch of the innermost frame; `end` closes it. The keyword must be
+    // a whole word (mermaid's lexer knows `participant`/`option` as their
+    // own tokens, so `par` never matches inside `participant`).
+    const frameMatch = /^(loop|alt|par|opt|break|critical|rect)(?:\s+(.*))?$/.exec(t);
+    if (frameMatch) {
+      const kind = frameMatch[1] as SeqFrameKind;
+      const label = (frameMatch[2] ?? "").trim();
+      counter += 1;
+      const frame: SeqFrame = {
+        key: `F${counter}`,
+        kind,
+        branches: [{ label: label.length > 0 ? label : null, items: [] }],
+        srcLine: n,
+      };
+      push(frame);
+      frameStack.push(frame);
+      continue;
+    }
+    const branchMatch = /^(else|and|option)(?:\s+(.*))?$/.exec(t);
+    if (branchMatch && frameStack.length > 0) {
+      const top = frameStack[frameStack.length - 1] as SeqFrame;
+      const label = (branchMatch[2] ?? "").trim();
+      top.branches.push({ label: label.length > 0 ? label : null, items: [] });
+      continue;
+    }
+    if (t === "end" && (frameStack.length > 0 || currentBox !== null)) {
+      if (frameStack.length > 0) frameStack.pop();
       else currentBox = null;
       continue;
     }
-    if (currentBox !== null && /^(alt|else|loop|par|and|opt|break|critical|option|rect|box)\b/.test(t)) {
-      // Openers nest; else/and/option stay on the same level.
-      if (!/^(else|and|option)\b/.test(t)) frameDepth += 1;
-    }
     if (t.startsWith("%%")) {
       counter += 1;
-      items.push({ key: `R${counter}`, line: line.raw });
+      push({ key: `R${counter}`, line: line.raw });
       continue;
     }
 
@@ -137,7 +173,7 @@ export function parseSequence(
         ensureParticipant(rest, n).actor = partMatch[1] === "actor";
       } else {
         counter += 1;
-        items.push({ key: `R${counter}`, line: line.raw });
+        push({ key: `R${counter}`, line: line.raw });
       }
       continue;
     }
@@ -152,7 +188,7 @@ export function parseSequence(
         .map((s) => s.trim())
         .filter((s) => s.length > 0);
       counter += 1;
-      items.push({
+      push({
         key: `N${counter}`,
         anchor,
         of,
@@ -163,35 +199,94 @@ export function parseSequence(
       continue;
     }
 
+    // A message: `from [()] arrow [+|-] [()] to : text`. The `()` are
+    // central-connection markers; the `+`/`-` right after the arrow is the
+    // activation shortcut. mermaid 13 accepts either, never both on one
+    // message - a line combining them stays verbatim (as do the arrow
+    // forms it rejects), so the renderer reports it instead of the editor
+    // rewriting it into something else.
     const msgMatch = new RegExp(
-      `^(${ID_SOURCE})\\s*(${ARROW_RE.source})\\s*(${ID_SOURCE})\\s*:\\s*(.*)$`,
+      `^(${ID_SOURCE})\\s*(\\(\\))?\\s*(${ARROW_RE.source})([+-])?\\s*(\\(\\))?\\s*(${ID_SOURCE})\\s*:\\s*(.*)$`,
       "u",
     ).exec(t);
     if (msgMatch) {
-      const arrow = arrowFromToken(msgMatch[2] ?? "");
-      if (arrow) {
+      const arrow = arrowFromToken(msgMatch[3] ?? "");
+      const central = Boolean(msgMatch[2]) || Boolean(msgMatch[5]);
+      const act = msgMatch[4];
+      if (arrow && !(central && act)) {
         const from = ensureParticipant(msgMatch[1] ?? "p", n);
-        const to = ensureParticipant(msgMatch[3] ?? "p", n);
+        const to = ensureParticipant(msgMatch[6] ?? "p", n);
         counter += 1;
-        items.push({
+        const msg: SeqMessage = {
           key: `M${counter}`,
           from: from.id,
           to: to.id,
-          label: unquote((msgMatch[4] ?? "").trim()),
+          label: unquote((msgMatch[7] ?? "").trim()),
           arrow,
           srcLine: n,
-        });
+        };
+        if (msgMatch[2]) msg.centralFrom = true;
+        if (msgMatch[5]) msg.centralTo = true;
+        if (act === "+" || act === "-") msg.act = act;
+        push(msg);
         continue;
       }
     }
 
     counter += 1;
-    items.push({ key: `R${counter}`, line: line.raw });
+    push({ key: `R${counter}`, line: line.raw });
   }
 
   return {
     model: { kind: "sequence", autonumber, participants, items },
   };
+}
+
+/** The keyword that opens the next branch of a frame (null: single-branch). */
+export function seqBranchKeyword(kind: SeqFrameKind): "else" | "and" | "option" | null {
+  switch (kind) {
+    case "alt":
+      return "else";
+    case "par":
+      return "and";
+    case "critical":
+      return "option";
+    default:
+      return null;
+  }
+}
+
+function serializeItems(items: SeqItem[], indent: string, out: string[]): void {
+  for (const item of items) {
+    if ("line" in item) {
+      out.push(indent + item.line.trim());
+    } else if ("arrow" in item) {
+      // canonical: markers glued (`A()->>()B`), the activation shortcut
+      // right after the arrow (`A ->>+B`) - both verified renderable forms
+      const head = item.centralFrom ? `${item.from}()` : item.from;
+      const tail = item.centralTo ? `${seqArrowToken(item.arrow)}()` : `${seqArrowToken(item.arrow)}${item.act ?? ""}`;
+      out.push(`${indent}${head} ${tail} ${item.to} : ${item.label}`);
+    } else if ("kind" in item) {
+      const first = item.branches[0];
+      out.push(`${indent}${item.kind}${first?.label ? ` ${first.label}` : ""}`);
+      if (first) serializeItems(first.items, `${indent}    `, out);
+      const sep = seqBranchKeyword(item.kind);
+      for (const branch of item.branches.slice(1)) {
+        if (sep) out.push(`${indent}${sep}${branch.label ? ` ${branch.label}` : ""}`);
+        else {
+          // A branch the frame kind cannot express stays as a comment, so
+          // no content is lost.
+          out.push(`${indent}%% ${branch.label ?? ""}`);
+        }
+        serializeItems(branch.items, `${indent}    `, out);
+      }
+      out.push(`${indent}end`);
+    } else if (item.anchor === "over") {
+      out.push(`${indent}Note over ${item.of.join(",")} : ${item.text}`);
+    } else {
+      out.push(`${indent}Note ${item.anchor} of ${item.of.join(",")} : ${item.text}`);
+    }
+  }
 }
 
 export function serializeSequence(m: SequenceModel): string[] {
@@ -214,16 +309,6 @@ export function serializeSequence(m: SequenceModel): string[] {
     }
   }
   if (openBox) out.push("end");
-  for (const item of m.items) {
-    if ("line" in item) {
-      out.push(item.line);
-    } else if ("arrow" in item) {
-      out.push(`${item.from} ${seqArrowToken(item.arrow)} ${item.to} : ${item.label}`);
-    } else if (item.anchor === "over") {
-      out.push(`Note over ${item.of.join(",")} : ${item.text}`);
-    } else {
-      out.push(`Note ${item.anchor} of ${item.of.join(",")} : ${item.text}`);
-    }
-  }
+  serializeItems(m.items, "", out);
   return out;
 }

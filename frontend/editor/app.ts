@@ -850,12 +850,30 @@ export async function startApp(): Promise<void> {
     });
     el.addEventListener("pointerup", () => {
       dragging = false;
-      settings_.paneRatio = null as unknown as number; // v0.1: visual widths only
+      settings_.paneWidths = {
+        ...settings_.paneWidths,
+        [leftPaneId === "me-text-pane" ? "text" : "canvas"]: Math.round(
+          $(leftPaneId).getBoundingClientRect().width,
+        ),
+      };
       void saveSettings(settings_);
     });
   }
   wireSplitter("me-split-a", "me-text-pane");
   wireSplitter("me-split-b", "me-canvas-pane");
+
+  /** Restore the splitter widths the user last dragged to (the panes are
+   *  flex items; a narrow window falls back to the default widths). */
+  function applyPaneWidths(): void {
+    if (window.innerWidth < 1000) return;
+    const widths = settings_.paneWidths ?? {};
+    if (widths.text && widths.text >= 180) {
+      $("me-text-pane").style.flex = `0 0 ${Math.min(widths.text, window.innerWidth / 2)}px`;
+    }
+    if (widths.canvas && widths.canvas >= 180) {
+      $("me-canvas-pane").style.flex = `0 0 ${Math.min(widths.canvas, window.innerWidth / 2)}px`;
+    }
+  }
 
   // ------------------------------------------------------------ zoom
 
@@ -1073,6 +1091,7 @@ export async function startApp(): Promise<void> {
 
   applySkin(settings_.skin);
   applyPanelVisibility(settings_.panels);
+  applyPaneWidths();
   sync.canvas.gridSnap = settings_.snap === true;
   ensureMermaid();
   // Boot with a starter flowchart (clean state) so the canvas is alive from

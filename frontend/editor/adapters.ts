@@ -4,7 +4,9 @@
 // construct. Pure DOM reading - no mutation here.
 
 import { parseAstId } from "../engine/astmap";
-import type { MeDoc } from "../engine/types";
+import { allItems } from "../engine";
+import type { MeDoc, SeqFrame } from "../engine/types";
+import { rootRect } from "./edges";
 
 export interface EdgeElements {
   path: SVGPathElement | SVGLineElement | null;
@@ -15,6 +17,9 @@ export interface EntityMap {
   nodes: Map<string, SVGGElement>;
   edges: Map<string, EdgeElements>;
   groups: Map<string, SVGGElement>;
+  /** Hit/selection boxes of sequence frames (their label box) in svg-root
+   *  user units, keyed by frame key. */
+  frameBoxes: Map<string, { x: number; y: number; w: number; h: number }>;
   /** Document order of the mapped edge keys (labels zip against it). */
   edgeOrder: string[];
 }
@@ -85,6 +90,7 @@ export function mapEntities(doc: MeDoc, svg: SVGSVGElement): EntityMap {
     nodes: new Map(),
     edges: new Map(),
     groups: new Map(),
+    frameBoxes: new Map(),
     edgeOrder: [],
   };
   const tagged = svg.querySelectorAll("[data-ast]");
@@ -101,6 +107,12 @@ export function mapEntities(doc: MeDoc, svg: SVGSVGElement): EntityMap {
   };
   if (doc.model.kind === "flowchart") {
     for (const e of doc.model.edges) queueEdge(`${e.from}>${e.to}`, e.id);
+  } else if (doc.model.kind === "sequence") {
+    // Messages with the same pair (the usual case inside frames: `A->>B` in
+    // every branch) share one data-ast; queue them in document order.
+    for (const i of allItems(doc.model.items)) {
+      if ("arrow" in i) queueEdge(`${i.from}>${i.to}`, i.key);
+    }
   } else if (doc.model.kind === "class" || doc.model.kind === "state" || doc.model.kind === "er") {
     for (const r of doc.model.rels) queueEdge(`${r.from}>${r.to}`, r.key);
   }
@@ -149,21 +161,19 @@ export function mapEntities(doc: MeDoc, svg: SVGSVGElement): EntityMap {
           if (host) map.nodes.set(p.id, host as SVGGElement);
         }
       } else if (ast.kind === "m") {
-        const [from, to] = ast.name.split(">");
-        const item = m.items.find(
-          (i) => "arrow" in i && i.from === from && i.to === to,
-        );
-        if (item) {
-          const line = nearest(
-            el,
-            (e) => e.tagName.toLowerCase() === "line" || e.tagName.toLowerCase() === "path",
-          );
-          if (line && !edgeMatches.has(item.key)) {
-            edgeMatches.set(item.key, {
-              path: line as SVGPathElement,
-              label: null,
-            });
-          }
+        // one DOM message group per model message, consumed in order (the
+        // group's text carries only a data-id, so only the `g` counts)
+        if (el.tagName.toLowerCase() !== "g") continue;
+        const itemKey = edgeQueues.get(ast.name)?.shift();
+        if (!itemKey || edgeMatches.has(itemKey)) continue;
+        // the message's line (half-arrows may draw a path) is a CHILD of the
+        // tagged group
+        const line = el.querySelector("line, path");
+        if (line) {
+          edgeMatches.set(itemKey, {
+            path: line as SVGPathElement,
+            label: null,
+          });
         }
       }
     } else if (doc.model.kind === "class") {
@@ -224,6 +234,29 @@ export function mapEntities(doc: MeDoc, svg: SVGSVGElement): EntityMap {
       if (!map.nodes.has(p.id)) {
         const host = findByLabel(svg, p.label, isG) ?? findByLabel(svg, p.id, isG);
         if (host && isG(host)) map.nodes.set(p.id, host as SVGGElement);
+      }
+    }
+    // Frames: mermaid tags them `f:<kind>#<n>` (n = the kind's occurrence
+    // in document order); match the model's frames of each kind in
+    // document order. The label box is the frame's hit/selection area, so
+    // the messages inside stay clickable.
+    const domFrames = [...svg.querySelectorAll('g.fragment[data-ast^="f:"]')] as SVGGElement[];
+    if (domFrames.length > 0) {
+      const modelFrames = allItems(doc.model.items).filter((i): i is SeqFrame => "kind" in i);
+      const used = new Set<Element>();
+      for (const frame of modelFrames) {
+        const el = domFrames.find(
+          (e) => !used.has(e) && (e.getAttribute("data-ast") ?? "").startsWith(`f:${frame.kind}#`),
+        );
+        if (!el) continue;
+        used.add(el);
+        map.groups.set(frame.key, el);
+        const labelBox = el.querySelector("polygon.labelBox");
+        try {
+          map.frameBoxes.set(frame.key, rootRect(labelBox ?? el, svg));
+        } catch {
+          /* no measurable box */
+        }
       }
     }
   } else if (doc.model.kind === "mindmap") {

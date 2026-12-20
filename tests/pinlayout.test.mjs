@@ -208,3 +208,37 @@ test("the registered layout makes mermaid honour pins (stock mermaid ignores the
     assert.ok(Math.max(...xs) > 280, `${ast.replace(/&gt;/g, ">")} reaches B: ${d}`);
   }
 });
+
+test("the registered layout detours an edge around a node on its way (through real mermaid)", async () => {
+  // A and C pinned on one row with B in between: the A -> C edge must not
+  // cross B; it leaves A's top, runs above B and enters C's top.
+  const text =
+    "flowchart TD\n" +
+    "    A[Left] --> B[Middle]\n" +
+    "    B --> C[Right]\n" +
+    "    A --> C\n" +
+    "    A@{ x: 40, y: 300 }\n" +
+    "    C@{ x: 460, y: 300 }\n" +
+    "    B@{ x: 250, y: 300 }\n";
+  const r = await mermaid.render("pinlayout-avoid", text);
+  assert.equal((r.warnings ?? []).length, 0, `warnings: ${(r.warnings ?? []).map((w) => w.code).join(",")}`);
+  const centre = (ast) => {
+    const tag = new RegExp(`<g class="node[^"]*"[^>]*data-ast="n:${ast}"[^>]*>`).exec(r.svg)?.[0] ?? "";
+    const t = /translate\(([^)]+)\)/.exec(tag)?.[1]?.split(",").map(Number) ?? [];
+    return { x: t[0], y: t[1] };
+  };
+  const a = centre("A");
+  const b = centre("B");
+  const c = centre("C");
+  assert.ok(Math.abs(a.x - 116) < 2 && Math.abs(c.x - 536) < 2, "A and C at their pins");
+  const paths = [...r.svg.matchAll(/<g class="edge[^"]*"[^>]*data-ast="e:([^"]+)"[^>]*>\s*<path[^>]*d="([^"]+)"/g)];
+  const ac = paths.find(([, ast]) => ast === "A&gt;C" || ast === "A>C");
+  assert.ok(ac, "A -> C edge drawn");
+  const ys = [...ac[2].matchAll(/[ML]\s*(-?[\d.]+)[ ,](-?[\d.]+)/g)].map((m) => Number(m[2]));
+  // the horizontal run of the detour lies above B's top (B is ~42 high)
+  const bTop = b.y - 21;
+  assert.ok(Math.min(...ys) < bTop, `detour above B: min y ${Math.min(...ys)} vs B top ${bTop}`);
+  // the straight edges A -> B and B -> C are untouched (horizontal at the row)
+  const ab = paths.find(([, ast]) => ast === "A&gt;B" || ast === "A>B");
+  assert.ok(ab && /,[\d.]+L/.test(ab[2]) && !/Q/.test(ab[2]), `A -> B stays straight: ${ab?.[2]}`);
+});

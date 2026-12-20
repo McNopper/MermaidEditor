@@ -4,7 +4,7 @@
 // other; focus never changes hands (the non-driving pane is updated in
 // place, never given focus).
 
-import { parseDiagram, serializeDiagram, applyOp, docStats } from "../engine";
+import { parseDiagram, serializeDiagram, applyOp, docStats, allItems } from "../engine";
 import type { MeDoc, MeOp } from "../engine/types";
 import { TextPane } from "./textpane";
 import { Canvas, type Selection } from "./canvas";
@@ -365,7 +365,7 @@ function srcLineOf(doc: MeDoc, sel: Selection): number | null {
     case "sequence": {
       const p = m.participants.find((x) => x.id === sel.key);
       if (p) return p.srcLine;
-      const item = m.items.find((i) => i.key === sel.key);
+      const item = allItems(m.items).find((i) => i.key === sel.key);
       return item && "srcLine" in item ? item.srcLine : null;
     }
     case "class":
@@ -419,8 +419,10 @@ function keyAtLine(doc: MeDoc, line: number): Selection | null {
     case "sequence": {
       const p = m.participants.find((x) => x.srcLine === line);
       if (p) return { kind: "node", key: p.id };
-      const item = m.items.find((i) => "srcLine" in i && i.srcLine === line);
+      const item = allItems(m.items).find((i) => "srcLine" in i && i.srcLine === line);
       if (item && "key" in item && !("line" in item)) {
+        // a frame's opener line selects the frame (its label box)
+        if ("kind" in item) return { kind: "group", key: item.key };
         return { kind: "node", key: item.key };
       }
       return null;

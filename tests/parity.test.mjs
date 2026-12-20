@@ -19,8 +19,12 @@ import { layered } from "@mermaid-js/core/layout";
 import {
   parseDiagram,
   serializeDiagram,
+  applyOp,
   applyPinsToModel,
   DIAGRAM_TYPES,
+  SEQ_ARROW_FORMS,
+  SEQ_ARROWS,
+  seqArrowToken,
 } from "../.gate/engine.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -214,4 +218,125 @@ test("pin-aware layout: pinned nodes move, every other node stays where stock me
   const width = /viewBox="0 0 ([\d.]+)/.exec(pinned.svg)?.[1];
   assert.ok(Number(width) > 300, `viewBox covers the pinned node: ${width}`);
   mermaid.initialize({ startOnLoad: false, securityLevel: "strict", flowchart: { useMaxWidth: false } });
+});
+
+// ------------------------------------------------------ sequence arrows
+
+/** Render `text` in stock mermaid; number of message groups drawn. */
+async function messageCount(text) {
+  const r = await mermaid.render(`contract-${Math.random().toString(36).slice(2, 9)}`, text);
+  return (r.svg.match(/<g class="message"/g) ?? []).length;
+}
+
+const firstMessage = (text) => {
+  const p = parseDiagram(text);
+  assert.equal(p.ok, true, `parse failed: ${text}`);
+  return p.doc.model.items[0];
+};
+
+test("every sequence arrow the engine can write renders in stock mermaid 13 and round-trips unchanged", async () => {
+  mermaid.initialize({ startOnLoad: false, securityLevel: "strict" });
+  for (const [token, kind, name] of SEQ_ARROW_FORMS) {
+    const src = `sequenceDiagram\n    A ${token} B : t\n`;
+    const item = firstMessage(src);
+    assert.ok(item && "arrow" in item, `${token} is a structured message`);
+    assert.equal(item.arrow, kind, `${token} parses as ${kind}`);
+    assert.ok(
+      SEQ_ARROWS.some(([k, n]) => k === kind && n === name),
+      `${kind} is offered under its official name "${name}"`,
+    );
+    assert.equal(seqArrowToken(kind), token, `${kind} writes ${token}`);
+    const text = serializeDiagram(parseDiagram(src).doc);
+    assert.ok(text.includes(`A ${token} B : t`), `${token} round-trips: ${JSON.stringify(text)}`);
+    assert.equal(await messageCount(text), 1, `${token} renders as one message`);
+  }
+  // the panel offers exactly the verified kinds - nothing mermaid rejects
+  assert.deepEqual(
+    [...new Set(SEQ_ARROWS.map(([k]) => k))].sort(),
+    [...new Set(SEQ_ARROW_FORMS.map(([, k]) => k))].sort(),
+  );
+  assert.equal(SEQ_ARROW_FORMS.length, 18, "10 standard arrows + 8 half-arrows");
+});
+
+test("sequence arrows the renderer rejects are never written: they stay verbatim, and are not offered", async () => {
+  mermaid.initialize({ startOnLoad: false, securityLevel: "strict" });
+  // `-o`, `<->>` were once engine output; the docs also list half-arrows
+  // with a bare `|` / `\` that 13.0.0 rejects
+  for (const bad of ["-o", "--o", "<->>", "-|", "--|", "|-", "|--", "-\\", "--\\", "\\-", "\\--"]) {
+    const src = `sequenceDiagram\n    A ${bad} B : t\n`;
+    const p = parseDiagram(src);
+    assert.equal(p.ok, true, `${bad}: the document still parses`);
+    const item = p.doc.model.items[0];
+    assert.ok(item && "line" in item, `${bad} stays a verbatim line`);
+    assert.equal(serializeDiagram(p.doc).includes(`A ${bad} B : t`), true, `${bad} is kept as written`);
+    await assert.rejects(messageCount(serializeDiagram(p.doc)), `${bad} is rejected by mermaid`);
+    assert.equal(
+      SEQ_ARROW_FORMS.some(([t]) => t === bad),
+      false,
+      `${bad} is not an engine arrow`,
+    );
+  }
+});
+
+test("sequence activation shortcut and central connections round-trip, render, and stay mutually exclusive", async () => {
+  mermaid.initialize({ startOnLoad: false, securityLevel: "strict" });
+  // `+` right after the arrow activates the target, `-` deactivates the
+  // source; glued or spaced input, canonical glued output
+  const src = [
+    "sequenceDiagram",
+    "    A->>+B: on",
+    "    B -->>- A: off",
+    "    C->>+D: x",
+    "",
+  ].join("\n");
+  const p = parseDiagram(src);
+  assert.equal(p.ok, true);
+  const msgs = p.doc.model.items;
+  assert.deepEqual(
+    msgs.map((i) => [i.from, i.to, i.act ?? null, i.centralFrom ?? false, i.centralTo ?? false]),
+    [
+      ["A", "B", "+", false, false],
+      ["B", "A", "-", false, false],
+      ["C", "D", "+", false, false],
+    ],
+  );
+  const text = serializeDiagram(p.doc);
+  assert.ok(text.includes("A ->>+ B : on"), text);
+  assert.ok(text.includes("B -->>- A : off"), text);
+  assert.equal(await messageCount(text), 3, "activation shortcuts render");
+  // central connection markers `()` before / after / around the arrow
+  for (const [line, from, to] of [
+    ["A()->>B: s", true, false],
+    ["A ->>() B : t", false, true],
+    ["A()->>()B: b", true, true],
+  ]) {
+    const d = parseDiagram(`sequenceDiagram\n    ${line}\n`);
+    const m = d.doc.model.items[0];
+    assert.deepEqual([m.centralFrom ?? false, m.centralTo ?? false], [from, to], line);
+    const out = serializeDiagram(d.doc);
+    assert.equal(await messageCount(out), 1, `${line} renders`);
+  }
+  // both on one message: mermaid 13 has no syntax for it - verbatim
+  const both = parseDiagram("sequenceDiagram\n    A ()->>+B: x\n    A->>+()B: y\n");
+  assert.deepEqual(
+    both.doc.model.items.map((i) => "line" in i),
+    [true, true],
+    "central + activation stays verbatim",
+  );
+  // the ops keep a message renderable: each clears the other
+  let d = parseDiagram("sequenceDiagram\n    A->>B: t\n").doc;
+  d = applyOp(d, { op: "setCentral", key: "M1", from: true, to: false });
+  d = applyOp(d, { op: "setActivation", key: "M1", act: "+" });
+  let m = d.model.items[0];
+  assert.deepEqual([m.act, m.centralFrom, m.centralTo], ["+", undefined, undefined]);
+  d = applyOp(d, { op: "setCentral", key: "M1", from: false, to: true });
+  m = d.model.items[0];
+  assert.deepEqual([m.act, m.centralFrom, m.centralTo], [undefined, undefined, true]);
+  assert.equal(await messageCount(serializeDiagram(d)), 1);
+  // every kind is reachable from the panel
+  for (const [kind] of SEQ_ARROWS) {
+    const e = applyOp(parseDiagram("sequenceDiagram\n    A->>B: t\n").doc, { op: "setArrow", key: "M1", arrow: kind });
+    assert.equal(e.model.items[0].arrow, kind);
+    assert.equal(await messageCount(serializeDiagram(e)), 1, `${kind} set from the panel renders`);
+  }
 });

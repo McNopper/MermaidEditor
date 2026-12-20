@@ -13,6 +13,9 @@ import type {
   MeOp,
   MindmapModel,
   PieModel,
+  SeqFrame,
+  SeqFrameKind,
+  SeqItem,
   SequenceModel,
   StateModel,
 } from "./types";
@@ -255,6 +258,16 @@ function applyFlowchart(
 
 // ---------------------------------------------------------------- sequence
 
+/** Declare participants for plain ids that are not declared yet (a
+ *  message/note between unknown ids declares them, as the parser does). */
+function declareAll(m: SequenceModel, ids: string[]): void {
+  for (const id of ids) {
+    if (isPlainId(id) && !m.participants.some((p) => p.id === id)) {
+      m.participants.push({ id, label: id, actor: false, box: null, srcLine: 0 });
+    }
+  }
+}
+
 function applySequence(
   _d: MeDoc,
   m: SequenceModel,
@@ -275,8 +288,10 @@ function applySequence(
       return;
     }
     case "addMessage": {
-      m.items.push({
-        key: nextId(new Set(m.items.map((i) => i.key)), "M"),
+      // Like the parser, a message between unknown ids declares them.
+      declareAll(m, [op.from, op.to]);
+      sinkFor(m.items, op.into).push({
+        key: nextId(new Set(allItems(m.items).map((i) => i.key)), "M"),
         from: op.from,
         to: op.to,
         label: op.label ?? "New message",
@@ -286,8 +301,9 @@ function applySequence(
       return;
     }
     case "addNote": {
-      m.items.push({
-        key: nextId(new Set(m.items.map((i) => i.key)), "N"),
+      declareAll(m, op.of);
+      sinkFor(m.items, op.into).push({
+        key: nextId(new Set(allItems(m.items).map((i) => i.key)), "N"),
         anchor: op.anchor,
         of: op.of,
         text: op.text || "Note",
@@ -300,8 +316,36 @@ function applySequence(
       return;
     }
     case "setArrow": {
-      const item = m.items.find((i) => i.key === op.key);
+      const item = findItem(m.items, op.key);
       if (item && "arrow" in item) item.arrow = op.arrow;
+      return;
+    }
+    case "setActivation": {
+      const item = findItem(m.items, op.key);
+      if (item && "arrow" in item) {
+        if (op.act) {
+          // mermaid 13 accepts an activation shortcut or central markers,
+          // never both on one message
+          delete item.centralFrom;
+          delete item.centralTo;
+          item.act = op.act;
+        } else {
+          delete item.act;
+        }
+      }
+      return;
+    }
+    case "setCentral": {
+      const item = findItem(m.items, op.key);
+      if (item && "arrow" in item) {
+        // the same shape the parser produces: the flag is absent, not
+        // false, when the marker is not there
+        if (op.from) item.centralFrom = true;
+        else delete item.centralFrom;
+        if (op.to) item.centralTo = true;
+        else delete item.centralTo;
+        if (op.from || op.to) delete item.act;
+      }
       return;
     }
     case "rename": {
@@ -310,33 +354,109 @@ function applySequence(
         p.label = op.label;
         return;
       }
-      for (const item of m.items) {
-        if (item.key === op.key) {
-          if ("arrow" in item) item.label = op.label;
-          else if ("text" in item) item.text = op.label;
-        }
+      const item = findItem(m.items, op.key);
+      if (!item) return;
+      if ("arrow" in item) item.label = op.label;
+      else if ("kind" in item) {
+        // A frame's label is its condition (the first branch's text).
+        const first = item.branches[0];
+        if (first) first.label = op.label;
+      } else if ("text" in item) item.text = op.label;
+      return;
+    }
+    case "addFrame": {
+      const kind = op.kind as SeqFrameKind;
+      const taken = new Set(allItems(m.items).map((i) => i.key));
+      const frame: SeqFrame = {
+        key: nextId(taken, "F"),
+        kind,
+        branches: [{ label: op.label ?? "condition", items: [] }],
+        srcLine: 0,
+      };
+      // alt / par / critical need their second branch to render both arms.
+      if (kind === "alt" || kind === "par" || kind === "critical") {
+        frame.branches.push({ label: null, items: [] });
       }
+      m.items.push(frame);
       return;
     }
     case "delete": {
       if (m.participants.some((x) => x.id === op.key)) {
         m.participants = m.participants.filter((x) => x.id !== op.key);
-        m.items = m.items.filter((item) => {
-          if ("arrow" in item) return item.from !== op.key && item.to !== op.key;
-          if ("of" in item) {
-            item.of = item.of.filter((s) => s !== op.key);
-            return item.of.length > 0;
-          }
-          return true;
-        });
+        const prune = (items: SeqItem[]): SeqItem[] =>
+          items.flatMap((item): SeqItem[] => {
+            if ("kind" in item) {
+              const frame: SeqFrame = { ...item, branches: item.branches.map((b) => ({ ...b, items: prune(b.items) })) };
+              return [frame];
+            }
+            if ("arrow" in item) return item.from === op.key || item.to === op.key ? [] : [item];
+            if ("of" in item) {
+              const of = item.of.filter((s) => s !== op.key);
+              return of.length > 0 ? [{ ...item, of }] : [];
+            }
+            return [item];
+          });
+        m.items = prune(m.items);
         return;
       }
-      m.items = m.items.filter((item) => item.key !== op.key);
+      // Deleting a frame removes it with everything inside it.
+      m.items = removeItem(m.items, op.key);
       return;
     }
     default:
       return;
   }
+}
+
+/** Every sequence item, frames' contents included. */
+export function allItems(items: SeqItem[]): SeqItem[] {
+  return items.flatMap((item) => ("kind" in item ? [item, ...allItems(item.branches.flatMap((b) => b.items))] : [item]));
+}
+
+/**
+ * Where a new sequence item goes: the last branch of the frame `into`
+ * (nested frames resolved by key), else the top level.
+ */
+function sinkFor(items: SeqItem[], into: string | undefined): SeqItem[] {
+  if (!into) return items;
+  const frame = findFrame(items, into);
+  return frame?.branches[frame.branches.length - 1]?.items ?? items;
+}
+
+function findFrame(items: SeqItem[], key: string): SeqFrame | undefined {
+  for (const item of items) {
+    if (!("kind" in item)) continue;
+    if (item.key === key) return item;
+    for (const b of item.branches) {
+      const hit = findFrame(b.items, key);
+      if (hit) return hit;
+    }
+  }
+  return undefined;
+}
+
+function findItem(items: SeqItem[], key: string): SeqItem | undefined {
+  for (const item of items) {
+    if (item.key === key) return item;
+    if ("kind" in item) {
+      for (const b of item.branches) {
+        const hit = findItem(b.items, key);
+        if (hit) return hit;
+      }
+    }
+  }
+  return undefined;
+}
+
+function removeItem(items: SeqItem[], key: string): SeqItem[] {
+  return items.flatMap((item): SeqItem[] => {
+    if (item.key === key) return [];
+    if ("kind" in item) {
+      const frame: SeqFrame = { ...item, branches: item.branches.map((b) => ({ ...b, items: removeItem(b.items, key) })) };
+      return [frame];
+    }
+    return [item];
+  });
 }
 
 // ---------------------------------------------------------------- class
@@ -623,12 +743,14 @@ export function docStats(doc: MeDoc): DocStats {
   switch (m.kind) {
     case "flowchart":
       return { nodes: m.nodes.length, edges: m.edges.length, extra: m.extras.length };
-    case "sequence":
+    case "sequence": {
+      const all = allItems(m.items);
       return {
         nodes: m.participants.length,
-        edges: m.items.filter((i) => "arrow" in i).length,
-        extra: m.items.filter((i) => "line" in i).length,
+        edges: all.filter((i) => "arrow" in i).length,
+        extra: all.filter((i) => "line" in i).length,
       };
+    }
     case "class":
       return { nodes: m.entities.length, edges: m.rels.length, extra: m.extras.length };
     case "state":

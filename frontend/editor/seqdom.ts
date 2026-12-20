@@ -7,6 +7,7 @@
 // live shifts never compound.
 
 import type { MeDoc } from "../engine/types";
+import { allItems } from "../engine/ops";
 
 interface MessageFacts {
   from: string;
@@ -63,7 +64,8 @@ export function collectSequenceFacts(doc: MeDoc, svg: SVGSVGElement): SequenceFa
     groups.set(ast, list);
   }
   const noteGroups = [...svg.querySelectorAll("g.notes > g")];
-  for (const item of doc.model.items) {
+  // document order, frames' contents included (pre-order = render order)
+  for (const item of allItems(doc.model.items)) {
     if ("arrow" in item) {
       const g = groups.get(`m:${item.from}>${item.to}`)?.shift() ?? null;
       const line = (g?.querySelector("line") as SVGLineElement | null) ?? null;

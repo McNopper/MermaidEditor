@@ -5,7 +5,16 @@
 // drags. Mermaid positions markers and labels with absolute coordinates,
 // so a route moves them by transform relative to their collected bases.
 
-import { routeEdge, shiftPathD, type Box, type Pt, type RouteEnd } from "../engine";
+import {
+  polylineMid,
+  polylinePath,
+  routeEdge,
+  shiftPathD,
+  type Box,
+  type DetourRoute,
+  type Pt,
+  type RouteEnd,
+} from "../engine";
 
 export interface MarkerGeom {
   el: Element;
@@ -23,7 +32,10 @@ export interface EdgeFacts {
   from: string | null;
   to: string | null;
   selfLoop: boolean;
-  pathEl: SVGPathElement;
+  /** The drawn route. A sequence message is a `<line>` (no `d`): it is
+   *  selectable, but its geometry belongs to the sequence shift logic -
+   *  the router only handles paths. */
+  pathEl: SVGPathElement | SVGLineElement;
   /** The untouched auto-layout path. */
   baseD: string;
   baseStart: RouteEnd;
@@ -36,6 +48,9 @@ export interface EdgeFacts {
   lane: number;
   /** True once a route/shift was applied (so labels/markers reset right). */
   touched: boolean;
+  /** True when, at render, another node sits on the straight route (the
+   *  layout detoured it): a live drag of that node re-evaluates the edge. */
+  avoided: boolean;
 }
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -62,12 +77,12 @@ export function collectEdgeFacts(
   svg: SVGSVGElement,
   key: string,
   container: Element | null,
-  pathEl: SVGPathElement,
+  pathEl: SVGPathElement | SVGLineElement,
   labelEl: SVGGElement | null,
   from: string | null,
   to: string | null,
 ): EdgeFacts {
-  const baseD = pathEl.getAttribute("d") ?? "";
+  const baseD = pathEl.getAttribute("d") ?? lineD(pathEl);
   // Sample the original arrival directions from the rendered path.
   const ends = pathEnds(pathEl, svg);
   const markers: MarkerGeom[] = [];
@@ -95,12 +110,13 @@ export function collectEdgeFacts(
     labelCenter: labelEl ? rectCenter(rootRect(labelEl, svg)) : null,
     lane: 0,
     touched: false,
+    avoided: false,
   };
 }
 
-/** Start/end anchors and arrival directions of a path element, in root
- *  user units (sampled from the current geometry). */
-function pathEnds(pathEl: SVGPathElement, svg: SVGSVGElement): { start: RouteEnd; end: RouteEnd } {
+/** Start/end anchors and arrival directions of a drawn route element (a
+ *  path or a line), in root user units (sampled from the current geometry). */
+function pathEnds(pathEl: SVGGeometryElement, svg: SVGSVGElement): { start: RouteEnd; end: RouteEnd } {
   const len = pathEl.getTotalLength();
   const toRoot = (p: DOMPoint): Pt => {
     const m = pathEl.getScreenCTM();
@@ -149,14 +165,20 @@ export interface RouteTarget {
   ghost?: SVGPathElement | null;
 }
 
-/** Apply a router route: path, ghost, markers (translate + rotate about
- *  their anchor) and label (moved to the curve midpoint). */
-export function applyRoute(edge: EdgeFacts, route: NonNullable<ReturnType<typeof routeEdge>>, target: RouteTarget): void {
-  edge.pathEl.setAttribute("d", route.d);
-  if (target.ghost) target.ghost.setAttribute("d", route.d);
+/** Place markers and label for a route between the given ends. */
+function placeEnds(
+  edge: EdgeFacts,
+  start: RouteEnd,
+  end: RouteEnd,
+  labelAt: Pt | null,
+  d: string,
+  target: RouteTarget,
+): void {
+  edge.pathEl.setAttribute("d", d);
+  if (target.ghost) target.ghost.setAttribute("d", d);
   for (const m of edge.markers) {
     const oldAnchor = m.anchor;
-    const newEnd = m.end === "start" ? route.start : route.end;
+    const newEnd = m.end === "start" ? start : end;
     const dx = newEnd.pt.x - oldAnchor.x;
     const dy = newEnd.pt.y - oldAnchor.y;
     const a0 = Math.atan2(m.dir.y, m.dir.x);
@@ -167,13 +189,34 @@ export function applyRoute(edge: EdgeFacts, route: NonNullable<ReturnType<typeof
       `translate(${dx} ${dy}) rotate(${deg} ${oldAnchor.x} ${oldAnchor.y})`,
     );
   }
-  if (edge.labelEl && edge.labelCenter) {
+  if (edge.labelEl && edge.labelCenter && labelAt) {
     edge.labelEl.setAttribute(
       "transform",
-      `translate(${route.mid.x - edge.labelCenter.x} ${route.mid.y - edge.labelCenter.y})`,
+      `translate(${labelAt.x - edge.labelCenter.x} ${labelAt.y - edge.labelCenter.y})`,
     );
   }
   edge.touched = true;
+}
+
+/** Apply a router route: path, ghost, markers (translate + rotate about
+ *  their anchor) and label (moved to the curve midpoint). */
+export function applyRoute(edge: EdgeFacts, route: NonNullable<ReturnType<typeof routeEdge>>, target: RouteTarget): void {
+  placeEnds(edge, route.start, route.end, route.mid, route.d, target);
+}
+
+/** Apply an avoidance detour (orthogonal polyline around obstacles). */
+export function applyDetour(edge: EdgeFacts, detour: DetourRoute, target: RouteTarget): void {
+  const first = detour.points[0] ?? detour.points[detour.points.length - 1];
+  const last = detour.points[detour.points.length - 1] ?? first;
+  if (!first || !last) return;
+  placeEnds(
+    edge,
+    { pt: first, dir: detour.startDir },
+    { pt: last, dir: detour.endDir },
+    polylineMid(detour.points).mid,
+    polylinePath(detour.points),
+    target,
+  );
 }
 
 /** Shift an edge's anchors (self-loops, fixed ends): path via path surgery,
@@ -202,4 +245,15 @@ export function makeGhost(): SVGPathElement {
   ghost.setAttribute("fill", "none");
   ghost.setAttribute("stroke", "transparent");
   return ghost;
+}
+
+/** Path data for an element without `d`: a `<line>` becomes `M x1 y1 L x2 y2`
+ *  (sequence messages are lines), anything else an empty path. */
+export function lineD(el: SVGPathElement | SVGLineElement): string {
+  if (!(el instanceof SVGLineElement)) return "";
+  const x1 = Number(el.getAttribute("x1") ?? 0);
+  const y1 = Number(el.getAttribute("y1") ?? 0);
+  const x2 = Number(el.getAttribute("x2") ?? 0);
+  const y2 = Number(el.getAttribute("y2") ?? 0);
+  return `M${x1} ${y1}L${x2} ${y2}`;
 }

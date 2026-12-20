@@ -148,6 +148,13 @@ export async function loadSettings(): Promise<AppSettings> {
         text: parsed.panels?.text !== false,
       },
       snap: parsed.snap === true,
+      paneWidths:
+        parsed.paneWidths && typeof parsed.paneWidths === "object"
+          ? {
+              text: typeof parsed.paneWidths.text === "number" ? parsed.paneWidths.text : undefined,
+              canvas: typeof parsed.paneWidths.canvas === "number" ? parsed.paneWidths.canvas : undefined,
+            }
+          : undefined,
     };
   } catch {
     return { skin: "system", paneRatio: 0.6, recents: [], panels: { visual: true, output: true, text: true }, snap: false };

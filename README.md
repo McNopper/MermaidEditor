@@ -26,7 +26,8 @@ Flowchart, sequence, class, state, ER, mindmap and pie diagrams have a
 structured model behind the canvas:
 
 - **Add** nodes/elements from a palette (shapes for flowcharts, participants
-  for sequence, entities for ER, …) — every shape under its **mermaid v13
+  and frames — Loop, Alt, Par, Opt, Break, Critical, Rect — for sequence,
+  entities for ER, …) — every shape under its **mermaid v13
   name** (Rectangle, Rounded Rectangle, Framed Rectangle, Lean Right …,
   plus all named shapes such as Document, Notched Rectangle or Lightning
   Bolt), one name per line; the palette collapses when you need the width
@@ -37,9 +38,10 @@ structured model behind the canvas:
   participants (horizontal). The element follows the pointer live and
   **connected arrows follow the drag**: edges to moved elements are
   re-routed (border anchors, mermaid-style curves, lane offsets for
-  parallel edges), arrowheads and cardinality markers rotate with their
-  anchor, edge labels ride along, sequence lifelines take their messages
-  and notes with them. Positions persist in the file — flowchart as
+  parallel edges, **detours around nodes that get in the way** — and back
+  again when the way is clear), arrowheads and cardinality markers rotate
+  with their anchor, edge labels ride along, sequence lifelines take their
+  messages and notes with them. Positions persist in the file — flowchart as
   **official mermaid v13 pin syntax** (`A@{ x: 40, y: 120 }`), every other
   family as plain mermaid comment lines (`%% me-pin Dog@{ x: 300, y: 40 }`)
   that mermaid ignores and other tools just see as comments. Flowchart
@@ -55,10 +57,15 @@ structured model behind the canvas:
   (Diagram menu), **snap to grid** (View menu) and a **unified undo**:
   typing and visual edits interleave on one history, Ctrl+Z / Ctrl+Y
   everywhere.
+- **Select and edit everything on the canvas**: in sequence diagrams,
+  messages and notes are clickable (parallel messages map one-to-one) and
+  frames (loop/alt/…) select on their label box — edit the condition, add
+  messages or notes into a frame, delete a frame with its contents
 - **Rename** by double-click; **delete** with the Del key (deleting a node
   removes its edges)
-- A properties panel edits labels, shapes, arrowheads, cardinalities,
-  members/attributes
+- A properties panel edits labels, shapes, arrowheads (the whole **mermaid
+  v13 arrow table** with its own names, activation shortcuts and central
+  connections), cardinalities, members/attributes
 - **Help → About** shows the app info, the bundled engine versions and
   every third-party dependency with its license (MIT for the editor
   itself)
@@ -183,13 +190,16 @@ source mapping rides mermaid 13's `data-ast` attributes.
 
 ## Status
 
-v0.1.5 - the project is 0.x software. Drag works in every visual family
-with re-routed edges, following arrowheads and labels, and subgraphs that
-follow or travel with their members; an Auto layout button, multi-selection
-with align/distribute, grid snap and a unified undo history round off the
-editing flow; every element of every mermaid 13 diagram is exercised by the
-fixture corpus and gated for coverage and render parity. Open on the
-roadmap: edge avoidance between re-routed edges and label-collision
+v0.1.6 - the project is 0.x software. Drag works in every visual family
+with re-routed edges that detour around nodes in their way, following
+arrowheads and labels, and subgraphs that follow or travel with their
+members; sequence frames (loop/alt/par/opt/break/critical/rect) are
+structured, editable elements, and every arrow of mermaid v13's table -
+activation shortcuts and central connections included - round-trips
+losslessly; an Auto layout button, multi-selection with align/distribute,
+grid snap and a unified undo history round off the editing flow; every
+element of every mermaid 13 diagram is exercised by the fixture corpus and
+gated for coverage and render parity. Open on the roadmap: label-collision
 refinement inside mermaid's layout engine, and group-relative pin semantics.
 
 ## License

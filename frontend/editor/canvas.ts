@@ -5,13 +5,26 @@
 // select, drag (with live edge re-routing), connect, inline rename, delete.
 
 import mermaid from "mermaid";
-import { routeEdge, shiftBox, unionBox, type Box } from "../engine/routing";
+import {
+  borderAnchor,
+  boxCenter,
+  detourRoute,
+  routeEdge,
+  segmentHitsBox,
+  shiftBox,
+  unionBox,
+  type Box,
+  type DetourRoute,
+} from "../engine/routing";
+import { allItems } from "../engine/ops";
 import { mapEntities } from "./adapters";
 import {
+  applyDetour,
   applyRoute,
   applyShift,
   assignLanes,
   collectEdgeFacts,
+  lineD,
   makeGhost,
   rootRect,
   type EdgeFacts,
@@ -325,6 +338,7 @@ export class Canvas {
     const nodes = new Map<string, NodeGeom>();
     const edges = new Map<string, EdgeFacts>();
     this.groupMap = mapping.groups;
+    this.frameBoxes = mapping.frameBoxes;
     this.seqFacts = doc.model.kind === "sequence" ? collectSequenceFacts(doc, svg) : null;
 
     for (const [key, el] of mapping.nodes) {
@@ -384,7 +398,13 @@ export class Canvas {
     }
 
     for (const [key, entry] of mapping.edges) {
-      if (!entry.path || !(entry.path instanceof SVGPathElement)) continue;
+      // A sequence message (<line>) is selectable; everything else is a path.
+      if (
+        !entry.path ||
+        !(entry.path instanceof SVGPathElement || entry.path instanceof SVGLineElement)
+      ) {
+        continue;
+      }
       const ends = modelEdges.get(key) ?? { from: null, to: null };
       const container =
         entry.path.closest("g.edge, g.transition, g.relationshipLine") ??
@@ -430,8 +450,43 @@ export class Canvas {
       const off = liveOff(id);
       return { x: n.bbox.x + off.x, y: n.bbox.y + off.y, w: n.bbox.w, h: n.bbox.h };
     };
+    // A node dragged live also acts on edges it does not touch: dragged
+    // into an edge's way it pushes the edge around; dragged away it
+    // releases a detour that existed because of it.
+    const liveBoxes: Box[] = [];
+    if (live) {
+      for (const key of live.keys) {
+        const lb = boxOf(key);
+        if (lb) liveBoxes.push(lb);
+      }
+    }
+    // Avoidance: every other node's (live) box is an obstacle for the
+    // straight route between the edge's end boxes.
+    const detourFor = (e: EdgeFacts): DetourRoute | null => {
+      const a = boxOf(e.from);
+      const b = boxOf(e.to);
+      if (!a || !b) return null;
+      const obstacles: Box[] = [];
+      for (const key of geom.nodes.keys()) {
+        if (key === e.from || key === e.to) continue;
+        const ob = boxOf(key);
+        if (ob) obstacles.push(ob);
+      }
+      return detourRoute(a, b, obstacles, { lane: e.lane });
+    };
+    const inTheWay = (e: EdgeFacts): boolean => {
+      if (liveBoxes.length === 0) return false;
+      const a = boxOf(e.from);
+      const b = boxOf(e.to);
+      if (!a || !b) return e.touched;
+      const sa = borderAnchor(boxCenter(b), a);
+      const sb = borderAnchor(boxCenter(a), b);
+      return e.touched || e.avoided || liveBoxes.some((lb) => segmentHitsBox(sa, sb, lb, 8));
+    };
     for (const e of geom.edges.values()) {
-      if (!displaced(e.from) && !displaced(e.to)) continue;
+      // sequence messages (<line>) are shifted by the sequence logic
+      if (!(e.pathEl instanceof SVGPathElement)) continue;
+      if (!displaced(e.from) && !displaced(e.to) && !inTheWay(e)) continue;
       const ghost = this.edgeGhosts.get(e.key) ?? null;
       if (e.selfLoop && e.from) {
         const n = geom.nodes.get(e.from);
@@ -445,7 +500,20 @@ export class Canvas {
       const route = routeEdge(boxOf(e.from) ?? e.baseStart.pt, boxOf(e.to) ?? e.baseEnd.pt, {
         lane: e.lane,
       });
-      if (route) applyRoute(e, route, { ghost });
+      if (!route) continue;
+      // When another node sits on the straight route, detour around it
+      // (orthogonal, over/under or around) instead of crossing it.
+      const detour = detourFor(e);
+      if (detour) applyDetour(e, detour, { ghost });
+      else applyRoute(e, route, { ghost });
+    }
+    if (!live) {
+      // Remember which untouched edges the layout had to detour, so a
+      // live drag of the blocking node re-evaluates them.
+      for (const e of geom.edges.values()) {
+        if (e.touched || e.selfLoop || !(e.pathEl instanceof SVGPathElement)) continue;
+        e.avoided = detourFor(e) !== null;
+      }
     }
   }
 
@@ -588,7 +656,13 @@ export class Canvas {
     for (const key of this.geom_groups()) {
       const el = this.geom_groups_get(key);
       if (!el) continue;
-      // The cluster's drawn rect is the hit box (root user units).
+      // A sequence frame's hit area is its label box; a subgraph's is its
+      // drawn rect (root user units).
+      const frameBox = this.frameBoxes.get(key);
+      if (frameBox) {
+        addHit("group", key, frameBox);
+        continue;
+      }
       const rect = el.querySelector(":scope > rect");
       if (!(rect instanceof SVGRectElement)) continue;
       const box = rootRect(rect, svg);
@@ -605,18 +679,38 @@ export class Canvas {
     // no ghost.
     const selectable = this.doc?.model.kind !== "mindmap";
     for (const edge of this.geom.edges.values()) {
+      // A sequence message is a <line> (no `d` to clone): give its ghost
+      // the line's geometry...
       const ghost = makeGhost();
-      ghost.setAttribute("d", edge.pathEl.getAttribute("d") ?? "");
+      ghost.setAttribute("d", edge.pathEl.getAttribute("d") ?? lineD(edge.pathEl));
       ghost.setAttribute("stroke-width", String(HIT_STROKE));
       ghost.setAttribute("class", "me-hit");
       ghost.style.pointerEvents = "stroke";
       edge.pathEl.parentNode?.appendChild(ghost);
       this.edgeGhosts.set(edge.key, ghost);
-      if (selectable) this.hitInfo.set(ghost, { kind: "edge", key: edge.key });
+      if (!selectable) continue;
+      this.hitInfo.set(ghost, { kind: "edge", key: edge.key });
+      // ... and a band over the line and its text as the easy target (a
+      // one-pixel line alone is hard to click).
+      if (!(edge.pathEl instanceof SVGPathElement)) {
+        const band = this.messageBand(edge);
+        if (band) addHit("edge", edge.key, band);
+      }
     }
   }
 
+  /** Box (root user units) around a sequence message's line and text. */
+  private messageBand(edge: EdgeFacts): Box | null {
+    const svg = this.geom?.svg;
+    if (!svg) return null;
+    const box = rootRect(edge.pathEl, svg);
+    const text = edge.pathEl.parentElement?.querySelector("text.messageText") ?? null;
+    return text ? unionBox(box, rootRect(text, svg)) : box;
+  }
+
   private groupMap: Map<string, SVGGElement> | null = null;
+  /** Sequence frames' label boxes (root user units) by frame key. */
+  private frameBoxes: Map<string, { x: number; y: number; w: number; h: number }> = new Map();
   private userW = 800;
   private userH = 600;
 
@@ -773,11 +867,19 @@ export class Canvas {
         } catch {
           box = null;
         }
+      } else if (edge) {
+        // a sequence message outlines its band (line + text)
+        box = this.messageBand(edge);
       }
     } else if (!box && sel.kind === "group") {
       const el = this.groupMap?.get(sel.key);
-      const r = el?.querySelector(":scope > rect");
-      if (el && r instanceof SVGRectElement) box = rootRect(r, this.geom.svg);
+      // A sequence frame outlines as a whole (its label box is only the
+      // hit area); a subgraph outlines its drawn rect.
+      if (el && this.frameBoxes.has(sel.key)) box = rootRect(el, this.geom.svg);
+      else {
+        const r = el?.querySelector(":scope > rect");
+        if (el && r instanceof SVGRectElement) box = rootRect(r, this.geom.svg);
+      }
     }
     if (!box) return;
     this.addSelRect(box);
@@ -1281,7 +1383,7 @@ export class Canvas {
       return m.edges.find((e) => e.id === key)?.label ?? "";
     }
     if (m.kind === "sequence") {
-      const item = m.items.find((i) => i.key === key);
+      const item = allItems(m.items).find((i) => i.key === key);
       if (item && "arrow" in item) return item.label;
     }
     return null;

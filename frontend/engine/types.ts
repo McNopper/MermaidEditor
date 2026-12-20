@@ -142,14 +142,29 @@ export interface SeqParticipant {
   srcLine: number;
 }
 
+/**
+ * Every sequence arrow mermaid v13 accepts, by engine kind. Names follow
+ * the docs' arrow table (solid/dotted line, head, direction).
+ */
 export type SeqArrow =
-  | "solid"
-  | "dashed"
-  | "cross"
-  | "open"
-  | "async"
-  | "asyncDashed"
-  | "bidi";
+  | "solidLine" // ->
+  | "dashedLine" // -->
+  | "solid" // ->>
+  | "dashed" // -->>
+  | "bidi" // <<->>
+  | "dashedBidi" // <<-->>
+  | "cross" // -x
+  | "dashedCross" // --x
+  | "async" // -)
+  | "asyncDashed" // --)
+  | "solidHalfBottom" // -|/
+  | "dashedHalfBottom" // --|/
+  | "solidRevHalfTop" // /|-
+  | "dashedRevHalfTop" // /|--
+  | "solidStickBottom" // -//
+  | "dashedStickBottom" // --//
+  | "solidRevStickTop" // //-
+  | "dashedRevStickTop"; // //--
 
 export interface SeqMessage {
   key: string;
@@ -157,6 +172,13 @@ export interface SeqMessage {
   to: string;
   label: string;
   arrow: SeqArrow;
+  /** Activation shortcut written right after the arrow: `->>+B` activates
+   *  the target, `-->>-A` deactivates the source. */
+  act?: "+" | "-";
+  /** Central-connection marker `()` before the arrow (`A()->>B`). */
+  centralFrom?: boolean;
+  /** Central-connection marker `()` after the arrow (`A->>()B`). */
+  centralTo?: boolean;
   srcLine: number;
 }
 
@@ -174,11 +196,32 @@ export interface SeqRaw {
   line: string;
 }
 
+/** The frame kinds of mermaid v13: `loop`, `alt`/`else`, `par`/`and`,
+ *  `opt`, `break`, `critical`/`option`, and the colored `rect rgb(...)`. */
+export type SeqFrameKind = "loop" | "alt" | "par" | "opt" | "break" | "critical" | "rect";
+
+/** One branch of a frame: the first branch carries the frame's condition,
+ *  the others the `else` / `and` / `option` text (null when none). */
+export interface SeqBranch {
+  label: string | null;
+  items: SeqItem[];
+}
+
+/** A frame (`loop ... end`) with its nested items; frames nest. */
+export interface SeqFrame {
+  key: string;
+  kind: SeqFrameKind;
+  branches: SeqBranch[];
+  srcLine: number;
+}
+
+export type SeqItem = SeqMessage | SeqNote | SeqRaw | SeqFrame;
+
 export interface SequenceModel {
   kind: "sequence";
   autonumber: boolean;
   participants: SeqParticipant[];
-  items: (SeqMessage | SeqNote | SeqRaw)[];
+  items: SeqItem[];
 }
 
 // ---------------------------------------------------------------- class
@@ -415,6 +458,10 @@ export type MeOp =
   | { op: "setEdgeStyle"; key: string; head?: FcHead; line?: FcLine }
   | { op: "setShape"; key: string; shape: FcShape }
   | { op: "setArrow"; key: string; arrow: SeqArrow }
+  /** Sequence message activation shortcut (null: none). */
+  | { op: "setActivation"; key: string; act: "+" | "-" | null }
+  /** Sequence message central-connection markers before / after the arrow. */
+  | { op: "setCentral"; key: string; from: boolean; to: boolean }
   | { op: "setRelKind"; key: string; kind: string }
   | {
       op: "setCards";
@@ -433,8 +480,20 @@ export type MeOp =
       to: string;
       label?: string;
       arrow?: SeqArrow;
+      /** Frame key: the message goes into the frame's last branch. */
+      into?: string;
     }
-  | { op: "addNote"; anchor: "left" | "right" | "over"; of: string[]; text: string }
+  | {
+      op: "addNote";
+      anchor: "left" | "right" | "over";
+      of: string[];
+      text: string;
+      /** Frame key: the note goes into the frame's last branch. */
+      into?: string;
+    }
+  /** A sequence frame (loop / alt / par / opt / break / critical / rect);
+   *  alt, par and critical get both branches. */
+  | { op: "addFrame"; kind: SeqFrameKind; label?: string }
   | { op: "setAutonumber"; on: boolean }
   | { op: "addClass"; label?: string }
   | { op: "addState"; label?: string }

@@ -1117,6 +1117,45 @@ if (phase === "dragtest") {
     JSON.stringify(viaLayout),
   );
 
+  // AC-23: edge avoidance. With B sitting between A and C, the A -> C edge
+  // detours over B (layout); dragging B away releases it live, dragging B
+  // back into the way detours it again live.
+  await evalJs(
+    `window.__meSync.loadText(${JSON.stringify(
+      "flowchart TD\n    A[Left] --> B[Middle]\n    B --> C[Right]\n    A --> C\n    A@{ x: 40, y: 300 }\n    C@{ x: 460, y: 300 }\n    B@{ x: 250, y: 300 }\n",
+    )}); "loaded"`,
+  );
+  await settle();
+  await sleep(400);
+  await clickElement("#tb-fit");
+  await settle();
+  await sleep(300);
+  const acDetoured = () =>
+    evalJs(`(() => {
+      const g = window.__meCanvas.geom;
+      const e = [...g.edges.values()].find((x) => x.from === "A" && x.to === "C");
+      if (!e) return null;
+      // Sample the path in svg user units (the layout's detour uses arcs,
+      // the live one quadratics - geometry is the honest oracle).
+      const m = e.pathEl.getScreenCTM();
+      const inv = g.svg.getScreenCTM().inverse();
+      const len = e.pathEl.getTotalLength();
+      let minY = Infinity;
+      for (let i = 0; i <= 24; i++) {
+        const p = e.pathEl.getPointAtLength((len * i) / 24);
+        const q = new DOMPoint(p.x, p.y).matrixTransform(m).matrixTransform(inv);
+        minY = Math.min(minY, q.y);
+      }
+      return minY < g.nodes.get("B").bbox.y - 2;
+    })()`);
+  assert((await acDetoured()) === true, "AC-23 the layout detours A -> C over B");
+  const dAway = await dragNode("B", 0, 170, { steps: 10, atStep: 10, probe: acDetoured });
+  assert(dAway === false, "AC-23 dragging B away releases the detour live", String(dAway));
+  await screenshot("32-avoid-released.png");
+  const dBack = await dragNode("B", 0, -170, { steps: 10, atStep: 10, probe: acDetoured });
+  assert(dBack === true, "AC-23 dragging B back into the way detours live", String(dBack));
+  await screenshot("33-avoid-live.png");
+
   // AC-1 + AC-2: unpinned first drag — node moves live, edge follows live,
   // commit writes exactly one pin line, edge stays anchored.
   assert(await newDiagramViaMenu("Flowchart"), "new flowchart via menu");
@@ -1900,6 +1939,26 @@ if (phase === "edittest") {
   await sleep(300);
   assert(!(await textOf()).includes("A[Started]"), "H2: Ctrl+Z in the text pane undoes through the app history");
 
+  // H3: undo keeps the caret where it was instead of jumping to the end.
+  await evalJs("window.__meSync.redo(); 'r'");
+  await settle();
+  await sleep(300);
+  const caretBefore = await evalJs("(() => { const ta = document.getElementById('me-text'); ta.focus(); ta.setSelectionRange(12, 12); return ta.selectionStart; })()");
+  assert(caretBefore === 12, "H3: caret placed", String(caretBefore));
+  await evalJs(`(() => {
+    const ta = document.getElementById("me-text");
+    ta.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+    return "sent";
+  })()`);
+  await settle();
+  await sleep(300);
+  const caretAfter = await evalJs("(() => { const ta = document.getElementById('me-text'); return { start: ta.selectionStart, len: ta.value.length }; })()");
+  assert(
+    caretAfter.start === 12 && 12 !== caretAfter.len,
+    "H3: undo keeps the caret position (no jump to the end)",
+    JSON.stringify(caretAfter),
+  );
+
   // M1: select all, align top, distribute horizontally.
   assert(await newDiagramViaMenu("Flowchart"), "fresh flowchart");
   await clickElement("#tb-fit");
@@ -2140,5 +2199,328 @@ if (phase === "edittest") {
   process.exit(0);
 }
 
+if (phase === "paneset" || phase === "panecheck") {
+  // Splitter widths persist across launches: `paneset` drags the text
+  // splitter and stores the width; `panecheck` runs in a fresh app and
+  // verifies it, then restores the default.
+  const store = join(outDir, "pane-width.txt");
+  const textWidth = () =>
+    evalJs("Math.round(document.getElementById('me-text-pane').getBoundingClientRect().width)");
+  const dragSplitter = async (dx) => {
+    const pos = await centerOf("#me-split-a");
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", x: pos.x, y: pos.y, button: "left", clickCount: 1 });
+    for (let i = 1; i <= 8; i++) {
+      await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: pos.x + (dx * i) / 8, y: pos.y, button: "left" });
+      await sleep(14);
+    }
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: pos.x + dx, y: pos.y, button: "left", clickCount: 1 });
+    await sleep(500);
+  };
+  let booted = false;
+  for (let i = 0; i < 40; i++) {
+    booted = await evalJs("!!document.querySelector('#me-canvas svg') && document.readyState === 'complete'");
+    if (booted) break;
+    await sleep(250);
+  }
+  assert(booted, "boot: canvas rendered");
+  if (phase === "paneset") {
+    const before = await textWidth();
+    await dragSplitter(140);
+    const after = await textWidth();
+    assert(after > before + 100, "pane width follows the splitter drag", `${before} -> ${after}`);
+    writeFileSync(store, String(after));
+    console.log(`PANESET ${before} -> ${after}`);
+  } else {
+    const expected = Number(readFileSync(store, "utf8").trim());
+    const half = await evalJs("Math.round(window.innerWidth / 2)");
+    // a restored pane never takes more than half the window
+    const target = Math.min(expected, half);
+    const now = await textWidth();
+    assert(Math.abs(now - target) <= 2, "pane width restored on the next launch", `${expected} -> target ${target}, got ${now}`);
+    // restore the default width for the other phases
+    await dragSplitter(-140);
+    console.log(`PANECHECK restored ${now} (expected ${expected})`);
+  }
+  console.log(phase.toUpperCase() + " DONE");
+  process.exit(0);
+}
+
+if (phase === "frametest") {
+  // Sequence frames (alt/loop/par/opt/break/critical/rect) are editable
+  // elements: selectable by their label box, condition editable, grown from
+  // the panel, deleted with their contents, added from the palette. Messages
+  // - parallel ones inside frames included - map one-to-one to their hit
+  // band (line + text), so the right one is selected and edited.
+  let booted = false;
+  for (let i = 0; i < 40; i++) {
+    booted = await evalJs(
+      "!!document.querySelector('#me-canvas svg') && document.readyState === 'complete'",
+    );
+    if (booted) break;
+    await sleep(250);
+  }
+  assert(booted, "boot: canvas rendered");
+  // The user's way in: the text typed into the text pane (the real input
+  // path: debounce -> onChange -> render -> status -> toolbar/palette).
+  const typeText = async (text) => {
+    await evalJs(`(() => {
+      const ta = document.getElementById("me-text");
+      ta.focus();
+      ta.value = ${JSON.stringify(text)};
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+      window.__meSync.textPane.flush();
+      return "typed";
+    })()`);
+    await settle();
+    await sleep(600);
+    await clickElement("#tb-fit");
+    await settle();
+    await sleep(300);
+  };
+  const clean = () => evalJs("document.getElementById('me-canvas-error').hidden");
+  const selection = () =>
+    evalJs(
+      "window.__meCanvas.selection ? window.__meCanvas.selection.kind + ':' + window.__meCanvas.selection.key : null",
+    );
+  // Every sequence item of the live document, frames' contents included.
+  const ALL_ITEMS = `window.__meSync.doc.model.items.flatMap(function walk(i) {
+    return i && typeof i === "object" && "branches" in i ? [i].concat(i.branches.flatMap((b) => b.items.flatMap(walk))) : [i];
+  })`;
+  const keyOfFrame = (kind) => evalJs(`(${ALL_ITEMS}).find((i) => i.kind === ${JSON.stringify(kind)}).key`);
+  const keyOfMessage = (label) =>
+    evalJs(`(${ALL_ITEMS}).find((i) => "arrow" in i && i.label === ${JSON.stringify(label)}).key`);
+  /** Center of the hit element registered for a kind/key (a real pointer
+   *  target: the caller clicks there). */
+  /** Center of the hit element registered for a kind/key (a real pointer
+   *  target: the caller clicks there). With several targets for the same
+   *  entity (a message's line ghost and its text band) the largest wins. */
+  const hitCenter = (kind, key) =>
+    evalJs(`(() => {
+      const entries = [...window.__meCanvas.hitInfo.entries()].filter(([, i]) => i.kind === ${JSON.stringify(kind)} && i.key === ${JSON.stringify(key)});
+      if (entries.length === 0) {
+        return {
+          missing: true,
+          key: ${JSON.stringify(key)},
+          hits: [...window.__meCanvas.hitInfo.values()].map((i) => i.kind + ":" + i.key),
+          edges: [...window.__meCanvas.geom.edges.keys()],
+          domMsgs: [...document.querySelectorAll("#me-canvas svg [data-ast^='m:']")]
+            .slice(0, 8)
+            .map((e) => e.tagName + "." + e.getAttribute("class") + "@" + e.getAttribute("data-ast")),
+        };
+      }
+      const areas = entries.map(([el]) => {
+        if (el.scrollIntoView) el.scrollIntoView({ block: "nearest", inline: "nearest" });
+        const r = el.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height, area: r.width * r.height };
+      });
+      return areas.sort((a, b) => b.area - a.area)[0];
+    })()`);
+  const clickHit = async (kind, key) => {
+    const pos = await hitCenter(kind, key);
+    if (!pos || pos.missing) return false;
+    await clickAt(pos.x, pos.y);
+    await settle();
+    await sleep(250);
+    return true;
+  };
+  const panelValue = (id) => evalJs(`(() => { const e = document.getElementById(${JSON.stringify(id)}); return e ? e.value : null; })()`);
+  const panelHeading = () => evalJs("(document.querySelector('#me-props h3') ?? {}).textContent ?? null");
+  const panelClick = async (id) => {
+    await clickElement(`#${id}`);
+    await settle();
+    await sleep(300);
+  };
+  const setField = async (id, value) => {
+    await evalJs(`(() => {
+      const e = document.getElementById(${JSON.stringify(id)});
+      e.value = ${JSON.stringify(value)};
+      e.dispatchEvent(new Event("change", { bubbles: true }));
+      return "set";
+    })()`);
+    await settle();
+    await sleep(400);
+  };
+
+  const doc = [
+    "sequenceDiagram",
+    "    participant A",
+    "    participant B",
+    "    alt yes",
+    "        A->>B: one",
+    "        A->>B: two",
+    "    else no",
+    "        B-->>A: three",
+    "    end",
+    "    loop again",
+    "        A->>B: four",
+    "    end",
+    "",
+  ].join("\n");
+  // New -> Sequence Diagram through the menu: that is what refreshes the
+  // palette for the family (a bare document load does not).
+  assert(await newDiagramViaMenu("Sequence Diagram"), "new sequence diagram via menu");
+  await sleep(400);
+  await typeText(doc);
+  assert(await clean(), "F0: a framed sequence renders");
+
+  // F1: the palette offers the frames under mermaid's own keywords.
+  const pal = await evalJs(`(() => {
+    const cats = [...document.querySelectorAll("#me-palette .pal-cat")];
+    const frames = cats.find((c) => (c.querySelectorAll("span")[1]?.textContent ?? "").trim() === "Frames");
+    const body = frames ? frames.nextElementSibling : null;
+    const chips = body ? [...body.querySelectorAll(".pal-chip")] : [];
+    const tall = chips.filter((c) => {
+      const l = c.querySelector(".pal-label");
+      const fs = parseFloat(getComputedStyle(l).fontSize);
+      return l.getBoundingClientRect().height > fs * 2;
+    }).length;
+    const clipped = chips.filter((c) => {
+      const l = c.querySelector(".pal-label");
+      return l.scrollWidth > l.clientWidth + 1;
+    }).length;
+    return {
+      hidden: document.getElementById("me-palette").hidden,
+      head: document.querySelector("#me-palette .pal-head")?.textContent ?? null,
+      cats: cats.map((c) => (c.querySelectorAll("span")[1]?.textContent ?? "").trim()),
+      labels: chips.map((c) => (c.querySelector(".pal-label")?.textContent ?? "").trim()),
+      tall,
+      clipped,
+    };
+  })()`);
+  assert(
+    pal.labels.join(",") === "Loop,Alt,Par,Opt,Break,Critical,Rect",
+    "F1: palette offers every frame keyword",
+    JSON.stringify(pal),
+  );
+  assert(pal.tall === 0 && pal.clipped === 0, "F1: frame chips stay on one line, unclipped", JSON.stringify(pal));
+
+  // F2: a frame is selected by clicking its label box.
+  const altKey = await keyOfFrame("alt");
+  const loopKey = await keyOfFrame("loop");
+  assert(altKey !== loopKey, "F2: frames have their own keys", `${altKey} / ${loopKey}`);
+  assert((await clickHit("group", altKey)) === true, "F2: alt label box is a hit target");
+  assert((await selection()) === `group:${altKey}`, "F2: clicking the label box selects the frame", String(await selection()));
+  const heading = await panelHeading();
+  assert(heading === "Frame: Alt", "F2: the panel shows the frame", String(heading));
+  assert((await panelValue("p-label")) === "yes", "F2: the condition is the frame's label field", String(await panelValue("p-label")));
+  assert(
+    (await evalJs("document.getElementById('me-props').textContent")).includes("3 elements"),
+    "F2: the panel counts the frame's contents",
+  );
+  await screenshot("40-frame-selected.png");
+
+  // F3: editing the condition rewrites the opener line.
+  await setField("p-label", "maybe");
+  let text = await textOf();
+  assert(/\nalt maybe\n/.test(text) && !/\nalt yes\n/.test(text), "F3: the condition edit lands in the text", text);
+  assert(await clean(), "F3: still renders");
+
+  // F4: the frame grows from its panel - into its last branch.
+  await panelClick("p-addmsg");
+  await panelClick("p-addnote");
+  text = await textOf();
+  assert(
+    /else no\n {4}B -->> A : three\n {4}A ->> B : New message\n {4}Note over A : Note\nend/.test(text),
+    "F4: message and note land inside the frame's else branch",
+    text,
+  );
+  assert(await clean(), "F4: still renders");
+  assert((await selection()) === `group:${altKey}`, "F4: the frame stays selected while it grows");
+
+  // F5: parallel messages (A ->> B twice) are distinct targets.
+  for (const label of ["one", "two"]) {
+    const key = await keyOfMessage(label);
+    const pos = await hitCenter("edge", key);
+    assert(pos.missing !== true, `F5: message "${label}" (${key}) is mapped to a hit target`, JSON.stringify(pos));
+    assert(pos.h > 8, `F5: message "${label}" has a clickable band`, JSON.stringify(pos));
+    await clickAt(pos.x, pos.y);
+    await settle();
+    await sleep(250);
+    assert((await selection()) === `edge:${key}`, `F5: clicking "${label}" selects that message`, String(await selection()));
+    assert((await panelValue("p-label")) === label, `F5: the panel edits "${label}"`, String(await panelValue("p-label")));
+  }
+  // F6: the arrow is changed from the panel; the list is mermaid v13's own
+  // arrow table, verbatim and complete.
+  const EXPECTED_ARROWS = [
+    "Solid line without arrow",
+    "Dotted line without arrow",
+    "Solid line with arrowhead",
+    "Dotted line with arrowhead",
+    "Solid line with bidirectional arrowheads",
+    "Dotted line with bidirectional arrowheads",
+    "Solid line with a cross at the end",
+    "Dotted line with a cross at the end",
+    "Solid line with an open arrow at the end (async)",
+    "Dotted line with an open arrow at the end (async)",
+    "Solid line with bottom half arrowhead",
+    "Dotted line with bottom half arrowhead",
+    "Solid line with reverse top half arrowhead",
+    "Dotted line with reverse top half arrowhead",
+    "Solid line with bottom stick half arrowhead",
+    "Dotted line with bottom stick half arrowhead",
+    "Solid line with reverse top stick half arrowhead",
+    "Dotted line with reverse top stick half arrowhead",
+  ];
+  const arrowOptions = (
+    await evalJs("[...document.getElementById('p-arrow').options].map((o) => o.textContent)")
+  ).join("|");
+  assert(arrowOptions === EXPECTED_ARROWS.join("|"), "F6: the arrow list is mermaid v13's arrow table", arrowOptions);
+  await evalJs(`(() => {
+    const s = document.getElementById("p-arrow");
+    s.value = "dashedCross";
+    s.dispatchEvent(new Event("change", { bubbles: true }));
+    return "ok";
+  })()`);
+  await settle();
+  await sleep(400);
+  text = await textOf();
+  assert(text.includes("A --x B : two"), "F6: the arrow change writes the dotted cross", text);
+  assert(await clean(), "F6: the changed arrow renders");
+  await screenshot("41-frame-message-edited.png");
+
+  // F7: the text cursor's line selects the frame in the canvas.
+  const altLine = text.split("\n").findIndex((l) => l.trim() === "alt maybe") + 1;
+  await evalJs(`window.__meSync.selectFromTextLine(${altLine}); "ok"`);
+  await sleep(200);
+  assert((await selection()) === `group:${altKey}`, "F7: the opener line selects the frame", String(await selection()));
+
+  // F8: deleting a frame removes it with everything inside.
+  assert((await clickHit("group", loopKey)) === true, "F8: loop label box is a hit target");
+  assert((await panelHeading()) === "Frame: Loop", "F8: the loop frame is selected", String(await panelHeading()));
+  await panelClick("p-delete");
+  text = await textOf();
+  assert(!/loop again/.test(text) && !/ : four/.test(text), "F8: the loop frame is gone with its message", text);
+  assert(/\nalt maybe\n/.test(text) && / : three/.test(text), "F8: the other frame is untouched", text);
+  assert((await selection()) === null, "F8: nothing lingers selected", String(await selection()));
+  assert(await clean(), "F8: still renders");
+
+  // F9: a frame from the palette is added (and is selectable).
+  const chip = await evalJs(`(() => {
+    const cats = [...document.querySelectorAll("#me-palette .pal-cat")];
+    const frames = cats.find((c) => (c.querySelectorAll("span")[1]?.textContent ?? "").trim() === "Frames");
+    const chip = [...frames.nextElementSibling.querySelectorAll(".pal-chip")].find(
+      (c) => (c.querySelector(".pal-label")?.textContent ?? "").trim() === "Loop",
+    );
+    chip.scrollIntoView({ block: "nearest" });
+    const r = chip.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  })()`);
+  await clickAt(chip.x, chip.y);
+  await settle();
+  await sleep(500);
+  text = await textOf();
+  assert(/loop every time\nend$/.test(text.trimEnd()), "F9: the Loop chip adds a loop frame", text);
+  assert(await clean(), "F9: the added frame renders");
+  const newLoop = await keyOfFrame("loop");
+  assert((await clickHit("group", newLoop)) === true, "F9: the added frame is selectable");
+  assert((await panelHeading()) === "Frame: Loop", "F9: and shows in the panel", String(await panelHeading()));
+  await clickElement("#tb-fit");
+  await settle();
+  await sleep(300);
+  await screenshot("42-frame-added.png");
+
+  console.log("FRAMETEST DONE");
+  process.exit(0);
+}
 console.log(`unknown phase: ${phase}`);
 process.exit(5);

@@ -15,7 +15,22 @@ sequenceDiagram
     A->B: Open arrow
     activate A
     A<<-->>B: Bidirectional arrow
+    A<<->>B: Solid bidirectional arrow
+    A--xB: Dotted cross arrow
+    A-->B: Dotted line without arrow
     deactivate A
+    A-|/B: Half arrow bottom
+    B--|/A: Dotted half arrow bottom
+    B/|--A: Reverse half arrow top
+    A/|-B: Solid reverse half arrow top
+    A-//B: Stick half arrow bottom
+    B--//A: Dotted stick half arrow bottom
+    B//--A: Reverse stick half arrow top
+    A//-B: Solid reverse stick half arrow top
+    A->>+B: Activate
+    B-->>-A: Deactivate
+    A->>()B: Central at target
+    A()->>B: Central at source
     alt Condition
         A->>B: Alt branch
     else Otherwise

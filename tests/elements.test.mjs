@@ -15,6 +15,8 @@ import {
   DIAGRAM_TYPES,
   FC_SHAPE_INFO,
   NAMED_SHAPES,
+  allItems,
+  SEQ_ARROWS,
 } from "../.gate/engine.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -65,14 +67,41 @@ test("sequence fixture uses every message arrow, participant kind, frame and not
   assert.ok(m.participants.some((p) => p.actor), "actor used");
   assert.ok(m.participants.some((p) => !p.actor && p.label !== p.id), "participant with alias used");
   assert.ok(m.participants.some((p) => p.box), "box grouping used");
-  const arrows = new Set(m.items.filter((i) => "arrow" in i).map((i) => i.arrow));
-  for (const a of ["solid", "dashed", "cross", "async", "asyncDashed"]) {
-    assert.ok(arrows.has(a), `message arrow used: ${a}`);
+  // frames are structured: every item inside them counts too
+  const all = allItems(m.items);
+  const msgs = all.filter((i) => "arrow" in i);
+  const arrows = new Set(msgs.map((i) => i.arrow));
+  // every arrow mermaid 13 accepts is used (the engine's verified table)
+  for (const [kind] of SEQ_ARROWS) {
+    assert.ok(arrows.has(kind), `message arrow used: ${kind}`);
   }
-  const anchors = new Set(m.items.filter((i) => "anchor" in i).map((i) => i.anchor));
+  assert.equal(arrows.size, 18, "exactly the verified arrow kinds appear");
+  assert.ok(msgs.some((i) => i.act === "+") && msgs.some((i) => i.act === "-"), "activation shortcuts used");
+  assert.ok(msgs.some((i) => i.centralFrom) && msgs.some((i) => i.centralTo), "central connections used");
+  const anchors = new Set(all.filter((i) => "anchor" in i).map((i) => i.anchor));
   for (const a of ["left", "right", "over"]) assert.ok(anchors.has(a), `note anchor used: ${a}`);
-  const raw = m.items.filter((i) => "line" in i).map((i) => i.line.trim()).join("\n");
-  for (const kw of ["alt ", "else", "loop ", "par ", "and ", "opt ", "break ", "critical ", "option ", "rect ", "activate ", "deactivate ", "link ", "<<-->>", "->"]) {
+  // every frame kind the palette offers is used, each holding a message
+  const frames = all.filter((i) => "kind" in i);
+  for (const k of ["alt", "loop", "par", "opt", "break", "critical", "rect"]) {
+    const f = frames.find((x) => x.kind === k);
+    assert.ok(f, `frame used: ${k}`);
+    assert.ok(
+      f.branches.every((b) => b.items.some((i) => "arrow" in i)),
+      `frame ${k} holds a message in every branch`,
+    );
+  }
+  // the branching frames carry their keyword branch as a real second branch
+  assert.deepEqual(
+    frames.filter((f) => ["alt", "par", "critical"].includes(f.kind)).map((f) => [f.kind, f.branches.length, f.branches[1].label]),
+    [
+      ["alt", 2, "Otherwise"],
+      ["par", 2, "Second"],
+      ["critical", 2, "Fallback"],
+    ],
+  );
+  assert.ok(frames.filter((f) => ["loop", "opt", "break"].includes(f.kind)).every((f) => f.branches.length === 1), "single-branch frames");
+  const raw = all.filter((i) => "line" in i).map((i) => i.line.trim()).join("\n");
+  for (const kw of ["activate ", "deactivate ", "link "]) {
     assert.ok(raw.includes(kw), `sequence element used: ${kw.trim()}`);
   }
 });

@@ -14,7 +14,7 @@ import {
 import { findMermaidFence } from "../.gate/engine.mjs";
 import { parseAstId } from "../.gate/engine.mjs";
 import { routeEdge, borderAnchor, unionBox } from "../.gate/engine.mjs";
-import { FC_SHAPE_INFO, NAMED_SHAPES, DIAGRAM_TYPES } from "../.gate/engine.mjs";
+import { FC_SHAPE_INFO, NAMED_SHAPES, DIAGRAM_TYPES, detourRoute, segmentHitsBox, polylinePath, polylineMid, docStats } from "../.gate/engine.mjs";
 
 function stable(text) {
   const p1 = parseDiagram(text);
@@ -188,10 +188,222 @@ test("sequence: participants, messages, notes, frames round-trip", () => {
       ["B", "Bob", true],
     ],
   );
-  // frame stays as a positional raw item between the messages; the message
-  // inside the frame parses as a structured message in its position
-  const kinds = m.items.map((i) => ("arrow" in i ? "msg" : "of" in i ? "note" : "raw"));
-  assert.deepEqual(kinds, ["msg", "raw", "msg", "raw", "note", "msg"]);
+  // the frame is a structured item between the messages, carrying the
+  // message inside it
+  const kinds = m.items.map((i) => ("arrow" in i ? "msg" : "of" in i ? "note" : "kind" in i ? "frame" : "raw"));
+  assert.deepEqual(kinds, ["msg", "frame", "note", "msg"]);
+  const frame = m.items[1];
+  assert.equal(frame.kind, "loop");
+  assert.deepEqual(frame.branches.map((b) => b.label), ["every day"]);
+  assert.deepEqual(
+    frame.branches[0].items.map((i) => ("arrow" in i ? "msg" : "other")),
+    ["msg"],
+  );
+  assert.equal(frame.branches[0].items[0].label, "Ping");
+});
+
+test("sequence: frames nest, keep every branch keyword and round-trip", () => {
+  const src = `sequenceDiagram
+    participant A
+    participant B
+    alt yes
+        A->>B: one
+        loop twice
+            B-->>A: two
+        end
+    else no
+        par a
+            A->>B: three
+        and b
+            B->>A: four
+        end
+    end
+    opt maybe
+        A-)B: five
+    end
+    break on error
+        A-xB: six
+    end
+    critical section
+        A->>B: seven
+    option fallback
+        B->>A: eight
+    end
+    rect rgb(230, 240, 255)
+        A->>B: nine
+    end`;
+  const doc = stable(src);
+  const m = doc.model;
+  const shape = (items) =>
+    items.map((i) =>
+      "arrow" in i
+        ? "msg"
+        : "kind" in i
+          ? [i.kind, i.branches.map((b) => [b.label, shape(b.items)])]
+          : "raw",
+    );
+  assert.deepEqual(shape(m.items), [
+    [
+      "alt",
+      [
+        ["yes", ["msg", ["loop", [["twice", ["msg"]]]]]],
+        ["no", [["par", [["a", ["msg"]], ["b", ["msg"]]]]]],
+      ],
+    ],
+    ["opt", [["maybe", ["msg"]]]],
+    ["break", [["on error", ["msg"]]]],
+    ["critical", [["section", ["msg"]], ["fallback", ["msg"]]]],
+    ["rect", [["rgb(230, 240, 255)", ["msg"]]]],
+  ]);
+  // serialized form is canonical: each nesting level indents by 4, the
+  // branch keywords and `end` sit at the frame's own indent, and it is
+  // stable
+  const text = serializeDiagram(doc);
+  assert.equal(
+    text,
+    [
+      "sequenceDiagram",
+      "participant A",
+      "participant B",
+      "alt yes",
+      "    A ->> B : one",
+      "    loop twice",
+      "        B -->> A : two",
+      "    end",
+      "else no",
+      "    par a",
+      "        A ->> B : three",
+      "    and b",
+      "        B ->> A : four",
+      "    end",
+      "end",
+      "opt maybe",
+      "    A -) B : five",
+      "end",
+      "break on error",
+      "    A -x B : six",
+      "end",
+      "critical section",
+      "    A ->> B : seven",
+      "option fallback",
+      "    B ->> A : eight",
+      "end",
+      "rect rgb(230, 240, 255)",
+      "    A ->> B : nine",
+      "end",
+    ].join("\n"),
+  );
+  const again = parseDiagram(text);
+  assert.equal(again.ok, true);
+  assert.equal(serializeDiagram(again.doc), text, "round trip is stable");
+});
+
+test("sequence: frame keywords are whole words - `participant` is never a `par` frame", () => {
+  const m = stable("sequenceDiagram\n    participant U as User\n    participant S\n").model;
+  assert.deepEqual(
+    m.participants.map((p) => [p.id, p.label]),
+    [
+      ["U", "User"],
+      ["S", "S"],
+    ],
+  );
+  assert.deepEqual(m.items, []);
+  // the keyword alone still opens a frame: `par` followed by text is a
+  // frame (as in mermaid's lexer), whatever the text says
+  const f = stable("sequenceDiagram\n    participant S\n    par ticipant S\n").model;
+  assert.equal(f.participants.length, 1);
+  assert.deepEqual(f.items.map((i) => ("kind" in i ? [i.kind, i.branches[0].label] : "other")), [
+    ["par", "ticipant S"],
+  ]);
+  // `option` outside a frame, and a lone `end`, stay verbatim
+  const r = stable("sequenceDiagram\n    A->>B: Hi\n    option x\n    end\n").model;
+  assert.deepEqual(
+    r.items.map((i) => ("line" in i ? i.line.trim() : "msg")),
+    ["msg", "option x", "end"],
+  );
+});
+
+test("sequence: frame ops - add, rename, delete with contents, stats", () => {
+  let d = stable("sequenceDiagram\n    A->>B: Hi");
+  d = applyOp(d, { op: "addFrame", kind: "alt", label: "cond" });
+  d = applyOp(d, { op: "addFrame", kind: "loop" });
+  const frames = () => d.model.items.filter((i) => "kind" in i);
+  assert.deepEqual(
+    frames().map((f) => [f.kind, f.branches.length, f.branches[0].label]),
+    [
+      ["alt", 2, "cond"],
+      ["loop", 1, "condition"],
+    ],
+  );
+  const text = serializeDiagram(d);
+  assert.ok(text.includes("\nalt cond\nelse\nend\nloop condition\nend"), text);
+  // rename edits the condition
+  d = applyOp(d, { op: "rename", key: frames()[0].key, label: "ready" });
+  assert.equal(frames()[0].branches[0].label, "ready");
+  // a message added after a frame is a sibling, not a child (1 message,
+  // 2 frames, 1 message)
+  d = applyOp(d, { op: "addMessage", from: "A", to: "B", label: "after" });
+  assert.equal(d.model.items.length, 4);
+  assert.equal(serializeDiagram(d).trimEnd().endsWith("A ->> B : after"), true);
+  // `into` puts a message/note inside the frame's last branch (the else arm)
+  const altKey = frames()[0].key;
+  d = applyOp(d, { op: "addMessage", from: "A", to: "B", label: "inner", into: altKey });
+  d = applyOp(d, { op: "addNote", anchor: "over", of: ["A"], text: "inner note", into: altKey });
+  assert.deepEqual(
+    frames()[0].branches.map((b) => b.items.length),
+    [0, 2],
+  );
+  assert.ok(
+    serializeDiagram(d).includes("\nelse\n    A ->> B : inner\n    Note over A : inner note\nend"),
+    serializeDiagram(d),
+  );
+  // stats count the messages inside frames too
+  assert.equal(docStats(d).edges, 3);
+  // deleting the frame removes it with everything inside it
+  d = applyOp(d, { op: "delete", key: altKey });
+  assert.deepEqual(
+    frames().map((f) => f.kind),
+    ["loop"],
+  );
+  assert.equal(docStats(d).edges, 2);
+  // deleting the loop frame leaves the plain messages
+  d = applyOp(d, { op: "delete", key: frames()[0].key });
+  assert.equal(d.model.items.length, 2);
+  assert.equal(d.model.items.every((i) => "arrow" in i), true);
+});
+
+test("sequence: every arrow mermaid 13 accepts round-trips losslessly; rejected forms stay verbatim", () => {
+  const forms = [
+    "->", "-->", "->>", "-->>", "<<->>", "<<-->>", "-x", "--x", "-)", "--)",
+    "-|/", "--|/", "/|-", "/|--", "-//", "--//", "//-", "//--",
+  ];
+  for (const f of forms) {
+    // glued and spaced input are the same message, written back in the
+    // canonical style (implicit participants declared, spaces around ids)
+    for (const src of [`A${f}B: t`, `A ${f} B : t`]) {
+      const d = stable(`sequenceDiagram\n    ${src}\n`);
+      const item = d.model.items[0];
+      assert.ok(item && "arrow" in item, `${src} is a structured message`);
+      assert.equal(serializeDiagram(d), `sequenceDiagram\nparticipant A\nparticipant B\nA ${f} B : t`, src);
+    }
+  }
+  // `<<->>` used to come back as `<->>` and `--x` as `-x` (both wrong)
+  const d = stable("sequenceDiagram\n    A<<->>B: a\n    C--xD: b\n");
+  assert.equal(d.model.items[0].arrow, "bidi");
+  assert.equal(d.model.items[1].arrow, "dashedCross");
+  assert.ok(serializeDiagram(d).includes("A <<->> B : a\nC --x D : b"));
+  // a participant id with inner dashes still ends where the arrow starts
+  const e = stable("sequenceDiagram\n    my-node-->other-one: t\n").model;
+  assert.deepEqual(
+    e.participants.map((p) => p.id),
+    ["my-node", "other-one"],
+  );
+  // forms the renderer rejects are never engine output: verbatim lines
+  for (const bad of ["-o", "--o", "<->>", "-|", "|-", "-\\", "\\-"]) {
+    const r = stable(`sequenceDiagram\n    A${bad}B: t\n`).model;
+    assert.ok("line" in r.items[0], `${bad} stays a verbatim line`);
+    assert.equal(r.participants.length, 0, `${bad} declares no participant`);
+  }
 });
 
 test("sequence: ops", () => {
@@ -432,6 +644,86 @@ test("unionBox merges boxes", () => {
     unionBox({ x: 0, y: 0, w: 10, h: 10 }, { x: 5, y: 20, w: 10, h: 5 }),
     { x: 0, y: 0, w: 15, h: 25 },
   );
+});
+
+// ------------------------------------------------------- edge avoidance
+
+test("segmentHitsBox: Liang-Barsky segment/box test with padding", () => {
+  const box = { x: 100, y: 100, w: 50, h: 40 };
+  assert.equal(segmentHitsBox({ x: 0, y: 120 }, { x: 300, y: 120 }, box), true, "crossing");
+  assert.equal(segmentHitsBox({ x: 0, y: 120 }, { x: 90, y: 120 }, box), false, "stops short");
+  assert.equal(segmentHitsBox({ x: 0, y: 160 }, { x: 300, y: 200 }, box), false, "passes below");
+  assert.equal(segmentHitsBox({ x: 0, y: 160 }, { x: 300, y: 200 }, box, 10), false, "padding still clear");
+  assert.equal(segmentHitsBox({ x: 0, y: 152 }, { x: 300, y: 152 }, box), false, "just below");
+  assert.equal(segmentHitsBox({ x: 0, y: 148 }, { x: 300, y: 148 }, box), false, "8 below the border");
+  assert.equal(segmentHitsBox({ x: 0, y: 148 }, { x: 300, y: 148 }, box, 10), true, "padding hits");
+  // vertical segment and a diagonal through the corner
+  assert.equal(segmentHitsBox({ x: 125, y: 0 }, { x: 125, y: 300 }, box), true, "vertical through");
+  assert.equal(segmentHitsBox({ x: 0, y: 0 }, { x: 200, y: 200 }, box), true, "diagonal through");
+});
+
+test("detourRoute: clear route is null; a blocking node gets an orthogonal detour", () => {
+  const a = { x: 40, y: 280, w: 150, h: 40 };
+  const b = { x: 460, y: 280, w: 150, h: 40 };
+  const clear = { x: 300, y: 600, w: 100, h: 40 };
+  assert.equal(detourRoute(a, b, [clear]), null, "nothing in the way");
+  const blocker = { x: 275, y: 280, w: 100, h: 40 };
+  const d = detourRoute(a, b, [blocker]);
+  assert.ok(d, "detour returned");
+  assert.equal(d.startSide, "top");
+  assert.equal(d.endSide, "top");
+  assert.equal(d.points.length, 4);
+  // leaves A's top, runs above the blocker (its top 280 minus the margin),
+  // comes down into C's top
+  assert.deepEqual(d.points[0], { x: 115, y: 279, axis: "v" });
+  assert.equal(d.points[1].y, 272);
+  assert.equal(d.points[2].y, 272);
+  assert.equal(d.points[3].x, 535);
+  assert.deepEqual(d.endDir, { x: 0, y: 1 }, "arrives travelling downward into the node");
+  assert.deepEqual(d.startDir, { x: 0, y: 1 }, "into A at the start means downward too");
+  // every detour segment clears the blocker
+  for (let i = 0; i + 1 < d.points.length; i++) {
+    assert.equal(segmentHitsBox(d.points[i], d.points[i + 1], blocker, 4), false, `segment ${i} clear`);
+  }
+  // the blocked side is avoided: an obstacle ABOVE forces the detour below
+  const above = { x: 100, y: 240, w: 400, h: 25 };
+  const below = detourRoute(a, b, [blocker, above]);
+  assert.equal(below.startSide, "bottom", "goes underneath instead");
+  // vertical edges detour around the left/right
+  const top = { x: 100, y: 40, w: 120, h: 40 };
+  const bottom = { x: 100, y: 440, w: 120, h: 40 };
+  const mid = { x: 100, y: 240, w: 120, h: 40 };
+  const v = detourRoute(top, bottom, [mid]);
+  assert.ok(["left", "right"].includes(v.startSide), `vertical detour side ${v.startSide}`);
+  assert.equal(v.points.length, 4);
+});
+
+test("polylinePath rounds corners; polylineMid finds the length midpoint", () => {
+  const d = polylinePath([
+    { x: 0, y: 0 },
+    { x: 0, y: 100 },
+    { x: 200, y: 100 },
+  ]);
+  assert.ok(d.startsWith("M0 0"), d);
+  assert.ok(d.includes("Q0 100"), "corner at the waypoint");
+  assert.ok(d.endsWith("L200 100"), d);
+  const straight = polylinePath([
+    { x: 0, y: 0 },
+    { x: 10, y: 0 },
+  ]);
+  assert.equal(straight, "M0 0L10 0");
+  const m = polylineMid([
+    { x: 0, y: 0 },
+    { x: 0, y: 100 },
+    { x: 200, y: 100 },
+  ]);
+  assert.deepEqual(m.mid, { x: 50, y: 100 }, "150 along: 100 down, then 50 across");
+  assert.deepEqual(m.dir, { x: 1, y: 0 }, "travelling right there");
+  const m2 = polylineMid([
+    { x: 0, y: 0 },
+    { x: 400, y: 0 },
+  ]);
+  assert.deepEqual(m2, { mid: { x: 200, y: 0 }, dir: { x: 1, y: 0 } });
 });
 
 // ------------------------------------------------------- shape names

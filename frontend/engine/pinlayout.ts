@@ -7,6 +7,8 @@
 // adapts mermaid's LayoutGraph/LayoutModel shapes (which are structurally
 // compatible with the interfaces below).
 
+import { detourRoute, polylineMid, type Box as PinBox } from "./routing";
+
 export interface PinGraphNode {
   id: string;
   width: number;
@@ -212,6 +214,29 @@ export function applyPinsToModel(graph: PinGraph, model: PinModel): Set<string> 
         source: portOf(src, tgt),
         target: portOf(tgt, src),
       };
+      // Avoidance: a node on the straight route gets an orthogonal detour
+      // (the same router the canvas uses live), re-anchored on the facing
+      // sides; `axis` tells the renderer how the route runs into a point.
+      const asBox = (n: PinModelNode): PinBox => ({
+        x: n.x - n.width / 2,
+        y: n.y - n.height / 2,
+        w: n.width,
+        h: n.height,
+      });
+      const obstacles: PinBox[] = [];
+      for (const [id, n] of model.nodes) {
+        if (id !== e.source && id !== e.target) obstacles.push(asBox(n));
+      }
+      const detour = detourRoute(asBox(src), asBox(tgt), obstacles, { lane });
+      if (detour) {
+        me.points = detour.points.map((p, i) => {
+          const prev = i === 0 ? detour.points[1] : detour.points[i - 1];
+          const horizontal = prev ? p.x !== prev.x : true;
+          return { x: p.x, y: p.y, axis: horizontal ? "h" : "v" };
+        });
+        me.ports = { source: detour.startSide, target: detour.endSide };
+        if (me.label) me.label = polylineMid(detour.points).mid;
+      }
     }
   }
 

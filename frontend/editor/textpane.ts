@@ -69,13 +69,30 @@ export class TextPane {
   }
 
   setValue(text: string): void {
-    const prevScroll = this.el.scrollTop;
-    const prevLeft = this.el.scrollLeft;
+    const el = this.el;
+    const prevScroll = el.scrollTop;
+    const prevLeft = el.scrollLeft;
+    // Keep the caret where it was (clamped to the new text): undo/redo and
+    // visual edits rewrite the whole value, and a reset caret would jump
+    // to the end on every Ctrl+Z.
+    const hadFocus = document.activeElement === el;
+    const selStart = el.selectionStart;
+    const selEnd = el.selectionEnd;
     this.suppress = true;
-    this.el.value = text;
+    el.value = text;
     this.suppress = false;
-    this.el.scrollTop = prevScroll;
-    this.el.scrollLeft = prevLeft;
+    if (hadFocus) {
+      const max = el.value.length;
+      const s = Math.min(selStart, max);
+      const e = Math.min(selEnd, max);
+      try {
+        el.setSelectionRange(s, e);
+      } catch {
+        /* not focusable */
+      }
+    }
+    el.scrollTop = prevScroll;
+    el.scrollLeft = prevLeft;
     this.updateGutter();
     this.renderUnderlay();
   }
