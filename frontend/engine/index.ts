@@ -1,0 +1,215 @@
+// Parse/serialize orchestrators + re-exports. The parser is deliberately
+// lenient: unknown constructs are preserved verbatim, so text round-trips
+// and only mermaid's own render (strict) is the authority on validity.
+
+import { parseClassDiagram, serializeClassDiagram } from "./classdiagram";
+import { parseErDiagram, serializeErDiagram } from "./erdiagram";
+import { parseFlowchart, serializeFlowchart } from "./flowchart";
+import { parseGeneric, serializeGeneric } from "./generic";
+import { parseMindmap, serializeMindmap } from "./mindmap";
+import { parsePie, serializePie } from "./pie";
+import { parseSequence, serializeSequence } from "./sequence";
+import { parseStateDiagram, serializeStateDiagram } from "./statediagram";
+import { splitLines, maskComments } from "./text";
+import { detectType, tierFor } from "./registry";
+import type {
+  MeDoc,
+  MeOp,
+  ParseResult,
+  Pt,
+} from "./types";
+import { applyOp } from "./ops";
+
+import { docStats } from "./ops";
+
+export { applyOp, docStats };
+export { detectType, tierFor, templateFor, DIAGRAM_TYPES } from "./registry";
+export { shiftPathD, pointInBox, pathEndpoints } from "./pathsurgery";
+export { findMermaidFence } from "./mdfence";
+export { parseAstId, baseAstId, astNode, astEdge, astGroup } from "./astmap";
+export { splitLines } from "./text";
+export * from "./types";
+
+/** Parse editor text into the structured document. Never throws. */
+export function parseDiagram(text: string): ParseResult {
+  try {
+    const lines = splitLines(text);
+
+    // 1. YAML frontmatter.
+    const frontmatter: string[] = [];
+    let idx = 0;
+    if ((lines[0] ?? "").trim() === "---") {
+      let close = -1;
+      for (let j = 1; j < lines.length; j++) {
+        if ((lines[j] ?? "").trim() === "---") {
+          close = j;
+          break;
+        }
+      }
+      if (close > 0) {
+        frontmatter.push(...lines.slice(1, close));
+        idx = close + 1;
+      }
+    }
+
+    // 2. %%{init}%% directive (single- or multi-line, first content).
+    let init: string | null = null;
+    const afterFrontmatter: string[] = [];
+    let k = idx;
+    let initLines: string[] = [];
+    let inInit = false;
+    for (; k < lines.length; k++) {
+      const line = lines[k] ?? "";
+      const t = line.trim();
+      if (!inInit) {
+        if (t.length === 0 && afterFrontmatter.length === 0) continue;
+        if (t.startsWith("%%{")) {
+          initLines = [line];
+          inInit = true;
+          if (t.includes("}%%")) {
+            init = initLines.join("\n");
+            inInit = false;
+          }
+          continue;
+        }
+        afterFrontmatter.push(line);
+        continue;
+      }
+      // Collecting a multi-line init.
+      initLines.push(line);
+      if (t.includes("}%%")) {
+        init = initLines.join("\n");
+        inInit = false;
+      }
+    }
+    if (inInit) {
+      // Unterminated directive: put it back as content.
+      afterFrontmatter.unshift(...initLines);
+    }
+
+    // 3. Detect + parse. Positions persist as official mermaid v13 pin
+    //    syntax (`A@{ x: 40, y: 120 }`), so no editor-only directives exist.
+    const type = detectType(afterFrontmatter.join("\n"));
+    const body = maskComments(afterFrontmatter);
+
+    let model: MeDoc["model"];
+    let degraded = false;
+    switch (type) {
+      case "flowchart": {
+        const r = parseFlowchart(body);
+        if ("error" in r) return { ok: false, error: r.error };
+        model = r.model;
+        degraded = r.model.extras.length > 0;
+        break;
+      }
+      case "sequence": {
+        const r = parseSequence(body);
+        if ("error" in r) return { ok: false, error: r.error };
+        model = r.model;
+        degraded = r.model.items.some((i) => "line" in i);
+        break;
+      }
+      case "class": {
+        const r = parseClassDiagram(body);
+        if ("error" in r) return { ok: false, error: r.error };
+        model = r.model;
+        degraded = r.model.extras.length > 0;
+        break;
+      }
+      case "state": {
+        const r = parseStateDiagram(body);
+        if ("error" in r) return { ok: false, error: r.error };
+        model = r.model;
+        degraded = r.model.extras.length > 0;
+        break;
+      }
+      case "er": {
+        const r = parseErDiagram(body);
+        if ("error" in r) return { ok: false, error: r.error };
+        model = r.model;
+        degraded = r.model.extras.length > 0;
+        break;
+      }
+      case "mindmap": {
+        const r = parseMindmap(body);
+        if ("error" in r) return { ok: false, error: r.error };
+        model = r.model;
+        break;
+      }
+      case "pie": {
+        const r = parsePie(body);
+        if ("error" in r) return { ok: false, error: r.error };
+        model = r.model;
+        break;
+      }
+      default: {
+        model = parseGeneric(body).model;
+        break;
+      }
+    }
+
+    const doc: MeDoc = {
+      type,
+      tier: tierFor(type),
+      frontmatter,
+      init,
+      model,
+      degraded,
+    };
+    return { ok: true, doc };
+  } catch (e) {
+    return {
+      ok: false,
+      error: { message: e instanceof Error ? e.message : String(e) },
+    };
+  }
+}
+
+/** Serialize the document back to editor text. Deterministic. */export function serializeDiagram(doc: MeDoc): string {
+  const out: string[] = [];
+  if (doc.frontmatter.length > 0) {
+    out.push("---", ...doc.frontmatter, "---");
+  }
+  if (doc.init !== null) out.push(doc.init);
+
+  switch (doc.model.kind) {
+    case "flowchart":
+      out.push(...serializeFlowchart(doc.model));
+      break;
+    case "sequence":
+      out.push(...serializeSequence(doc.model));
+      break;
+    case "class":
+      out.push(...serializeClassDiagram(doc.model));
+      break;
+    case "state":
+      out.push(...serializeStateDiagram(doc.model));
+      break;
+    case "er":
+      out.push(...serializeErDiagram(doc.model));
+      break;
+    case "mindmap":
+      out.push(...serializeMindmap(doc.model));
+      break;
+    case "pie":
+      out.push(...serializePie(doc.model));
+      break;
+    case "text":
+      out.push(...serializeGeneric(doc.model));
+      break;
+  }
+
+  // No unconditional trailing newline: round-trip identity holds for text
+  // with or without one (file writes add it when saving).
+  return out.join("\n");
+}
+
+/** Apply one visual edit: returns the new document. */
+export function editDoc(doc: MeDoc, op: MeOp): MeDoc {
+  return applyOp(doc, op);
+}
+
+/** Pin one node at an absolute position (used by the canvas drag commit). */
+export function pinNode(doc: MeDoc, key: string, pt: Pt): MeDoc {
+  return applyOp(doc, { op: "movePin", key, pt });
+}

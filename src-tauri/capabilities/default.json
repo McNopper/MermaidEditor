@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Capabilities of the main window: the core event/window defaults plus the title write the page uses for the dirty marker. Dialogs, file IO, settings and the clipboard are Rust-side commands - no dialog:*, fs:* or http:* permissions exist.",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-set-title"
+  ]
+}

@@ -1,0 +1,416 @@
+// Engine model types — pure TypeScript, no DOM, no Tauri. The engine is the
+// editing brain of the WYSIWYG loop: text in -> MeDoc -> ops -> text out.
+
+export interface Pt {
+  x: number;
+  y: number;
+}
+
+export type DiagramType =
+  | "flowchart"
+  | "sequence"
+  | "class"
+  | "state"
+  | "er"
+  | "mindmap"
+  | "pie"
+  | "gantt"
+  | "timeline"
+  | "gitgraph"
+  | "quadrant"
+  | "journey"
+  | "kanban"
+  | "block"
+  | "architecture"
+  | "c4"
+  | "sankey"
+  | "xychart"
+  | "radar"
+  | "treemap"
+  | "requirement"
+  | "packet"
+  | "zenuml"
+  | "usecase"
+  | "agentflow"
+  | "cynefin"
+  | "eventmodeling"
+  | "ishikawa"
+  | "railroad"
+  | "treeview"
+  | "venn"
+  | "wardley"
+  | "generic";
+
+/** visual = structured model + canvas ops; preview = live-render, text edits only. */
+export type EditTier = "visual" | "preview";
+
+// ---------------------------------------------------------------- flowchart
+
+export type FcShape =
+  | "square"
+  | "round"
+  | "stadium"
+  | "diamond"
+  | "circle"
+  | "dblcircle"
+  | "hexagon"
+  | "cylinder"
+  | "subroutine"
+  | "flag"
+  | "parallelogram"
+  | "parallelogramAlt"
+  | "trapezoid"
+  | "trapezoidAlt"
+  | "text";
+
+export type FcHead = "arrow" | "open" | "circle" | "cross";
+export type FcLine = "solid" | "dotted" | "thick";
+
+export interface FcNode {
+  id: string;
+  label: string;
+  shape: FcShape;
+  group: string | null;
+  classes: string[];
+  styleText: string | null;
+  /**
+   * Manual-layout pin: the node's top-left corner in diagram coordinates,
+   * mermaid v13 official syntax `A@{ x: 40, y: 120 }` (absolute; group-
+   * relative pins are a roadmap item). Null = laid out by the engine.
+   */
+  pin: Pt | null;
+  srcLine: number;
+}
+
+export interface FcEdge {
+  /** Internal stable key (E1, E2, ...), never serialized as such. */
+  id: string;
+  from: string;
+  to: string;
+  label: string | null;
+  head: FcHead;
+  /** True when the line carries a start-side head (o/x). Solid links only. */
+  headStart: boolean;
+  /** Which start-side head symbol; null when headStart is false. */
+  headStartSym: "o" | "x" | null;
+  line: FcLine;
+  invisible: boolean;
+  srcLine: number;
+}
+
+export interface FcGroup {
+  id: string;
+  label: string;
+  direction: string | null;
+  parent: string | null;
+  srcLine: number;
+}
+
+export interface FcDef {
+  name: string;
+  styleText: string;
+  srcLine: number;
+}
+
+export interface FlowchartModel {
+  kind: "flowchart";
+  direction: string;
+  nodes: FcNode[];
+  edges: FcEdge[];
+  groups: FcGroup[];
+  classDefs: FcDef[];
+  /** Verbatim lines we do not structure (click, linkStyle, ...). */
+  extras: string[];
+}
+
+// ---------------------------------------------------------------- sequence
+
+export interface SeqParticipant {
+  id: string;
+  label: string;
+  actor: boolean;
+  srcLine: number;
+}
+
+export type SeqArrow =
+  | "solid"
+  | "dashed"
+  | "cross"
+  | "open"
+  | "async"
+  | "asyncDashed"
+  | "bidi";
+
+export interface SeqMessage {
+  key: string;
+  from: string;
+  to: string;
+  label: string;
+  arrow: SeqArrow;
+  srcLine: number;
+}
+
+export interface SeqNote {
+  key: string;
+  anchor: "left" | "right" | "over";
+  of: string[];
+  text: string;
+  srcLine: number;
+}
+
+/** Verbatim positional line (frames, activations, ...) - keeps its order. */
+export interface SeqRaw {
+  key: string;
+  line: string;
+}
+
+export interface SequenceModel {
+  kind: "sequence";
+  autonumber: boolean;
+  participants: SeqParticipant[];
+  items: (SeqMessage | SeqNote | SeqRaw)[];
+}
+
+// ---------------------------------------------------------------- class
+
+export interface ClsEntity {
+  id: string;
+  members: string[];
+  srcLine: number;
+}
+
+export type ClsRelKind =
+  | "extends"
+  | "composition"
+  | "aggregation"
+  | "association"
+  | "dependency"
+  | "realizes"
+  | "link";
+
+export interface ClsRel {
+  key: string;
+  from: string;
+  to: string;
+  kind: ClsRelKind;
+  label: string | null;
+  cardFrom: string | null;
+  cardTo: string | null;
+  srcLine: number;
+}
+
+export interface ClassModel {
+  kind: "class";
+  entities: ClsEntity[];
+  rels: ClsRel[];
+  extras: string[];
+}
+
+// ---------------------------------------------------------------- state
+
+export interface StEntity {
+  id: string;
+  label: string | null;
+  composite: boolean;
+  inner: string[];
+  srcLine: number;
+}
+
+export interface StRel {
+  key: string;
+  from: string;
+  to: string;
+  label: string | null;
+  srcLine: number;
+}
+
+export interface StateModel {
+  kind: "state";
+  entities: StEntity[];
+  rels: StRel[];
+  extras: string[];
+}
+
+// ---------------------------------------------------------------- er
+
+export interface ErAttr {
+  name: string;
+  type: string | null;
+  keys: string[];
+  comment: string | null;
+}
+
+export interface ErEntity {
+  id: string;
+  attrs: ErAttr[];
+  srcLine: number;
+}
+
+export type ErCard = "zeroOrOne" | "exactlyOne" | "zeroOrMore" | "oneOrMore";
+
+export interface ErRel {
+  key: string;
+  from: string;
+  to: string;
+  left: ErCard;
+  right: ErCard;
+  identifying: boolean;
+  label: string | null;
+  srcLine: number;
+}
+
+export interface ErModel {
+  kind: "er";
+  entities: ErEntity[];
+  rels: ErRel[];
+  extras: string[];
+}
+
+// ---------------------------------------------------------------- mindmap
+
+export interface MmNode {
+  /** Position-derived stable key: m0, m0.1, m0.1.2 ... */
+  key: string;
+  text: string;
+  /** The exact shape wrappers around the text ("" for plain). */
+  wrapOpen: string;
+  wrapClose: string;
+  icon: string | null;
+  children: MmNode[];
+  srcLine: number;
+}
+
+export interface MindmapModel {
+  kind: "mindmap";
+  root: MmNode;
+}
+
+// ---------------------------------------------------------------- pie
+
+export interface PieSlice {
+  key: string;
+  label: string;
+  value: number;
+  srcLine: number;
+}
+
+export interface PieModel {
+  kind: "pie";
+  title: string | null;
+  showData: boolean;
+  slices: PieSlice[];
+}
+
+// ---------------------------------------------------------------- fallback
+
+export interface TextModel {
+  kind: "text";
+  lines: string[];
+}
+
+export type DiagramModel =
+  | FlowchartModel
+  | SequenceModel
+  | ClassModel
+  | StateModel
+  | ErModel
+  | MindmapModel
+  | PieModel
+  | TextModel;
+
+// ---------------------------------------------------------------- document
+
+export interface MeDoc {
+  type: DiagramType;
+  tier: EditTier;
+  frontmatter: string[];
+  /** Raw %%{init}%% directive, or null. */
+  init: string | null;
+  model: DiagramModel;
+  /** True when some constructs were kept verbatim (limited canvas ops). */
+  degraded: boolean;
+}
+
+export interface ParseError {
+  message: string;
+  line?: number;
+}
+
+export type ParseResult =
+  | { ok: true; doc: MeDoc }
+  | { ok: false; error: ParseError };
+
+// ---------------------------------------------------------------- ops
+
+export type MeOp =
+  | { op: "rename"; key: string; label: string }
+  | { op: "movePin"; key: string; pt: Pt }
+  | { op: "unpin"; key: string }
+  | {
+      op: "addNode";
+      label?: string;
+      shape?: FcShape;
+      group?: string | null;
+      /** Pin the new node here (flowchart): official `A@{ x, y }` syntax. */
+      pt?: Pt;
+    }
+  | {
+      op: "addEdge";
+      from: string;
+      to: string;
+      label?: string | null;
+      head?: FcHead;
+      headStart?: boolean;
+      headStartSym?: "o" | "x" | null;
+      line?: FcLine;
+      invisible?: boolean;
+    }
+  | { op: "setEdgeStyle"; key: string; head?: FcHead; line?: FcLine }
+  | { op: "setShape"; key: string; shape: FcShape }
+  | { op: "setArrow"; key: string; arrow: SeqArrow }
+  | { op: "setRelKind"; key: string; kind: string }
+  | {
+      op: "setCards";
+      key: string;
+      left: ErCard;
+      right: ErCard;
+      identifying: boolean;
+    }
+  | { op: "setGroup"; key: string; group: string | null }
+  | { op: "addGroup"; label: string }
+  | { op: "delete"; key: string }
+  | { op: "addParticipant"; label: string; actor?: boolean }
+  | {
+      op: "addMessage";
+      from: string;
+      to: string;
+      label?: string;
+      arrow?: SeqArrow;
+    }
+  | { op: "addNote"; anchor: "left" | "right" | "over"; of: string[]; text: string }
+  | { op: "setAutonumber"; on: boolean }
+  | { op: "addClass"; label?: string }
+  | { op: "addState"; label?: string }
+  | { op: "setMembers"; key: string; members: string[] }
+  | {
+      op: "addRel";
+      from: string;
+      to: string;
+      label?: string | null;
+      kind?: string;
+      left?: ErCard;
+      right?: ErCard;
+      identifying?: boolean;
+    }
+  | { op: "setAttrs"; key: string; attrs: ErAttr[] }
+  | { op: "addChild"; parent: string | null; text?: string }
+  | { op: "addSlice"; label?: string; value?: number }
+  | { op: "setSliceValue"; key: string; value: number };
+
+// ---------------------------------------------------------------- stats
+
+export interface DocStats {
+  nodes: number;
+  edges: number;
+  extra: number;
+}

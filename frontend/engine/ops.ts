@@ -1,0 +1,591 @@
+// Visual edit operations: every canvas gesture is one op applied to the
+// model, and the serializer turns the result into Mermaid text. Pure and
+// immutable-in / copy-out - headlessly testable.
+
+import { isPlainId, nextId } from "./text";
+import type {
+  ClassModel,
+  ClsRelKind,
+  DocStats,
+  ErModel,
+  FlowchartModel,
+  MeDoc,
+  MeOp,
+  MindmapModel,
+  PieModel,
+  SequenceModel,
+  StateModel,
+} from "./types";
+
+export const STATE_PSEUDO = "[*]";
+
+const CLS_KINDS: ClsRelKind[] = [
+  "extends",
+  "composition",
+  "aggregation",
+  "association",
+  "dependency",
+  "realizes",
+  "link",
+];
+
+function asClsKind(kind: string | undefined): ClsRelKind {
+  return CLS_KINDS.includes(kind as ClsRelKind) ? (kind as ClsRelKind) : "association";
+}
+
+export function applyOp(doc: MeDoc, op: MeOp): MeDoc {
+  const d: MeDoc = structuredClone(doc);
+  switch (d.model.kind) {
+    case "flowchart":
+      applyFlowchart(d, d.model, op);
+      break;
+    case "sequence":
+      applySequence(d, d.model, op);
+      break;
+    case "class":
+      applyClass(d.model, op);
+      break;
+    case "state":
+      applyState(d.model, op);
+      break;
+    case "er":
+      applyEr(d.model, op);
+      break;
+    case "mindmap":
+      applyMindmap(d.model, op);
+      break;
+    case "pie":
+      applyPie(d.model, op);
+      break;
+    case "text":
+      break;
+  }
+  return d;
+}
+
+// ---------------------------------------------------------------- flowchart
+
+function applyFlowchart(
+  _d: MeDoc,
+  m: FlowchartModel,
+  op: MeOp,
+): void {
+  switch (op.op) {
+    case "rename": {
+      const node = m.nodes.find((x) => x.id === op.key);
+      if (node) {
+        node.label = op.label;
+        return;
+      }
+      const group = m.groups.find((x) => x.id === op.key);
+      if (group) {
+        group.label = op.label;
+        return;
+      }
+      const edge = m.edges.find((x) => x.id === op.key);
+      if (edge) edge.label = op.label.length > 0 ? op.label : null;
+      return;
+    }
+    case "movePin": {
+      const node = m.nodes.find((x) => x.id === op.key);
+      if (node) node.pin = { x: op.pt.x, y: op.pt.y };
+      return;
+    }
+    case "unpin": {
+      const node = m.nodes.find((x) => x.id === op.key);
+      if (node) node.pin = null;
+      return;
+    }
+    case "addNode": {
+      const taken = new Set(m.nodes.map((x) => x.id));
+      const id = nextId(taken, "n");
+      m.nodes.push({
+        id,
+        label: op.label ?? "New node",
+        shape: op.shape ?? "square",
+        group: op.group ?? null,
+        classes: [],
+        styleText: null,
+        pin: op.pt ?? null,
+        srcLine: 0,
+      });
+      return;
+    }
+    case "addEdge": {
+      const ensure = (id: string): void => {
+        if (!m.nodes.some((x) => x.id === id)) {
+          m.nodes.push({
+            id,
+            label: id,
+            shape: "square",
+            group: null,
+            classes: [],
+            styleText: null,
+            pin: null,
+            srcLine: 0,
+          });
+        }
+      };
+      ensure(op.from);
+      ensure(op.to);
+      m.edges.push({
+        id: nextId(new Set(m.edges.map((x) => x.id)), "E"),
+        from: op.from,
+        to: op.to,
+        label: op.label ?? null,
+        head: op.head ?? "arrow",
+        headStart: (op.headStart ?? false) && (op.line ?? "solid") === "solid",
+        headStartSym:
+          (op.headStart ?? false) && (op.line ?? "solid") === "solid"
+            ? op.headStartSym ?? "o"
+            : null,
+        line: op.line ?? "solid",
+        invisible: op.invisible ?? false,
+        srcLine: 0,
+      });
+      return;
+    }
+    case "setEdgeStyle": {
+      const edge = m.edges.find((x) => x.id === op.key);
+      if (edge) {
+        if (op.head) edge.head = op.head;
+        if (op.line) edge.line = op.line;
+      }
+      return;
+    }
+    case "setShape": {
+      const node = m.nodes.find((x) => x.id === op.key);
+      if (node) node.shape = op.shape;
+      return;
+    }
+    case "setGroup": {
+      const node = m.nodes.find((x) => x.id === op.key);
+      if (node) node.group = op.group;
+      return;
+    }
+    case "addGroup": {
+      const taken = new Set(m.groups.map((x) => x.id));
+      m.groups.push({
+        id: nextId(taken, "sg"),
+        label: op.label,
+        direction: null,
+        parent: null,
+        srcLine: 0,
+      });
+      return;
+    }
+    case "delete": {
+      if (m.nodes.some((x) => x.id === op.key)) {
+        m.nodes = m.nodes.filter((x) => x.id !== op.key);
+        m.edges = m.edges.filter((x) => x.from !== op.key && x.to !== op.key);
+        return;
+      }
+      if (m.edges.some((x) => x.id === op.key)) {
+        m.edges = m.edges.filter((x) => x.id !== op.key);
+        return;
+      }
+      if (m.groups.some((x) => x.id === op.key)) {
+        const doomed = new Set<string>([op.key]);
+        let grew = true;
+        while (grew) {
+          grew = false;
+          for (const g of m.groups) {
+            if (g.parent && doomed.has(g.parent) && !doomed.has(g.id)) {
+              doomed.add(g.id);
+              grew = true;
+            }
+          }
+        }
+        m.groups = m.groups.filter((x) => !doomed.has(x.id));
+        for (const node of m.nodes) {
+          if (node.group && doomed.has(node.group)) node.group = null;
+        }
+      }
+      return;
+    }
+    default:
+      return;
+  }
+}
+
+// ---------------------------------------------------------------- sequence
+
+function applySequence(
+  _d: MeDoc,
+  m: SequenceModel,
+  op: MeOp,
+): void {
+  switch (op.op) {
+    case "addParticipant": {
+      const base = op.label.replace(/[^A-Za-z0-9_]/g, "") || "p";
+      const taken = new Set(m.participants.map((x) => x.id));
+      const id = isPlainId(base) && !taken.has(base) ? base : nextId(taken, base);
+      m.participants.push({
+        id,
+        label: op.label,
+        actor: op.actor ?? false,
+        srcLine: 0,
+      });
+      return;
+    }
+    case "addMessage": {
+      m.items.push({
+        key: nextId(new Set(m.items.map((i) => i.key)), "M"),
+        from: op.from,
+        to: op.to,
+        label: op.label ?? "New message",
+        arrow: op.arrow ?? "solid",
+        srcLine: 0,
+      });
+      return;
+    }
+    case "addNote": {
+      m.items.push({
+        key: nextId(new Set(m.items.map((i) => i.key)), "N"),
+        anchor: op.anchor,
+        of: op.of,
+        text: op.text || "Note",
+        srcLine: 0,
+      });
+      return;
+    }
+    case "setAutonumber": {
+      m.autonumber = op.on;
+      return;
+    }
+    case "setArrow": {
+      const item = m.items.find((i) => i.key === op.key);
+      if (item && "arrow" in item) item.arrow = op.arrow;
+      return;
+    }
+    case "rename": {
+      const p = m.participants.find((x) => x.id === op.key);
+      if (p) {
+        p.label = op.label;
+        return;
+      }
+      for (const item of m.items) {
+        if (item.key === op.key) {
+          if ("arrow" in item) item.label = op.label;
+          else if ("text" in item) item.text = op.label;
+        }
+      }
+      return;
+    }
+    case "delete": {
+      if (m.participants.some((x) => x.id === op.key)) {
+        m.participants = m.participants.filter((x) => x.id !== op.key);
+        m.items = m.items.filter((item) => {
+          if ("arrow" in item) return item.from !== op.key && item.to !== op.key;
+          if ("of" in item) {
+            item.of = item.of.filter((s) => s !== op.key);
+            return item.of.length > 0;
+          }
+          return true;
+        });
+        return;
+      }
+      m.items = m.items.filter((item) => item.key !== op.key);
+      return;
+    }
+    default:
+      return;
+  }
+}
+
+// ---------------------------------------------------------------- class
+
+function applyClass(m: ClassModel, op: MeOp): void {
+  switch (op.op) {
+    case "addClass": {
+      const base = (op.label ?? "Class").replace(/[^A-Za-z0-9_]/g, "") || "Class";
+      const taken = new Set(m.entities.map((x) => x.id));
+      const id = isPlainId(base) && !taken.has(base) ? base : nextId(taken, base);
+      m.entities.push({ id, members: [], srcLine: 0 });
+      return;
+    }
+    case "setMembers": {
+      const e = m.entities.find((x) => x.id === op.key);
+      if (e) e.members = op.members.filter((s) => s.trim().length > 0);
+      return;
+    }
+    case "setRelKind": {
+      const rel = m.rels.find((r) => r.key === op.key);
+      if (rel && CLS_KINDS.includes(op.kind as ClsRelKind)) {
+        rel.kind = op.kind as ClsRelKind;
+      }
+      return;
+    }
+    case "addRel": {
+      const ensure = (id: string): void => {
+        if (!m.entities.some((x) => x.id === id)) {
+          m.entities.push({ id, members: [], srcLine: 0 });
+        }
+      };
+      ensure(op.from);
+      ensure(op.to);
+      m.rels.push({
+        key: nextId(new Set(m.rels.map((x) => x.key)), "R"),
+        from: op.from,
+        to: op.to,
+        kind: asClsKind(op.kind),
+        label: op.label ?? null,
+        cardFrom: null,
+        cardTo: null,
+        srcLine: 0,
+      });
+      return;
+    }
+    case "rename": {
+      const e = m.entities.find((x) => x.id === op.key);
+      if (e && isPlainId(op.label) && op.label !== e.id) {
+        const old = e.id;
+        e.id = op.label;
+        for (const r of m.rels) {
+          if (r.from === old) r.from = op.label;
+          if (r.to === old) r.to = op.label;
+        }
+      }
+      return;
+    }
+    case "delete": {
+      if (m.entities.some((x) => x.id === op.key)) {
+        m.entities = m.entities.filter((x) => x.id !== op.key);
+        m.rels = m.rels.filter((x) => x.from !== op.key && x.to !== op.key);
+        return;
+      }
+      m.rels = m.rels.filter((x) => x.key !== op.key);
+      return;
+    }
+    default:
+      return;
+  }
+}
+
+// ---------------------------------------------------------------- state
+
+function applyState(m: StateModel, op: MeOp): void {
+  switch (op.op) {
+    case "addState": {
+      const base = (op.label ?? "state").replace(/[^A-Za-z0-9_]/g, "") || "state";
+      const taken = new Set(m.entities.map((x) => x.id));
+      const id = isPlainId(base) && !taken.has(base) ? base : nextId(taken, base);
+      m.entities.push({ id, label: op.label ?? id, composite: false, inner: [], srcLine: 0 });
+      return;
+    }
+    case "addRel": {
+      m.rels.push({
+        key: nextId(new Set(m.rels.map((x) => x.key)), "R"),
+        from: op.from,
+        to: op.to,
+        label: op.label ?? null,
+        srcLine: 0,
+      });
+      return;
+    }
+    case "rename": {
+      const e = m.entities.find((x) => x.id === op.key);
+      if (e) e.label = op.label;
+      return;
+    }
+    case "delete": {
+      if (m.entities.some((x) => x.id === op.key)) {
+        m.entities = m.entities.filter((x) => x.id !== op.key);
+        m.rels = m.rels.filter((x) => x.from !== op.key && x.to !== op.key);
+        return;
+      }
+      m.rels = m.rels.filter((x) => x.key !== op.key);
+      return;
+    }
+    default:
+      return;
+  }
+}
+
+// ---------------------------------------------------------------- er
+
+function applyEr(m: ErModel, op: MeOp): void {
+  switch (op.op) {
+    case "addClass": {
+      const base = (op.label ?? "Entity").replace(/[^A-Za-z0-9_]/g, "") || "Entity";
+      const taken = new Set(m.entities.map((x) => x.id));
+      const id = isPlainId(base) && !taken.has(base) ? base : nextId(taken, base);
+      m.entities.push({ id, attrs: [], srcLine: 0 });
+      return;
+    }
+    case "setAttrs": {
+      const e = m.entities.find((x) => x.id === op.key);
+      if (e) e.attrs = op.attrs;
+      return;
+    }
+    case "setCards": {
+      const rel = m.rels.find((r) => r.key === op.key);
+      if (rel) {
+        rel.left = op.left;
+        rel.right = op.right;
+        rel.identifying = op.identifying;
+      }
+      return;
+    }
+    case "addRel": {
+      const ensure = (id: string): void => {
+        if (!m.entities.some((x) => x.id === id)) {
+          m.entities.push({ id, attrs: [], srcLine: 0 });
+        }
+      };
+      ensure(op.from);
+      ensure(op.to);
+      m.rels.push({
+        key: nextId(new Set(m.rels.map((x) => x.key)), "R"),
+        from: op.from,
+        to: op.to,
+        left: op.left ?? "exactlyOne",
+        right: op.right ?? "zeroOrMore",
+        identifying: op.identifying ?? true,
+        label: op.label ?? null,
+        srcLine: 0,
+      });
+      return;
+    }
+    case "rename": {
+      const e = m.entities.find((x) => x.id === op.key);
+      if (e && isPlainId(op.label) && op.label !== e.id) {
+        const old = e.id;
+        e.id = op.label;
+        for (const r of m.rels) {
+          if (r.from === old) r.from = op.label;
+          if (r.to === old) r.to = op.label;
+        }
+      }
+      return;
+    }
+    case "delete": {
+      if (m.entities.some((x) => x.id === op.key)) {
+        m.entities = m.entities.filter((x) => x.id !== op.key);
+        m.rels = m.rels.filter((x) => x.from !== op.key && x.to !== op.key);
+        return;
+      }
+      m.rels = m.rels.filter((x) => x.key !== op.key);
+      return;
+    }
+    default:
+      return;
+  }
+}
+
+// ---------------------------------------------------------------- mindmap
+
+function applyMindmap(m: MindmapModel, op: MeOp): void {
+  const find = (key: string, node = m.root): MindmapModel["root"] | null => {
+    if (node.key === key) return node;
+    for (const child of node.children) {
+      const hit = find(key, child);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  switch (op.op) {
+    case "addChild": {
+      const parent = op.parent ? find(op.parent) : m.root;
+      if (!parent) return;
+      const counter = countDescendants(m.root);
+      parent.children.push({
+        key: `m${counter}`,
+        text: op.text ?? "New idea",
+        wrapOpen: "",
+        wrapClose: "",
+        icon: null,
+        children: [],
+        srcLine: 0,
+      });
+      return;
+    }
+    case "rename": {
+      const node = find(op.key);
+      if (node) node.text = op.label;
+      return;
+    }
+    case "delete": {
+      if (op.key === m.root.key) return;
+      const remove = (node: MindmapModel["root"]): boolean => {
+        const before = node.children.length;
+        node.children = node.children.filter((c) => c.key !== op.key);
+        if (node.children.length < before) return true;
+        for (const c of node.children) {
+          if (remove(c)) return true;
+        }
+        return false;
+      };
+      remove(m.root);
+      return;
+    }
+    default:
+      return;
+  }
+}
+
+function countDescendants(node: MindmapModel["root"]): number {
+  let count = 1;
+  for (const child of node.children) count += countDescendants(child);
+  return count;
+}
+
+// ---------------------------------------------------------------- pie
+
+function applyPie(m: PieModel, op: MeOp): void {
+  switch (op.op) {
+    case "addSlice": {
+      m.slices.push({
+        key: nextId(new Set(m.slices.map((x) => x.key)), "s"),
+        label: op.label ?? "Slice",
+        value: op.value ?? 10,
+        srcLine: 0,
+      });
+      return;
+    }
+    case "setSliceValue": {
+      const s = m.slices.find((x) => x.key === op.key);
+      if (s) s.value = op.value;
+      return;
+    }
+    case "rename": {
+      const s = m.slices.find((x) => x.key === op.key);
+      if (s) s.label = op.label;
+      return;
+    }
+    case "delete": {
+      m.slices = m.slices.filter((x) => x.key !== op.key);
+      return;
+    }
+    default:
+      return;
+  }
+}
+
+// ---------------------------------------------------------------- stats
+
+export function docStats(doc: MeDoc): DocStats {
+  const m = doc.model;
+  switch (m.kind) {
+    case "flowchart":
+      return { nodes: m.nodes.length, edges: m.edges.length, extra: m.extras.length };
+    case "sequence":
+      return {
+        nodes: m.participants.length,
+        edges: m.items.filter((i) => "arrow" in i).length,
+        extra: m.items.filter((i) => "line" in i).length,
+      };
+    case "class":
+      return { nodes: m.entities.length, edges: m.rels.length, extra: m.extras.length };
+    case "state":
+      return { nodes: m.entities.length, edges: m.rels.length, extra: m.extras.length };
+    case "er":
+      return { nodes: m.entities.length, edges: m.rels.length, extra: m.extras.length };
+    case "mindmap":
+      return { nodes: countDescendants(m.root), edges: 0, extra: 0 };
+    case "pie":
+      return { nodes: m.slices.length, edges: 0, extra: 0 };
+    case "text":
+      return { nodes: 0, edges: 0, extra: 0 };
+  }
+}

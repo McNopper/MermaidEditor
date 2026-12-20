@@ -1,0 +1,28 @@
+{
+  "name": "mermaid-editor",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Build tooling for MermaidEditor, an offline see-what-you-get Mermaid diagram editor: frontend bundler, engine test bundle, and the verification gate.",
+  "license": "MIT",
+  "scripts": {
+    "build:frontend": "node tools/build-frontend.mjs",
+    "build:engine": "node tools/build-engine.mjs",
+    "build": "node tools/build-frontend.mjs",
+    "lint": "eslint . --max-warnings=0",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/engine.test.mjs tests/templates.test.mjs",
+    "gate": "node tools/verify.mjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
+    "mermaid": "^13.0.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.74.0"
+  }
+}

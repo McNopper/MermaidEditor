@@ -1,0 +1,514 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MermaidEditor</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --me-text: #1f2328;
+        --me-bg: #ffffff;
+        --me-muted: #59636e;
+        --me-border: #d1d9e0;
+        --me-panel: #f6f8fa;
+        --me-accent: #0969da;
+        --me-accent-soft: rgba(9, 105, 218, 0.14);
+        --me-error-bg: #fff1f0;
+        --me-error-border: #d1242f;
+        --me-error-text: #a40e26;
+        --me-grid: #d3dae1;
+        --me-grid-strong: #9aa7b4;
+        --me-canvas: #fbfcfd;
+        --me-select: rgba(255, 165, 0, 0.55);
+      }
+      [data-skin="light"] { color-scheme: light; }
+      [data-skin="dark"] {
+        color-scheme: dark;
+        --me-text: #e6edf3;
+        --me-bg: #0d1117;
+        --me-muted: #8b949e;
+        --me-border: #30363d;
+        --me-panel: #161b22;
+        --me-accent: #58a6ff;
+        --me-accent-soft: rgba(88, 166, 255, 0.18);
+        --me-error-bg: #3d1418;
+        --me-error-border: #f85149;
+        --me-error-text: #ffb3ad;
+        --me-grid: #26303c;
+        --me-grid-strong: #46525f;
+        --me-canvas: #10151c;
+        --me-select: rgba(255, 165, 0, 0.5);
+      }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; }
+      body {
+        margin: 0;
+        display: flex;
+        flex-direction: column;
+        background: var(--me-bg);
+        color: var(--me-text);
+        font-family: "Segoe UI", system-ui, sans-serif;
+        font-size: 13px;
+        overflow: hidden;
+      }
+
+      /* ---------------- toolbar ---------------- */
+      #me-toolbar {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        padding: 5px 8px;
+        background: var(--me-panel);
+        border-bottom: 1px solid var(--me-border);
+        flex: none;
+        user-select: none;
+      }
+      #me-toolbar button, #me-toolbar select {
+        font: inherit;
+        color: var(--me-text);
+        background: var(--me-bg);
+        border: 1px solid var(--me-border);
+        border-radius: 5px;
+        padding: 3px 9px;
+        cursor: pointer;
+      }
+      #me-toolbar button:hover:not(:disabled) { border-color: var(--me-accent); }
+      #me-toolbar button:disabled { opacity: 0.45; cursor: default; }
+      #me-toolbar button.active { background: var(--me-accent-soft); border-color: var(--me-accent); }
+      #me-toolbar .sep { width: 1px; height: 18px; background: var(--me-border); margin: 0 4px; }
+      #me-toolbar .spacer { flex: 1; }
+      #tb-title { font-weight: 600; margin-right: 8px; }
+      #tb-dirty { color: var(--me-accent); }
+
+      /* ---------------- split panes ---------------- */
+      #me-split { display: flex; flex: 1; min-height: 0; }
+      #me-text-pane {
+        flex: 0 0 30%;
+        min-width: 180px;
+        display: flex;
+        overflow: hidden;
+        outline: none;
+        background: var(--me-bg);
+      }
+      #me-text-pane.focused { box-shadow: inset -2px 0 0 var(--me-accent); }
+      #me-canvas-pane {
+        position: relative;
+        flex: 1 1 auto;
+        min-width: 220px;
+        overflow: hidden;
+        outline: none;
+        background: var(--me-canvas);
+        display: flex;
+        flex-direction: column;
+      }
+      #me-canvas-pane.focused { box-shadow: inset 0 0 0 2px var(--me-accent-soft); }
+      /* Screen-space orienting grid: minor dots at 16px, major dots every
+         64px — clearly visible in both skins. */
+      #me-canvas-scroll {
+        background-image:
+          radial-gradient(var(--me-grid-strong) 1.5px, transparent 1.9px),
+          radial-gradient(var(--me-grid) 1px, transparent 1.3px);
+        background-size: 64px 64px, 16px 16px;
+        background-position: 8px 8px, 8px 8px;
+        min-width: 0;
+        overflow: hidden;
+        flex: 1 1 auto;
+        min-height: 0;
+      }
+      /* element palette strip (drag chips onto the canvas) */
+      #me-canvas-pane { flex-direction: row; flex-wrap: wrap; }
+      #me-palette {
+        flex: none;
+        width: 96px;
+        align-self: stretch;
+        overflow-y: auto;
+        border-right: 1px solid var(--me-border);
+        background: var(--me-panel);
+        padding: 6px 4px;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .pal-head {
+        font-size: 10px;
+        text-transform: uppercase;
+        color: var(--me-muted);
+        text-align: center;
+        padding: 2px 0 4px;
+      }
+      .pal-chip {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        font: inherit;
+        font-size: 11px;
+        color: var(--me-text);
+        background: var(--me-bg);
+        border: 1px solid var(--me-border);
+        border-radius: 5px;
+        padding: 4px 6px;
+        cursor: grab;
+        text-align: left;
+      }
+      .pal-chip:hover { border-color: var(--me-accent); background: var(--me-accent-soft); }
+      .pal-chip:active { cursor: grabbing; }
+      .pal-glyph { width: 16px; text-align: center; }
+      #me-props { flex-basis: 100%; }
+      #me-canvas-inner { position: relative; transform-origin: 0 0; }
+      #me-canvas svg { display: block; }
+      #me-overlay { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
+      .me-hit { cursor: pointer; fill: transparent; pointer-events: all; }
+      .me-hit:hover { fill: var(--me-accent-soft); }
+      .me-sel-rect {
+        fill: none;
+        stroke: var(--me-select);
+        stroke-width: 2;
+        stroke-dasharray: 5 3;
+      }
+      .me-connect-src { stroke: var(--me-accent); stroke-width: 2.5; fill: none; }
+
+      #me-canvas-error {
+        position: absolute;
+        left: 12px; right: 12px; top: 12px;
+        margin: 0 auto;
+        max-width: 640px;
+        border: 1px solid var(--me-error-border);
+        background: var(--me-error-bg);
+        color: var(--me-error-text);
+        border-radius: 6px;
+        padding: 10px 14px;
+        white-space: pre-wrap;
+        font-family: Consolas, monospace;
+        font-size: 12px;
+        z-index: 5;
+      }
+      #me-canvas-empty {
+        position: absolute; inset: 0;
+        display: flex; align-items: center; justify-content: center;
+        color: var(--me-muted); font-size: 15px;
+        z-index: 4; pointer-events: none;
+      }
+
+      #me-splitter {
+        flex: none;
+        width: 5px;
+        cursor: col-resize;
+        background: var(--me-border);
+      }
+      #me-splitter:hover, #me-split-a:hover, #me-split-b:hover { background: var(--me-accent); }
+      #me-split-a, #me-split-b { flex: none; width: 5px; cursor: col-resize; background: var(--me-border); }
+      #me-split-a[hidden], #me-split-b[hidden] { display: none; }
+
+      /* ---------------- output pane ---------------- */
+      #me-output-pane {
+        position: relative;
+        flex: 1 1 auto;
+        min-width: 160px;
+        overflow: hidden;
+        outline: none;
+        background: var(--me-canvas);
+      }
+      #me-output-scroll { width: 100%; height: 100%; overflow: auto; padding: 14px; }
+      #me-output svg { display: block; margin: 0 auto; max-width: 100%; height: auto; }
+      #me-output-error {
+        position: absolute;
+        left: 12px; right: 12px; top: 12px;
+        max-width: 560px;
+        margin: 0 auto;
+        border: 1px solid var(--me-error-border);
+        background: var(--me-error-bg);
+        color: var(--me-error-text);
+        border-radius: 6px;
+        padding: 8px 12px;
+        white-space: pre-wrap;
+        font-family: Consolas, monospace;
+        font-size: 12px;
+      }
+
+      /* ---------------- text pane ---------------- */
+      #me-text-pane {
+        flex: 0 0 40%;
+        min-width: 180px;
+        display: flex;
+        overflow: hidden;
+        outline: none;
+        background: var(--me-bg);
+      }
+      #me-gutter {
+        flex: none;
+        width: 46px;
+        overflow: hidden;
+        padding: 8px 6px 8px 0;
+        text-align: right;
+        font-family: Consolas, monospace;
+        font-size: 12px;
+        line-height: 1.5;
+        color: var(--me-muted);
+        background: var(--me-panel);
+        border-right: 1px solid var(--me-border);
+        user-select: none;
+        white-space: pre;
+      }
+      #me-gutter .ln-err { color: var(--me-error-text); font-weight: 700; }
+      #me-gutter .ln-sel { color: var(--me-accent); font-weight: 700; }
+      #me-text-wrap { position: relative; flex: 1; overflow: hidden; }
+      #me-text-underlay {
+        position: absolute; inset: 0;
+        overflow: hidden;
+        font: 12px/1.5 Consolas, monospace;
+        padding: 8px;
+        white-space: pre;
+        color: var(--me-text); /* default ink; tokens override below */
+      }
+      #me-text-underlay .hl-err { background: var(--me-error-bg); }
+      #me-text-underlay .hl-sel { background: var(--me-accent-soft); }
+      #me-text {
+        position: absolute; inset: 0;
+        width: 100%; height: 100%;
+        border: none; outline: none; resize: none;
+        margin: 0; padding: 8px;
+        font: 12px/1.5 Consolas, monospace;
+        background: transparent;
+        color: transparent; /* the underlay paints the highlighted text */
+        white-space: pre;
+        overflow: auto;
+        caret-color: var(--me-accent);
+      }
+      #me-text::selection { background: var(--me-accent-soft); }
+      /* token colors for the highlight underlay */
+      .tok-kw { color: #0d7de8; font-weight: 600; }
+      .tok-arr { color: #8250df; font-weight: 600; }
+      .tok-str { color: #0a7d33; }
+      .tok-num { color: #b25900; }
+      .tok-com { color: var(--me-muted); font-style: italic; }
+      .tok-br { color: var(--me-muted); }
+      .tok-meta { color: #1f7a8c; }
+      .tok-front { color: var(--me-muted); font-weight: 600; }
+      [data-skin="dark"] .tok-kw { color: #79c0ff; }
+      [data-skin="dark"] .tok-arr { color: #d2a8ff; }
+      [data-skin="dark"] .tok-str { color: #7ee787; }
+      [data-skin="dark"] .tok-num { color: #ffa657; }
+      [data-skin="dark"] .tok-meta { color: #76d7ea; }
+
+      /* ---------------- properties panel (docked below the visual pane;
+          it is a subelement of the visual pane and hides with it) --------- */
+      #me-props {
+        flex: none;
+        height: 190px;
+        border-top: 1px solid var(--me-border);
+        background: var(--me-panel);
+        padding: 8px 12px;
+        overflow-y: auto;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px 20px;
+        align-content: flex-start;
+      }
+      #me-props[hidden] { display: none; }
+      #me-props h3 {
+        flex-basis: 100%;
+        margin: 0;
+        font-size: 12px;
+        text-transform: uppercase;
+        color: var(--me-muted);
+      }
+      #me-props .pf { display: flex; flex-direction: column; min-width: 190px; flex: 1 1 190px; }
+      #me-props label { margin: 4px 0 2px; color: var(--me-muted); font-size: 12px; }
+      #me-props input, #me-props select, #me-props textarea {
+        font: inherit;
+        color: var(--me-text);
+        background: var(--me-bg);
+        border: 1px solid var(--me-border);
+        border-radius: 4px;
+        padding: 3px 6px;
+        width: 100%;
+      }
+      #me-props textarea { min-height: 70px; font-family: Consolas, monospace; font-size: 12px; }
+      #me-props .xy { display: flex; gap: 6px; }
+      #me-props .pf.wide { flex-basis: 100%; }
+      #me-props button {
+        font: inherit;
+        align-self: flex-start;
+        color: var(--me-text);
+        background: var(--me-bg);
+        border: 1px solid var(--me-border);
+        border-radius: 4px;
+        padding: 3px 10px;
+        cursor: pointer;
+      }
+      #me-props button:hover { border-color: var(--me-accent); }
+      #me-props button.danger { color: var(--me-error-text); border-color: var(--me-error-border); }
+      #me-props .xy { display: flex; gap: 6px; align-items: center; }
+
+      /* ---------------- status bar ---------------- */
+      #me-status {
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 3px 10px;
+        border-top: 1px solid var(--me-border);
+        background: var(--me-panel);
+        color: var(--me-muted);
+        font-size: 12px;
+        user-select: none;
+      }
+      #me-status .spacer { flex: 1; }
+      #st-state.error { color: var(--me-error-text); font-weight: 600; }
+      #st-state.ok { color: var(--me-accent); }
+
+      /* ---------------- popovers & modal ---------------- */
+      #me-menu-layer { position: fixed; inset: 0; z-index: 20; display: none; }
+      #me-menu-layer.open { display: block; }
+      .me-menu {
+        position: fixed;
+        min-width: 200px;
+        max-height: 60vh;
+        overflow-y: auto;
+        background: var(--me-bg);
+        border: 1px solid var(--me-border);
+        border-radius: 6px;
+        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+        padding: 4px;
+        z-index: 21;
+      }
+      .me-menu .menu-head {
+        font-size: 11px;
+        text-transform: uppercase;
+        color: var(--me-muted);
+        padding: 5px 8px 2px;
+      }
+      .me-menu button {
+        display: flex;
+        width: 100%;
+        text-align: left;
+        font: inherit;
+        color: var(--me-text);
+        background: none;
+        border: none;
+        border-radius: 4px;
+        padding: 5px 8px;
+        cursor: pointer;
+        gap: 8px;
+        align-items: baseline;
+      }
+      .me-menu button:hover { background: var(--me-panel); }
+      .me-menu button small { color: var(--me-muted); margin-left: auto; }
+
+      #me-modal-layer { position: fixed; inset: 0; z-index: 30; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,0.35); }
+      #me-modal-layer.open { display: flex; }
+      #me-modal {
+        background: var(--me-bg);
+        border: 1px solid var(--me-border);
+        border-radius: 8px;
+        min-width: 360px;
+        max-width: 520px;
+        padding: 16px 18px;
+      }
+      #me-modal h2 { margin: 0 0 10px; font-size: 15px; }
+      #me-modal .modal-buttons { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
+      #me-modal button {
+        font: inherit;
+        color: var(--me-text);
+        background: var(--me-panel);
+        border: 1px solid var(--me-border);
+        border-radius: 5px;
+        padding: 5px 12px;
+        cursor: pointer;
+      }
+      #me-modal button.primary { background: var(--me-accent); border-color: var(--me-accent); color: #fff; }
+
+      #me-inline-edit {
+        position: absolute;
+        z-index: 10;
+        font: 12px/1.4 Consolas, monospace;
+        color: #111;
+        background: #fff;
+        border: 2px solid var(--me-accent);
+        border-radius: 3px;
+        padding: 1px 4px;
+        min-width: 90px;
+      }
+      #me-drop-ring { position: fixed; inset: 4px; border: 2px dashed var(--me-accent); border-radius: 8px; z-index: 40; pointer-events: none; display: none; }
+      body[data-drop] #me-drop-ring { display: block; }
+      /* The hidden attribute always wins over display rules. */
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <header id="me-toolbar">
+      <span id="tb-title">Untitled</span><span id="tb-dirty" hidden>●</span>
+      <button id="tb-new" title="New diagram">New ▾</button>
+      <button id="tb-open" title="Open (Ctrl+O)">Open</button>
+      <button id="tb-save" title="Save (Ctrl+S)">Save</button>
+      <button id="tb-saveas" title="Save As (Ctrl+Shift+S)">Save As…</button>
+      <span class="sep"></span>
+      <button id="tb-undo" title="Undo (Ctrl+Z)">↶</button>
+      <button id="tb-redo" title="Redo (Ctrl+Y)">↷</button>
+      <span class="sep"></span>
+      <button id="tb-addnode" title="Add a node or element">Add ▾</button>
+      <button id="tb-connect" title="Connect: click source, then target">Connect</button>
+      <button id="tb-delete" title="Delete selection (Del)">Delete</button>
+      <span class="sep"></span>
+      <span style="color:var(--me-muted); font-size:11px; text-transform:uppercase;">Panels</span>
+      <button id="tb-p-text" class="active" title="Toggle text panel">Text</button>
+      <button id="tb-p-visual" class="active" title="Toggle visual editor panel">Visual</button>
+      <button id="tb-p-output" class="active" title="Toggle rendered output panel">Rendering</button>
+      <span class="sep"></span>
+      <button id="tb-zoomout" title="Zoom out">−</button>
+      <span id="tb-zoom">100%</span>
+      <button id="tb-zoomin" title="Zoom in">+</button>
+      <button id="tb-fit" title="Fit diagram (Ctrl+0)">Fit</button>
+      <span class="spacer"></span>
+      <button id="tb-copy" title="Copy / export">Export ▾</button>
+      <button id="tb-theme" title="Skin">Theme ▾</button>
+    </header>
+
+    <main id="me-split">
+      <section id="me-text-pane" tabindex="-1" aria-label="Mermaid source">
+        <div id="me-gutter"></div>
+        <div id="me-text-wrap">
+          <div id="me-text-underlay"></div>
+          <textarea id="me-text" spellcheck="false" wrap="off"></textarea>
+        </div>
+      </section>
+      <div id="me-split-a"></div>
+      <section id="me-canvas-pane" tabindex="-1" aria-label="Visual editor">
+        <aside id="me-palette" aria-label="Element palette"></aside>
+        <div id="me-canvas-scroll">
+          <div id="me-canvas-inner">
+            <div id="me-canvas"></div>
+            <svg id="me-overlay"></svg>
+          </div>
+        </div>
+        <div id="me-canvas-error" hidden></div>
+        <div id="me-canvas-empty" hidden>No diagram — use <b>New</b> or <b>Open</b></div>
+        <aside id="me-props" hidden></aside>
+      </section>
+      <div id="me-split-b"></div>
+      <section id="me-output-pane" aria-label="Rendered output">
+        <div id="me-output-scroll">
+          <div id="me-output"></div>
+        </div>
+        <div id="me-output-error" hidden></div>
+      </section>
+    </main>
+
+    <footer id="me-status">
+      <span id="st-type">–</span>
+      <span id="st-tier"></span>
+      <span id="st-counts"></span>
+      <span class="spacer"></span>
+      <span id="st-state"></span>
+      <span id="st-pos"></span>
+    </footer>
+
+    <div id="me-menu-layer"></div>
+    <div id="me-modal-layer"><div id="me-modal"></div></div>
+    <input id="me-inline-edit" hidden />
+    <div id="me-drop-ring"></div>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

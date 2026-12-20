@@ -1,0 +1,68 @@
+# AGENTS.md — MermaidEditor
+
+## About this document
+
+- **Kind:** repo-level convention contract.
+- **Read by:** any agent working in this repository; **written by:** maintainers.
+- **Related:** `README.md` (product + build), `ROADMAP.md` (the tracker).
+
+## What this project is
+
+**MermaidEditor** — an offline see-what-you-get desktop editor for Mermaid
+diagrams (Tauri 2: Rust shell + OS webview; runtime declares **no network
+capability**; all assets bundled). Scope line: the **visual editor generates
+Mermaid**, the **text stays editable**, and the panels sync both ways.
+
+Pin the exact mermaid version (`13.0.0`) — the AST and `data-ast` mapping it
+exposes are experimental and may change in any release.
+
+## Where the code lives
+
+- `frontend/engine/` — pure TypeScript (no DOM, no Tauri): model, parsers,
+  serializers, ops, path surgery. Everything here is headless-testable;
+  **any parser/serializer change must keep `npm test` green** (round-trip
+  stability: `serialize(parse(serialize(t))) === serialize(t)`).
+- `frontend/editor/` — DOM layer. The canvas applies pins via transforms and
+  edge surgery; keep it tolerant of mermaid DOM changes (adapters use
+  `data-ast` first, label-text fallbacks second).
+- `frontend/bridge/` — the only module allowed to import `@tauri-apps/*`
+  (enforced by ESLint).
+- `src-tauri/` — the only crate that talks to Tauri. Native dialogs, file IO,
+  settings, clipboard. No registry writes, no network.
+
+## Conventions
+
+- **Established-library check (per feature).** Before hand-rolling UI or
+  systems code, check for an established library — first-party framework
+  APIs (Tauri menu/dialog/clipboard), then established OSS (base64 crate,
+  CodeMirror 6 + the mermaid language-service packages, svg-pan-zoom,
+  interact.js, lucide). Hand-rolled code needs a stated reason (bundle size,
+  offline determinism, pinned experimental upstream).
+- **Never kill a process the user may be using.** The TUI session itself may
+  be titled "MermaidEditor" — never kill by window title, and never kill by
+  name alone. A test instance may only be terminated when ALL hold:
+  spawned with `Start-Process -PassThru` in this session ·
+  `ProcessName -eq 'MermaidEditor'` ·
+  executable path ends with `src-tauri\target\release\MermaidEditor.exe`.
+- **Rust:** `cargo fmt` + `cargo clippy -- -D warnings` are law.
+- **TypeScript:** strict; `tsc --noEmit` and ESLint clean are part of the gate.
+- **Engine purity:** never import DOM or Tauri types into `frontend/engine/`.
+- **Serialization is deterministic** — same model in, same text out, always.
+- **Templates are render-tested**: a New-diagram template that mermaid 13
+  rejects fails the gate in `tests/templates.test.mjs`. Fix the keyword
+  there, never in front of the user.
+- Workflow/tracking is `ROADMAP.md` alone.
+
+## The verification gate
+
+`npm run gate` — steps: frontend build · typecheck · ESLint · engine tests ·
+`cargo fmt --check` · `cargo clippy -D warnings` · `cargo build --release` ·
+`cargo test`. The gate exits non-zero unless **every** step exits 0.
+A run that passes by suppressing diagnostics does not count as done.
+
+## What "done" means
+
+Done is a green gate plus the behavior demonstrated: for editor changes,
+that means the engine tests for the touched families pass and the frontend
+builds; for shell changes, cargo fmt/clippy/test pass. State what is *not*
+done — honest scope is part of done.

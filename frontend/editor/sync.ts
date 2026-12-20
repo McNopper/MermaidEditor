@@ -1,0 +1,371 @@
+// The sync controller: the single owner of the document state. Text edits
+// flow text -> parse -> model -> render; visual ops flow model -> ops ->
+// serialize -> text -> render. Whichever side the user drives updates the
+// other; focus never changes hands (the non-driving pane is updated in
+// place, never given focus).
+
+import { parseDiagram, serializeDiagram, applyOp, docStats } from "../engine";
+import type { MeDoc, MeOp } from "../engine/types";
+import { TextPane } from "./textpane";
+import { Canvas, type Selection } from "./canvas";
+import { OutputPane } from "./outputpane";
+import { PropsPanel } from "./props";
+import type { DocStats } from "../engine/types";
+
+export interface SyncHandlers {
+  onStatus: (st: {
+    ok: boolean;
+    error?: string;
+    errorLine?: number;
+    dirty: boolean;
+    stats: DocStats | null;
+    /** Set when a visual edit was rolled back (by-design guarantee). */
+    rolledBack?: boolean;
+  }) => void;
+  onSelection: (sel: Selection | null) => void;
+  onDirty: (dirty: boolean) => void;
+}
+
+export class Sync {
+  doc: MeDoc | null = null;
+  dirty = false;
+  private undoStack: MeDoc[] = [];
+  private redoStack: MeDoc[] = [];
+  private selection: Selection | null = null;
+  private renderGen = 0;
+  /** Previous doc held while a visual edit's render is in flight. */
+  private rollbackDoc: MeDoc | null = null;
+  /** The text of the in-flight visual-edit render (rollback key). */
+  private lastVisualText: string | null = null;
+
+  readonly textPane: TextPane;
+  readonly canvas: Canvas;
+  readonly outputPane: OutputPane;
+  private props: PropsPanel;
+  private handlers: SyncHandlers;
+
+  constructor(handlers: SyncHandlers) {
+    this.handlers = handlers;
+    this.textPane = new TextPane({
+      onChange: (text) => this.textEdited(text),
+      onCursor: () => undefined,
+      onFocus: () => undefined,
+    });
+    this.canvas = new Canvas({
+      onSelect: (sel) => this.selectionChanged(sel),
+      onOp: (op) => this.canvasOp(op),
+      onConnect: (from, to) => this.connect(from, to),
+      onRendered: (info) => {
+        // By-design guarantee: a VISUAL edit must never leave the app in an
+        // error state. If the render of a visual edit fails, roll the edit
+        // back so the document stays valid and rendered.
+        if (
+          !info.ok &&
+          info.text !== undefined &&
+          info.text === this.lastVisualText &&
+          this.rollbackDoc
+        ) {
+          const prev = this.rollbackDoc;
+          this.rollbackDoc = null;
+          this.lastVisualText = null;
+          this.doc = prev;
+          this.textPane.setValue(serializeDiagram(prev));
+          void this.renderAll(true);
+          this.handlers.onStatus({
+            ok: true,
+            dirty: this.dirty,
+            stats: docStats(prev),
+            rolledBack: true,
+          });
+          return;
+        }
+        this.handlers.onStatus({
+          ok: info.ok,
+          error: info.error,
+          errorLine: info.line,
+          dirty: this.dirty,
+          stats: this.doc ? docStats(this.doc) : null,
+        });
+        if (!info.ok && info.line) this.textPane.setErrorLine(info.line);
+      },
+    });
+    this.outputPane = new OutputPane({
+      onRendered: () => undefined,
+    });
+    this.props = new PropsPanel({
+      onOp: (op) => this.canvasOp(op),
+    });
+    this.canvas.setOnZoom(() => undefined);
+  }
+
+  // ---------------------------------------------------------- text -> model
+
+  private textEdited(text: string): void {
+    if (!this.doc) {
+      // Bootstrap from an empty state: parse creates the doc.
+      const parsed = parseDiagram(text);
+      if (parsed.ok) {
+        this.doc = parsed.doc;
+        this.markDirty();
+        void this.renderAll(false);
+      }
+      return;
+    }
+    const parsed = parseDiagram(text);
+    if (!parsed.ok) {
+      this.textPane.setErrorLine(parsed.error.line ?? null);
+      this.handlers.onStatus({
+        ok: false,
+        error: parsed.error.message,
+        errorLine: parsed.error.line,
+        dirty: this.dirty,
+        stats: docStats(this.doc),
+      });
+      return;
+    }
+    this.textPane.setErrorLine(null);
+    this.doc = parsed.doc;
+    this.markDirty();
+    // The text is the source here: no setValue (it would move the caret).
+    void this.renderAll(false);
+  }
+
+  // ---------------------------------------------------------- canvas -> model
+
+  canvasOp(op: MeOp): void {
+    if (!this.doc) return;
+    const prev = this.doc;
+    this.rollbackDoc = prev;
+    this.undoStack.push(prev);
+    if (this.undoStack.length > 100) this.undoStack.shift();
+    this.redoStack = [];
+    this.doc = applyOp(this.doc, op);
+    this.markDirty();
+    void this.renderAll(true);
+  }
+
+  connect(from: string, to: string): void {
+    const m = this.doc?.model;
+    if (!m) return;
+    switch (m.kind) {
+      case "flowchart":
+        this.canvasOp({ op: "addEdge", from, to });
+        break;
+      case "sequence":
+        this.canvasOp({ op: "addMessage", from, to, label: "New message", arrow: "solid" });
+        break;
+      case "class":
+        this.canvasOp({ op: "addRel", from, to, kind: "association" });
+        break;
+      case "state":
+        this.canvasOp({ op: "addRel", from, to });
+        break;
+      case "er":
+        this.canvasOp({
+          op: "addRel",
+          from,
+          to,
+          left: "exactlyOne",
+          right: "zeroOrMore",
+          identifying: true,
+        });
+        break;
+      default:
+        break;
+    }
+  }
+
+  // ---------------------------------------------------------- document ops
+
+  /** Load a document from text (open / new / undo target). */
+  loadText(text: string): void {
+    const parsed = parseDiagram(text);
+    if (!parsed.ok) {
+      // Keep the text even when unparseable; canvas will show the error.
+      this.textPane.setValue(text);
+      this.textPane.setErrorLine(parsed.error.line ?? null);
+      return;
+    }
+    this.doc = parsed.doc;
+    this.textPane.setValue(text);
+    this.textPane.setErrorLine(null);
+    this.undoStack = [];
+    this.redoStack = [];
+    void this.renderAll(true);
+  }
+
+  currentText(): string {
+    return this.textPane.getValue();
+  }
+
+  markClean(): void {
+    this.dirty = false;
+    this.handlers.onDirty(false);
+  }
+
+  private markDirty(): void {
+    if (!this.dirty) {
+      this.dirty = true;
+      this.handlers.onDirty(true);
+    }
+  }
+
+  undo(): void {
+    const prev = this.undoStack.pop();
+    if (!prev || !this.doc) return;
+    this.redoStack.push(this.doc);
+    this.doc = prev;
+    this.textPane.setValue(serializeDiagram(prev));
+    void this.renderAll(true);
+  }
+
+  redo(): void {
+    const next = this.redoStack.pop();
+    if (!next || !this.doc) return;
+    this.undoStack.push(this.doc);
+    this.doc = next;
+    this.textPane.setValue(serializeDiagram(next));
+    void this.renderAll(true);
+  }
+
+  canUndo(): boolean {
+    return this.undoStack.length > 0;
+  }
+
+  canRedo(): boolean {
+    return this.redoStack.length > 0;
+  }
+
+  // ---------------------------------------------------------- rendering
+
+  private async renderAll(withText: boolean): Promise<void> {
+    if (!this.doc) return;
+    const myGen = ++this.renderGen;
+    const text = serializeDiagram(this.doc);
+    if (withText) this.textPane.setValue(text);
+    // The serialize step may normalize whitespace: reflect once, quietly.
+    if (!withText && text !== this.textPane.getValue()) {
+      // Only rewrite when structure changed (never mid-typing).
+      const typed = this.textPane.getValue();
+      const typedParsed = parseDiagram(typed);
+      const reserialized = typedParsed.ok ? serializeDiagram(typedParsed.doc) : "";
+      if (reserialized !== typed) {
+        this.textPane.setValue(text);
+      }
+    }
+    await this.canvas.render(text, this.doc, { fit: false });
+    if (myGen !== this.renderGen) return;
+    this.outputPane.update(text);
+    this.props.show(this.doc, this.selection);
+    this.handlers.onStatus({
+      ok: true,
+      dirty: this.dirty,
+      stats: docStats(this.doc),
+    });
+    // Keep selection highlight in the text (srcLine of the selected entity).
+    this.updateTextHighlight();
+  }
+
+  private selectionChanged(sel: Selection | null): void {
+    this.selection = sel;
+    this.handlers.onSelection(sel);
+    if (this.doc) this.props.show(this.doc, sel);
+    this.updateTextHighlight();
+  }
+
+  private updateTextHighlight(): void {
+    const sel = this.selection;
+    const doc = this.doc;
+    if (!sel || !doc) {
+      this.textPane.setHighlightLines(null);
+      return;
+    }
+    const line = srcLineOf(doc, sel);
+    this.textPane.setHighlightLines(line ? [line] : null);
+  }
+
+  /** Selection sync from the other direction: text line -> canvas entity. */
+  selectFromTextLine(line: number): void {
+    if (!this.doc) return;
+    const key = keyAtLine(this.doc, line);
+    if (key) {
+      this.canvas.setSelection(key);
+      this.selectionChanged(key);
+    }
+  }
+}
+
+function srcLineOf(doc: MeDoc, sel: Selection): number | null {
+  const m = doc.model;
+  switch (m.kind) {
+    case "flowchart":
+      if (sel.kind === "node") return m.nodes.find((n) => n.id === sel.key)?.srcLine ?? null;
+      if (sel.kind === "edge") return m.edges.find((e) => e.id === sel.key)?.srcLine ?? null;
+      return m.groups.find((g) => g.id === sel.key)?.srcLine ?? null;
+    case "sequence": {
+      const p = m.participants.find((x) => x.id === sel.key);
+      if (p) return p.srcLine;
+      const item = m.items.find((i) => i.key === sel.key);
+      return item && "srcLine" in item ? item.srcLine : null;
+    }
+    case "class":
+      if (sel.kind === "node") return m.entities.find((e) => e.id === sel.key)?.srcLine ?? null;
+      return m.rels.find((r) => r.key === sel.key)?.srcLine ?? null;
+    case "state":
+      if (sel.kind === "node") return m.entities.find((e) => e.id === sel.key)?.srcLine ?? null;
+      return m.rels.find((r) => r.key === sel.key)?.srcLine ?? null;
+    case "er":
+      if (sel.kind === "node") return m.entities.find((e) => e.id === sel.key)?.srcLine ?? null;
+      return m.rels.find((r) => r.key === sel.key)?.srcLine ?? null;
+    case "mindmap":
+      return findMmLine(m.root as MmSrcLine, sel.key);
+    case "pie":
+      return m.slices.find((s) => s.key === sel.key)?.srcLine ?? null;
+    default:
+      return null;
+  }
+}
+
+interface MmSrcLine {
+  key: string;
+  srcLine: number;
+  children: MmSrcLine[];
+}
+
+function findMmLine(
+  root: MmSrcLine,
+  key: string,
+): number | null {
+  if (root.key === key) return root.srcLine;
+  for (const child of root.children) {
+    const hit = findMmLine(child, key);
+    if (hit !== null) return hit;
+  }
+  return null;
+}
+
+function keyAtLine(doc: MeDoc, line: number): Selection | null {
+  const m = doc.model;
+  switch (m.kind) {
+    case "flowchart": {
+      const node = m.nodes.find((n) => n.srcLine === line);
+      if (node) return { kind: "node", key: node.id };
+      const edge = m.edges.find((e) => e.srcLine === line);
+      if (edge) return { kind: "edge", key: edge.id };
+      const group = m.groups.find((g) => g.srcLine === line);
+      if (group) return { kind: "group", key: group.id };
+      return null;
+    }
+    case "sequence": {
+      const p = m.participants.find((x) => x.srcLine === line);
+      if (p) return { kind: "node", key: p.id };
+      const item = m.items.find((i) => "srcLine" in i && i.srcLine === line);
+      if (item && "key" in item && !("line" in item)) {
+        return { kind: "node", key: item.key };
+      }
+      return null;
+    }
+    default:
+      return null;
+  }
+}

@@ -1,0 +1,474 @@
+// The properties panel: shows and edits the selected entity. Every commit
+// becomes one op through the sync controller, so the mermaid text and the
+// canvas regenerate together.
+
+import type { ErAttr, ErCard, FcShape, MeDoc, MeOp } from "../engine/types";
+import type { Selection } from "./canvas";
+
+export interface PropsHandlers {
+  onOp: (op: MeOp) => void;
+}
+
+const SHAPES: Array<[string, string]> = [
+  ["square", "Rectangle"],
+  ["round", "Rounded"],
+  ["stadium", "Stadium"],
+  ["diamond", "Diamond"],
+  ["circle", "Circle"],
+  ["dblcircle", "Double circle"],
+  ["hexagon", "Hexagon"],
+  ["cylinder", "Cylinder"],
+  ["subroutine", "Subroutine"],
+  ["parallelogram", "Parallelogram"],
+  ["parallelogramAlt", "Parallelogram (alt)"],
+  ["trapezoid", "Trapezoid"],
+  ["trapezoidAlt", "Trapezoid (alt)"],
+  ["flag", "Flag"],
+];
+
+const FC_HEADS: Array<[string, string]> = [
+  ["arrow", "Arrow"],
+  ["open", "Open line"],
+  ["circle", "Circle"],
+  ["cross", "Cross"],
+];
+const FC_LINES: Array<[string, string]> = [
+  ["solid", "Solid"],
+  ["dotted", "Dotted"],
+  ["thick", "Thick"],
+];
+const SEQ_ARROWS: Array<[string, string]> = [
+  ["solid", "Solid"],
+  ["dashed", "Dashed"],
+  ["cross", "Cross"],
+  ["open", "Open"],
+  ["async", "Async"],
+  ["asyncDashed", "Async dashed"],
+  ["bidi", "Bidirectional"],
+];
+const CLS_KINDS: Array<[string, string]> = [
+  ["association", "Association"],
+  ["extends", "Inheritance"],
+  ["composition", "Composition"],
+  ["aggregation", "Aggregation"],
+  ["dependency", "Dependency"],
+  ["realizes", "Realizes"],
+  ["link", "Link"],
+];
+const ER_CARDS: Array<[string, string]> = [
+  ["zeroOrOne", "Zero or one"],
+  ["exactlyOne", "Exactly one"],
+  ["zeroOrMore", "Zero or more"],
+  ["oneOrMore", "One or more"],
+];
+
+interface MmLike {
+  key: string;
+  text: string;
+  children: MmLike[];
+}
+
+function findMmNode(root: MmLike, key: string): MmLike | null {
+  if (root.key === key) return root;
+  for (const child of root.children) {
+    const hit = findMmNode(child, key);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+export class PropsPanel {
+  private el: HTMLElement;
+  private handlers: PropsHandlers;
+
+  constructor(handlers: PropsHandlers) {
+    this.handlers = handlers;
+    this.el = document.getElementById("me-props") as HTMLElement;
+  }
+
+  show(doc: MeDoc, sel: Selection | null): void {
+    if (!sel) {
+      this.el.hidden = true;
+      this.el.innerHTML = "";
+      return;
+    }
+    const html = this.build(doc, sel);
+    if (!html) {
+      this.el.hidden = true;
+      return;
+    }
+    this.el.hidden = false;
+    this.el.innerHTML = html;
+    this.wire(doc, sel);
+  }
+
+  private field(id: string, label: string, value: string): string {
+    return `<span class="pf"><label for="${id}">${label}</label><input id="${id}" value="${escapeAttr(value)}" /></span>`;
+  }
+
+  private select(
+    id: string,
+    label: string,
+    options: Array<[string, string]>,
+    value: string,
+  ): string {
+    const opts = options
+      .map(
+        ([v, l]) =>
+          `<option value="${v}"${v === value ? " selected" : ""}>${l}</option>`,
+      )
+      .join("");
+    return `<span class="pf"><label for="${id}">${label}</label><select id="${id}">${opts}</select></span>`;
+  }
+
+  private area(id: string, label: string, value: string, rows = 6): string {
+    return `<span class="pf wide"><label for="${id}">${label}</label><textarea id="${id}" rows="${rows}">${escapeHtml(value)}</textarea></span>`;
+  }
+
+  private build(doc: MeDoc, sel: Selection): string | null {
+    const m = doc.model;
+    const head = `<h3>${escapeHtml(sel.kind)}: ${escapeHtml(sel.key)}</h3>`;
+    const deleteBtn = `<button id="p-delete" class="danger">Delete</button>`;
+
+    if (m.kind === "flowchart") {
+      if (sel.kind === "node") {
+        const node = m.nodes.find((n) => n.id === sel.key);
+        if (!node) return null;
+        return (
+          head +
+          this.field("p-label", "Label", node.label) +
+          this.select("p-shape", "Shape", SHAPES, node.shape) +
+          `<span class="pf"><label>Pin</label><span class="xy">
+             <input id="p-x" type="number" step="1" value="${node.pin ? Math.round(node.pin.x) : ""}" placeholder="x (auto)" />
+             <input id="p-y" type="number" step="1" value="${node.pin ? Math.round(node.pin.y) : ""}" placeholder="y (auto)" />
+           </span></span>` +
+          this.select("p-group", "Subgraph", [
+            ["", "— none —"],
+            ...m.groups.map(
+              (g) => [g.id, g.label || g.id] as [string, string],
+            ),
+          ], node.group ?? "") +
+          `<button id="p-unpin"${node.pin ? "" : " hidden"}>Release pin (auto layout)</button>` +
+          deleteBtn
+        );
+      }
+      if (sel.kind === "edge") {
+        const edge = m.edges.find((e) => e.id === sel.key);
+        if (!edge) return null;
+        return (
+          head +
+          `<span class="pf"><label>Connection</label><b>${escapeHtml(edge.from)} → ${escapeHtml(edge.to)}</b></span>` +
+          this.field("p-label", "Label", edge.label ?? "") +
+          this.select("p-head", "Arrowhead", FC_HEADS, edge.head) +
+          this.select("p-line", "Line", FC_LINES, edge.line) +
+          deleteBtn
+        );
+      }
+      if (sel.kind === "group") {
+        const group = m.groups.find((g) => g.id === sel.key);
+        if (!group) return null;
+        return head + this.field("p-label", "Title", group.label) + deleteBtn;
+      }
+      return null;
+    }
+
+    if (m.kind === "sequence") {
+      const p = m.participants.find((x) => x.id === sel.key);
+      if (p) {
+        return head + this.field("p-label", "Display name", p.label) + deleteBtn;
+      }
+      const item = m.items.find((i) => i.key === sel.key);
+      if (item && "arrow" in item) {
+        return (
+          head +
+          `<span class="pf"><label>Between</label><b>${escapeHtml(item.from)} → ${escapeHtml(item.to)}</b></span>` +
+          this.field("p-label", "Message", item.label) +
+          this.select("p-arrow", "Arrow", SEQ_ARROWS, item.arrow) +
+          deleteBtn
+        );
+      }
+      if (item && "of" in item) {
+        return head + this.field("p-label", "Note text", item.text) + deleteBtn;
+      }
+      return null;
+    }
+
+    if (m.kind === "class") {
+      const e = m.entities.find((x) => x.id === sel.key);
+      if (e) {
+        return (
+          head +
+          this.field("p-label", "Class name", e.id) +
+          this.area("p-members", "Members (one per line)", e.members.join("\n")) +
+          deleteBtn
+        );
+      }
+      const r = m.rels.find((x) => x.key === sel.key);
+      if (r) {
+        return (
+          head +
+          `<span class="pf"><label>Between</label><b>${escapeHtml(r.from)} → ${escapeHtml(r.to)}</b></span>` +
+          this.select("p-kind", "Relation", CLS_KINDS, r.kind) +
+          this.field("p-label", "Label", r.label ?? "") +
+          deleteBtn
+        );
+      }
+      return null;
+    }
+
+    if (m.kind === "state") {
+      const e = m.entities.find((x) => x.id === sel.key);
+      if (e) {
+        return (
+          head +
+          this.field("p-label", "Display name", e.label ?? e.id) +
+          deleteBtn
+        );
+      }
+      const r = m.rels.find((x) => x.key === sel.key);
+      if (r) {
+        return (
+          head +
+          `<span class="pf"><label>Transition</label><b>${escapeHtml(r.from)} → ${escapeHtml(r.to)}</b></span>` +
+          this.field("p-label", "Label", r.label ?? "") +
+          deleteBtn
+        );
+      }
+      return null;
+    }
+
+    if (m.kind === "er") {
+      const e = m.entities.find((x) => x.id === sel.key);
+      if (e) {
+        const attrText = e.attrs
+          .map((a: ErAttr) =>
+            [
+              a.type,
+              a.name,
+              a.keys.join(","),
+              a.comment ? `"${a.comment}"` : "",
+            ]
+              .filter(Boolean)
+              .join(" "),
+          )
+          .join("\n");
+        return (
+          head +
+          this.field("p-label", "Entity name", e.id) +
+          this.area("p-attrs", 'Attributes (type name KEYS "comment")', attrText, 8) +
+          deleteBtn
+        );
+      }
+      const r = m.rels.find((x) => x.key === sel.key);
+      if (r) {
+        return (
+          head +
+          `<span class="pf"><label>Between</label><b>${escapeHtml(r.from)} → ${escapeHtml(r.to)}</b></span>` +
+          this.select("p-left", "Left cardinality", ER_CARDS, r.left) +
+          this.select("p-right", "Right cardinality", ER_CARDS, r.right) +
+          this.select(
+            "p-ident",
+            "Identifying",
+            [
+              ["yes", "Identifying (--)"],
+              ["no", "Non-identifying (..)"],
+            ],
+            r.identifying ? "yes" : "no",
+          ) +
+          this.field("p-label", "Label", r.label ?? "") +
+          deleteBtn
+        );
+      }
+      return null;
+    }
+
+    if (m.kind === "mindmap") {
+      const node = findMmNode(m.root, sel.key);
+      if (node) {
+        return (
+          head +
+          this.field("p-label", "Text", node.text) +
+          `<button id="p-addchild">Add child</button>` +
+          deleteBtn
+        );
+      }
+      return null;
+    }
+
+    if (m.kind === "pie") {
+      const s = m.slices.find((x) => x.key === sel.key);
+      if (s) {
+        return (
+          head +
+          this.field("p-label", "Label", s.label) +
+          this.field("p-value", "Value", String(s.value)) +
+          deleteBtn
+        );
+      }
+      return null;
+    }
+    return null;
+  }
+
+  private wire(doc: MeDoc, sel: Selection): void {
+    const m = doc.model;
+    const labelEl = document.getElementById("p-label") as HTMLInputElement | null;
+    const deleteBtn = document.getElementById("p-delete");
+    labelEl?.addEventListener("change", () => {
+      this.handlers.onOp({ op: "rename", key: sel.key, label: labelEl.value });
+    });
+
+    const shapeEl = document.getElementById("p-shape") as HTMLSelectElement | null;
+    shapeEl?.addEventListener("change", () => {
+      this.handlers.onOp({ op: "setShape", key: sel.key, shape: shapeEl.value as FcShape });
+    });
+
+    const xEl = document.getElementById("p-x") as HTMLInputElement | null;
+    const yEl = document.getElementById("p-y") as HTMLInputElement | null;
+    const applyPin = (): void => {
+      if (!xEl || !yEl) return;
+      const x = parseInt(xEl.value, 10);
+      const y = parseInt(yEl.value, 10);
+      if (Number.isFinite(x) && Number.isFinite(y)) {
+        this.handlers.onOp({ op: "movePin", key: sel.key, pt: { x, y } });
+      }
+    };
+    xEl?.addEventListener("change", applyPin);
+    yEl?.addEventListener("change", applyPin);
+
+    document.getElementById("p-unpin")?.addEventListener("click", () => {
+      this.handlers.onOp({ op: "unpin", key: sel.key });
+    });
+
+    const groupEl = document.getElementById("p-group") as HTMLSelectElement | null;
+    groupEl?.addEventListener("change", () => {
+      const v = groupEl.value;
+      this.handlers.onOp({ op: "setGroup", key: sel.key, group: v.length > 0 ? v : null });
+    });
+
+    const headEl = document.getElementById("p-head") as HTMLSelectElement | null;
+    headEl?.addEventListener("change", () => {
+      this.handlers.onOp({
+        op: "setEdgeStyle",
+        key: sel.key,
+        head: headEl.value as "arrow" | "open" | "circle" | "cross",
+      });
+    });
+    const lineEl = document.getElementById("p-line") as HTMLSelectElement | null;
+    lineEl?.addEventListener("change", () => {
+      this.handlers.onOp({
+        op: "setEdgeStyle",
+        key: sel.key,
+        line: lineEl.value as "solid" | "dotted" | "thick",
+      });
+    });
+
+    const arrowEl = document.getElementById("p-arrow") as HTMLSelectElement | null;
+    arrowEl?.addEventListener("change", () => {
+      this.handlers.onOp({
+        op: "setArrow",
+        key: sel.key,
+        arrow: arrowEl.value as "solid",
+      });
+    });
+
+    const kindEl = document.getElementById("p-kind") as HTMLSelectElement | null;
+    kindEl?.addEventListener("change", () => {
+      this.handlers.onOp({ op: "setRelKind", key: sel.key, kind: kindEl.value });
+    });
+
+    const leftEl = document.getElementById("p-left") as HTMLSelectElement | null;
+    const rightEl = document.getElementById("p-right") as HTMLSelectElement | null;
+    const identEl = document.getElementById("p-ident") as HTMLSelectElement | null;
+    const applyCards = (): void => {
+      if (!leftEl || !rightEl || !identEl) return;
+      this.handlers.onOp({
+        op: "setCards",
+        key: sel.key,
+        left: leftEl.value as ErCard,
+        right: rightEl.value as ErCard,
+        identifying: identEl.value === "yes",
+      });
+    };
+    leftEl?.addEventListener("change", applyCards);
+    rightEl?.addEventListener("change", applyCards);
+    identEl?.addEventListener("change", applyCards);
+
+    const membersEl = document.getElementById("p-members") as HTMLTextAreaElement | null;
+    membersEl?.addEventListener("change", () => {
+      this.handlers.onOp({
+        op: "setMembers",
+        key: sel.key,
+        members: membersEl.value.split("\n"),
+      });
+    });
+
+    const attrsEl = document.getElementById("p-attrs") as HTMLTextAreaElement | null;
+    attrsEl?.addEventListener("change", () => {
+      this.handlers.onOp({
+        op: "setAttrs",
+        key: sel.key,
+        attrs: attrsEl.value
+          .split("\n")
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0)
+          .map(parseAttrLine),
+      });
+    });
+
+    document.getElementById("p-addchild")?.addEventListener("click", () => {
+      this.handlers.onOp({ op: "addChild", parent: sel.key, text: "New idea" });
+    });
+
+    const valueEl = document.getElementById("p-value") as HTMLInputElement | null;
+    valueEl?.addEventListener("change", () => {
+      const v = Number(valueEl.value);
+      if (Number.isFinite(v)) {
+        this.handlers.onOp({ op: "setSliceValue", key: sel.key, value: v });
+      }
+    });
+
+    deleteBtn?.addEventListener("click", () => {
+      this.handlers.onOp({ op: "delete", key: sel.key });
+    });
+
+    void m;
+  }
+}
+
+function parseAttrLine(s: string): ErAttr {
+  let rest = s;
+  let comment: string | null = null;
+  const cm = /\s*"([^"]*)"\s*$/.exec(rest);
+  if (cm) {
+    comment = cm[1] ?? null;
+    rest = rest.slice(0, cm.index);
+  }
+  const tokens = rest.trim().split(/\s+/).filter(Boolean);
+  const keys: string[] = [];
+  while (
+    tokens.length > 0 &&
+    /^(PK|FK|UK)(,(PK|FK|UK))*$/.test(tokens[tokens.length - 1] ?? "")
+  ) {
+    const top = tokens.pop();
+    if (top) keys.unshift(...top.split(","));
+  }
+  if (tokens.length === 0) return { name: "attr", type: null, keys, comment };
+  if (tokens.length === 1) {
+    return { name: tokens[0] ?? "attr", type: null, keys, comment };
+  }
+  return {
+    name: tokens[tokens.length - 1] ?? "attr",
+    type: tokens.slice(0, -1).join(" ") || null,
+    keys,
+    comment,
+  };
+}
+
+function escapeAttr(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
