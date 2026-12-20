@@ -34,6 +34,9 @@ general, proven with real pointer input.
 
 ### Added
 
+- **License/ban/source gate step**: `cargo deny check licenses bans
+  sources` (policy in `deny.toml`, mirroring the MarkdownViewer reference's
+  approved free/open list) now runs inside `npm run gate` and CI.
 - `tools/ui-run.mjs dragtest`: 30 real-pointer checks (live follow
   mid-drag, commit, re-drag, self-loop, label, parallel, both-ends-pinned,
   cancel, ghost sync, overlay alignment, mapping completeness, subgraph

@@ -85,7 +85,8 @@ credits) · `tsc --noEmit` · ESLint · the headless engine test suite (188
 tests: parse/serialize round-trips for every diagram family, visual ops,
 path surgery incl. self-loop congruence, plus a **render smoke test that
 renders every New-diagram template through mermaid 13 in Node**) · `cargo
-fmt --check` · `cargo clippy -D warnings` · `cargo build --release` ·
+fmt --check` · `cargo clippy -D warnings` · **`cargo deny check licenses
+bans sources`** (the `deny.toml` policy) · `cargo build --release` ·
 `cargo test` · the **About-credits freshness check** (regenerates
 `src-tauri/credits.txt` in memory and compares). It exits non-zero unless
 every step exits 0. Full output lands in `gate-logs/`.

@@ -19,8 +19,9 @@ const steps = [
   ["4-engine-tests", "node", ["--test", "tests/engine.test.mjs", "tests/templates.test.mjs", "tests/fixtures.test.mjs"]],
   ["5-rust-fmt", "cargo", ["fmt", "--all", "--", "--check"]],
   ["6-rust-clippy", "cargo", ["clippy", "--all-targets", "--", "-D", "warnings"]],
-  ["7-rust-build", "cargo", ["build", "--release"]],
-  ["8-rust-tests", "cargo", ["test"]],
+  ["7-cargo-deny", "cargo", ["deny", "check", "licenses", "bans", "sources"]],
+  ["8-rust-build", "cargo", ["build", "--release"]],
+  ["9-rust-tests", "cargo", ["test"]],
 ];
 
 /** The About credits: regenerate in memory and compare with the committed
@@ -67,13 +68,13 @@ writeFileSync(
 );
 if (creditsError) failed = true;
 results.push({
-  name: "9-credits-freshness",
+  name: "10-credits-freshness",
   ok: !creditsError,
   code: creditsError ? 1 : 0,
   log: "credits-freshness.log",
 });
 console.log(
-  `${creditsError ? "FAIL" : "PASS"}  9-credits-freshness${creditsError ? `  (${creditsError})` : ""}  -> gate-logs/credits-freshness.log`,
+  `${creditsError ? "FAIL" : "PASS"}  10-credits-freshness${creditsError ? `  (${creditsError})` : ""}  -> gate-logs/credits-freshness.log`,
 );
 
 console.log("\n===== GATE SUMMARY =====");

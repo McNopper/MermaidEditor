@@ -57,7 +57,8 @@ exposes are experimental and may change in any release.
 
 `npm run gate` — steps: frontend build (also regenerates the About credits) ·
 typecheck · ESLint · engine tests · `cargo fmt --check` ·
-`cargo clippy -D warnings` · `cargo build --release` · `cargo test` ·
+`cargo clippy -D warnings` · `cargo deny check licenses bans sources`
+(the `deny.toml` policy) · `cargo build --release` · `cargo test` ·
 About-credits freshness. The gate exits non-zero unless **every** step exits
 0. A run that passes by suppressing diagnostics does not count as done.
 

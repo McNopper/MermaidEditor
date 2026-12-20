@@ -42,6 +42,12 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      # The gate's license/ban/source policy (deny.toml) is enforced by
+      # cargo-deny; installed once per runner, compiled from the locked
+      # crates.io source (no external binary downloads).
+      - name: Install cargo-deny
+        run: cargo install cargo-deny --locked
+
       # Warm the registry so builds work without network assumptions
       # beyond crates.io.
       - name: Fetch crates
@@ -51,7 +57,7 @@ jobs:
       - name: npm ci
         run: npm ci
 
-      - name: Gate (frontend build, typecheck, eslint, engine tests, fmt, clippy, build, tests, credits freshness)
+      - name: Gate (frontend build, typecheck, eslint, engine tests, fmt, clippy, cargo-deny, build, tests, credits freshness)
         run: node tools/verify.mjs
 
       # The gate writes each step's full output to gate-logs/ - capture it
