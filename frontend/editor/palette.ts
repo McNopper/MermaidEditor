@@ -1,25 +1,37 @@
-// The draggable element palette: chips per diagram family that the user
-// drags onto the canvas; the drop point decides where the new element goes
-// (pinned there for flowchart nodes). Rendered per document family.
+// The draggable element palette, draw.io-style: collapsible categories per
+// diagram family; every supported element is a chip that can be dragged
+// onto the canvas (the drop point decides where it goes — pinned there for
+// flowchart nodes) or clicked (added at the view center).
+//
+// Drag is POINTER-based (pointerdown on a chip, pointerup over the
+// canvas), not HTML5 drag-and-drop: Tauri's file-drop interception
+// (`dragDropEnabled: true`) swallows HTML5 drag events on WebView2, while
+// pointer events always reach the page. File drops keep working through the
+// Tauri drag-drop event.
 
 import type { MeDoc, MeOp, Pt } from "../engine/types";
 
 export interface PaletteHandlers {
-  /** True when the current family supports visual palette elements. */
+  /** Current diagram family (model kind) or null when not editable. */
   family: () => string | null;
-  /** Execute the op for a chip; `pt` is the svg-space drop point. */
-  onDropElement: (op: MeOp, pt: Pt) => void;
+  /** Execute ops for a dropped/clicked chip as one batch. */
+  onDropElement: (ops: MeOp[], pt: Pt) => void;
   svgPointFromClient: (x: number, y: number) => Pt;
 }
 
 interface ChipDef {
-  /** DataTransfer payload kind. */
+  /** Element kind (informational; the drop site is what matters). */
   kind: string;
   /** Small glyph shown on the chip. */
   glyph: string;
   label: string;
-  /** Builds the op for a drop (or palette click). */
-  op: (pt: Pt) => MeOp;
+  /** Builds the ops for a drop (or palette click). */
+  build: (pt: Pt, doc: MeDoc | null) => MeOp[];
+}
+
+interface CategoryDef {
+  label: string;
+  chips: ChipDef[];
 }
 
 const FC_SHAPES: Array<[string, string, string, string]> = [
@@ -38,50 +50,147 @@ const FC_SHAPES: Array<[string, string, string, string]> = [
   ["flag", "⚑", "Flag", "Tag"],
 ];
 
-function chipsFor(kind: string): ChipDef[] {
+const nodeChip = (
+  shape: string,
+  glyph: string,
+  label: string,
+  hint: string,
+): ChipDef => ({
+  kind: "node",
+  glyph,
+  label,
+  build: (pt) => [{ op: "addNode", shape: shape as "square", label: hint, pt }],
+});
+
+function categoriesFor(kind: string): CategoryDef[] {
   switch (kind) {
     case "flowchart":
       return [
-        ...FC_SHAPES.map(
-          ([shape, glyph, label, hint]): ChipDef => ({
-            kind: "node",
-            glyph,
-            label,
-            op: (pt) => ({ op: "addNode", shape: shape as "square", label: hint, pt }),
-          }),
-        ),
         {
-          kind: "group",
-          glyph: "▦",
-          label: "Subgraph",
-          op: () => ({ op: "addGroup", label: "Group" }),
+          label: "Shapes",
+          chips: FC_SHAPES.map(([shape, glyph, label, hint]) =>
+            nodeChip(shape, glyph, label, hint),
+          ),
+        },
+        {
+          label: "Containers",
+          chips: [
+            {
+              kind: "group",
+              glyph: "▦",
+              label: "Subgraph",
+              build: () => [{ op: "addGroup", label: "Group" }],
+            },
+          ],
         },
       ];
     case "sequence":
       return [
-        { kind: "participant", glyph: "▢", label: "Participant", op: () => ({ op: "addParticipant", label: "Participant" }) },
-        { kind: "actor", glyph: "☻", label: "Actor", op: () => ({ op: "addParticipant", label: "Actor", actor: true }) },
+        {
+          label: "Participants",
+          chips: [
+            {
+              kind: "participant",
+              glyph: "▢",
+              label: "Participant",
+              build: () => [{ op: "addParticipant", label: "Participant" }],
+            },
+            {
+              kind: "actor",
+              glyph: "☻",
+              label: "Actor",
+              build: () => [{ op: "addParticipant", label: "Actor", actor: true }],
+            },
+          ],
+        },
+        {
+          label: "Annotations",
+          chips: [
+            {
+              kind: "note",
+              glyph: "🗨",
+              label: "Note",
+              build: (_pt, doc) => {
+                const m = doc?.model;
+                if (m?.kind === "sequence" && m.participants[0]) {
+                  return [
+                    {
+                      op: "addNote",
+                      anchor: "over",
+                      of: [m.participants[0].id],
+                      text: "Note",
+                    },
+                  ];
+                }
+                return [
+                  { op: "addParticipant", label: "Participant" },
+                  { op: "addNote", anchor: "over", of: ["Participant"], text: "Note" },
+                ];
+              },
+            },
+          ],
+        },
       ];
     case "class":
-      return [{ kind: "class", glyph: "▣", label: "Class", op: () => ({ op: "addClass", label: "Class" }) }];
+      return [
+        {
+          label: "Elements",
+          chips: [
+            { kind: "class", glyph: "▣", label: "Class", build: () => [{ op: "addClass", label: "Class" }] },
+          ],
+        },
+      ];
     case "state":
-      return [{ kind: "state", glyph: "▢", label: "State", op: () => ({ op: "addState", label: "state" }) }];
+      return [
+        {
+          label: "Elements",
+          chips: [
+            { kind: "state", glyph: "▢", label: "State", build: () => [{ op: "addState", label: "state" }] },
+          ],
+        },
+      ];
     case "er":
-      return [{ kind: "entity", glyph: "▤", label: "Entity", op: () => ({ op: "addClass", label: "ENTITY" }) }];
+      return [
+        {
+          label: "Elements",
+          chips: [
+            { kind: "entity", glyph: "▤", label: "Entity", build: () => [{ op: "addClass", label: "ENTITY" }] },
+          ],
+        },
+      ];
     case "mindmap":
-      return [{ kind: "mindmap", glyph: "◉", label: "Node", op: () => ({ op: "addChild", parent: null, text: "New idea" }) }];
+      return [
+        {
+          label: "Elements",
+          chips: [
+            { kind: "mindmap", glyph: "◉", label: "Node", build: () => [{ op: "addChild", parent: null, text: "New idea" }] },
+          ],
+        },
+      ];
     case "pie":
-      return [{ kind: "slice", glyph: "◔", label: "Slice", op: () => ({ op: "addSlice", label: "Slice", value: 10 }) }];
+      return [
+        {
+          label: "Elements",
+          chips: [
+            { kind: "slice", glyph: "◔", label: "Slice", build: () => [{ op: "addSlice", label: "Slice", value: 10 }] },
+          ],
+        },
+      ];
     default:
       return [];
   }
 }
 
-const MIME = "application/x-me-element";
+/** The chip currently under a pointer drag (module-wide: one pointer). */
+let activeDragChip: ChipDef | null = null;
+let lastDropAt = 0;
 
 export class Palette {
   private el: HTMLElement;
   private handlers: PaletteHandlers;
+  private doc: MeDoc | null = null;
+  /** Collapsed category keys ("kind/label"). */
+  private collapsed = new Set<string>();
 
   constructor(elId: string, handlers: PaletteHandlers) {
     this.el = document.getElementById(elId) as HTMLElement;
@@ -90,47 +199,83 @@ export class Palette {
 
   /** Rebuild the chips for the current document family. */
   refresh(doc: MeDoc | null): void {
+    this.doc = doc;
     const kind = doc && doc.tier === "visual" ? doc.model.kind : null;
-    const chips = kind ? chipsFor(kind) : [];
-    this.el.hidden = chips.length === 0;
+    const cats = kind ? categoriesFor(kind) : [];
+    this.el.hidden = cats.length === 0;
     this.el.innerHTML = "";
-    if (chips.length === 0) return;
+    if (cats.length === 0) return;
 
     const head = document.createElement("div");
     head.className = "pal-head";
     head.textContent = "Elements";
     this.el.appendChild(head);
 
-    for (const chip of chips) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "pal-chip";
-      btn.draggable = true;
-      btn.title = `Drag onto the canvas — ${chip.label}`;
-      const glyph = document.createElement("span");
-      glyph.className = "pal-glyph";
-      glyph.textContent = chip.glyph;
-      const label = document.createElement("span");
-      label.className = "pal-label";
-      label.textContent = chip.label;
-      btn.appendChild(glyph);
-      btn.appendChild(label);
+    for (const cat of cats) {
+      const key = `${kind}/${cat.label}`;
+      const collapsed = this.collapsed.has(key);
 
-      btn.addEventListener("dragstart", (ev) => {
-        ev.dataTransfer?.setData(MIME, chip.kind);
-        ev.dataTransfer?.setData("text/plain", chip.label);
-        if (ev.dataTransfer) ev.dataTransfer.effectAllowed = "copy";
+      const catHead = document.createElement("button");
+      catHead.type = "button";
+      catHead.className = "pal-cat" + (collapsed ? " collapsed" : "");
+      catHead.setAttribute("aria-expanded", collapsed ? "false" : "true");
+      const chevron = document.createElement("span");
+      chevron.className = "pal-chevron";
+      chevron.textContent = collapsed ? "▸" : "▾";
+      const catLabel = document.createElement("span");
+      catLabel.textContent = cat.label;
+      const count = document.createElement("span");
+      count.className = "pal-count";
+      count.textContent = String(cat.chips.length);
+      catHead.append(chevron, catLabel, count);
+      catHead.addEventListener("click", (ev) => {
+        // A drag that ends on a category header must not toggle it.
+        if (Date.now() - lastDropAt < 400) return;
+        ev.stopPropagation();
+        if (this.collapsed.has(key)) this.collapsed.delete(key);
+        else this.collapsed.add(key);
+        this.refresh(this.doc);
       });
-      // Click = add at view center (drag = add where dropped).
-      btn.addEventListener("click", () => {
-        const pt = this.handlers.svgPointFromClient(
-          this.el.getBoundingClientRect().width + 160,
-          160,
-        );
-        this.handlers.onDropElement(chip.op(pt), pt);
-      });
-      this.el.appendChild(btn);
+      this.el.appendChild(catHead);
+
+      if (collapsed) continue;
+      const body = document.createElement("div");
+      body.className = "pal-body";
+      for (const chip of cat.chips) this.appendChip(body, chip);
+      this.el.appendChild(body);
     }
+  }
+
+  private appendChip(body: HTMLElement, chip: ChipDef): void {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "pal-chip";
+    btn.title = `Drag onto the canvas — ${chip.label}`;
+    const glyph = document.createElement("span");
+    glyph.className = "pal-glyph";
+    glyph.textContent = chip.glyph;
+    const label = document.createElement("span");
+    label.className = "pal-label";
+    label.textContent = chip.label;
+    btn.appendChild(glyph);
+    btn.appendChild(label);
+
+    btn.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0) return;
+      activeDragChip = chip;
+      document.body.classList.add("palette-dragging");
+    });
+    // Click (pointer stayed on the chip) = add at the view center. A drag
+    // ending over the canvas suppresses this via lastDropAt.
+    btn.addEventListener("click", () => {
+      if (Date.now() - lastDropAt < 400) return;
+      const rect = this.handlers.svgPointFromClient(
+        this.el.getBoundingClientRect().right + 120,
+        this.el.getBoundingClientRect().top + 140,
+      );
+      this.handlers.onDropElement(chip.build(rect, this.doc), rect);
+    });
+    body.appendChild(btn);
   }
 }
 
@@ -138,21 +283,27 @@ export class Palette {
 export function installCanvasDrop(
   scrollEl: HTMLElement,
   handlers: PaletteHandlers,
+  getDoc: () => MeDoc | null,
 ): void {
-  scrollEl.addEventListener("dragover", (ev) => {
-    if (ev.dataTransfer?.types.includes(MIME)) {
-      ev.preventDefault();
-      if (ev.dataTransfer) ev.dataTransfer.dropEffect = "copy";
-    }
+  const inside = (x: number, y: number): boolean => {
+    const rect = scrollEl.getBoundingClientRect();
+    return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+  };
+
+  window.addEventListener("pointermove", (ev) => {
+    if (!activeDragChip) return;
+    scrollEl.classList.toggle("drop-target", inside(ev.clientX, ev.clientY));
   });
-  scrollEl.addEventListener("drop", (ev) => {
-    if (!ev.dataTransfer?.types.includes(MIME)) return;
-    ev.preventDefault();
-    const kind = ev.dataTransfer.getData(MIME);
-    if (!kind) return;
+
+  window.addEventListener("pointerup", (ev) => {
+    const chip = activeDragChip;
+    if (!chip) return;
+    activeDragChip = null;
+    document.body.classList.remove("palette-dragging");
+    scrollEl.classList.remove("drop-target");
+    if (!inside(ev.clientX, ev.clientY)) return;
+    lastDropAt = Date.now();
     const pt = handlers.svgPointFromClient(ev.clientX, ev.clientY);
-    const chips = chipsFor(handlers.family() ?? "");
-    const chip = chips.find((c) => c.kind === kind) ?? chips[0];
-    if (chip) handlers.onDropElement(chip.op(pt), pt);
+    handlers.onDropElement(chip.build(pt, getDoc()), pt);
   });
 }

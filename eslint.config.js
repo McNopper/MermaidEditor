@@ -39,6 +39,8 @@ export default tseslint.config(
         Buffer: "readonly",
         process: "readonly",
         URL: "readonly",
+        fetch: "readonly",
+        WebSocket: "readonly",
         setTimeout: "readonly",
         clearTimeout: "readonly",
       },

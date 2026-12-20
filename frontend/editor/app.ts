@@ -698,12 +698,13 @@ export async function startApp(): Promise<void> {
       const doc = sync.doc;
       return doc && doc.tier === "visual" ? doc.model.kind : null;
     },
-    onDropElement: (op: Parameters<Sync["canvasOp"]>[0]): void => sync.canvasOp(op),
+    onDropElement: (ops: Parameters<Sync["canvasOps"]>[0]): void =>
+      sync.canvasOps(ops),
     svgPointFromClient: (x: number, y: number) =>
       sync.canvas.svgPointFromClient(x, y),
   };
   const palette = new Palette("me-palette", paletteHandlers);
-  installCanvasDrop($("me-canvas-scroll"), paletteHandlers);
+  installCanvasDrop($("me-canvas-scroll"), paletteHandlers, () => sync.doc);
 
   // ------------------------------------------------------------ panels
 

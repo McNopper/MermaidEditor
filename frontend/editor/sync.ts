@@ -133,13 +133,20 @@ export class Sync {
   // ---------------------------------------------------------- canvas -> model
 
   canvasOp(op: MeOp): void {
-    if (!this.doc) return;
+    this.canvasOps([op]);
+  }
+
+  /** Batch of visual ops as one undoable step (e.g. a palette drop). */
+  canvasOps(ops: MeOp[]): void {
+    if (!this.doc || ops.length === 0) return;
     const prev = this.doc;
     this.rollbackDoc = prev;
     this.undoStack.push(prev);
     if (this.undoStack.length > 100) this.undoStack.shift();
     this.redoStack = [];
-    this.doc = applyOp(this.doc, op);
+    let doc = prev;
+    for (const op of ops) doc = applyOp(doc, op);
+    this.doc = doc;
     this.markDirty();
     void this.renderAll(true);
   }

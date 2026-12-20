@@ -154,6 +154,31 @@
       .pal-chip:hover { border-color: var(--me-accent); background: var(--me-accent-soft); }
       .pal-chip:active { cursor: grabbing; }
       .pal-glyph { width: 16px; text-align: center; }
+      /* collapsible categories (draw.io-style) */
+      .pal-cat {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        font: inherit;
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--me-text);
+        background: none;
+        border: none;
+        border-radius: 4px;
+        padding: 4px 4px;
+        cursor: pointer;
+        text-align: left;
+      }
+      .pal-cat:hover { background: var(--me-accent-soft); }
+      .pal-chevron { width: 12px; color: var(--me-muted); }
+      .pal-count { margin-left: auto; color: var(--me-muted); font-weight: 400; }
+      .pal-body { display: flex; flex-direction: column; gap: 4px; }
+      body.palette-dragging, body.palette-dragging * { cursor: grabbing !important; }
+      #me-canvas-scroll.drop-target {
+        outline: 2px dashed var(--me-accent);
+        outline-offset: -3px;
+      }
       #me-props { flex-basis: 100%; }
       #me-canvas-inner { position: relative; transform-origin: 0 0; }
       #me-canvas svg { display: block; }
