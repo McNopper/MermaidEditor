@@ -1,6 +1,6 @@
 {
   "name": "mermaid-editor",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "description": "Build tooling for MermaidEditor, an offline see-what-you-get Mermaid diagram editor: frontend bundler, engine test bundle, and the verification gate.",
@@ -8,7 +8,7 @@
   "scripts": {
     "build:frontend": "node tools/build-frontend.mjs",
     "build:engine": "node tools/build-engine.mjs",
-    "build": "node tools/build-frontend.mjs",
+    "build": "node tools/gen-credits.mjs && node tools/build-frontend.mjs",
     "lint": "eslint . --max-warnings=0",
     "typecheck": "tsc --noEmit",
     "test": "node tools/build-engine.mjs && node --test tests/engine.test.mjs tests/templates.test.mjs tests/fixtures.test.mjs",

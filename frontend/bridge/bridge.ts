@@ -57,6 +57,10 @@ export const bridge = {
   writeBinaryFile(path: string, base64Data: string): Promise<void> {
     return invoke<void>("write_binary_file", { path, base64Data });
   },
+  /** The About credits text (app line, engines, third-party licenses). */
+  readCredits(): Promise<string> {
+    return invoke<string>("read_credits");
+  },
   /**
    * Native application menu (established Tauri menu API): the page builds
    * the tree with JS action callbacks and installs it as the window's

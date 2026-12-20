@@ -667,10 +667,28 @@ export async function startApp(): Promise<void> {
                 <p style="color:var(--me-muted)">The runtime has no network capability.
                 The visual editor generates Mermaid; the text stays editable;
                 all panels stay in sync.</p>
+                <pre id="modal-credits" style="max-height:40vh; overflow:auto;
+                  font-size:12px; line-height:1.5; white-space:pre-wrap;
+                  background:var(--me-bg, rgba(127,127,127,0.08));
+                  padding:8px 10px; border-radius:6px;"></pre>
                 <div class="modal-buttons"><button id="modal-ok" class="primary">OK</button></div>`;
               document
                 .getElementById("modal-ok")
                 ?.addEventListener("click", closeModal);
+              // The third-party credits come from the shell (the build-time
+              // generated file); load them into the scrollable block.
+              void bridge
+                .readCredits()
+                .then((credits) => {
+                  const pre = document.getElementById("modal-credits");
+                  if (pre) pre.textContent = credits;
+                })
+                .catch(() => {
+                  const pre = document.getElementById("modal-credits");
+                  if (pre)
+                    pre.textContent =
+                      "Third-party credits could not be loaded.";
+                });
             });
           }),
         ],

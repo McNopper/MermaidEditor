@@ -11,9 +11,22 @@ use tauri::{Emitter, Manager};
 
 const SETTINGS_FILE: &str = "editor-settings.json";
 
+/// The About credits: generated at build time by `tools/gen-credits.mjs`
+/// from the manifests and the locked dependency trees (the build chain runs
+/// it before bundling, so a build can never embed stale credits). The
+/// gate's freshness step regenerates this text in memory and compares.
+const CREDITS: &str = include_str!("../credits.txt");
+
 /// Mirrors the page's dirty flag so the shell can decide about close
 /// requests without round-tripping through the webview at close time.
 static DIRTY: AtomicBool = AtomicBool::new(false);
+
+/// The About dialog's content: app line, author, bundled engine versions
+/// and every third-party component with its license expression.
+#[tauri::command]
+fn read_credits() -> String {
+    CREDITS.to_string()
+}
 
 #[tauri::command]
 fn set_dirty(dirty: bool) {
@@ -152,7 +165,8 @@ fn main() {
             clipboard_write,
             set_window_title,
             set_dirty,
-            request_close
+            request_close,
+            read_credits
         ])
         .run(tauri::generate_context!())
         .expect("error while running MermaidEditor");

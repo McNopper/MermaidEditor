@@ -2,9 +2,10 @@
 // gate-logs/, prints a summary and exits non-zero if any step fails.
 
 import { spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { creditsFresh, generateCredits } from "./gen-credits.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const logDir = join(root, "gate-logs");
@@ -21,6 +22,21 @@ const steps = [
   ["7-rust-build", "cargo", ["build", "--release"]],
   ["8-rust-tests", "cargo", ["test"]],
 ];
+
+/** The About credits: regenerate in memory and compare with the committed
+ *  file; an input newer than the file is the staleness tell (the build
+ *  chain regenerates it, so only a hand-edited or forgotten file fails). */
+function creditsCheck() {
+  const committed = readFileSync(join(root, "src-tauri", "credits.txt"), "utf8");
+  const fresh = generateCredits();
+  if (!creditsFresh()) {
+    return "stale: an input (manifest/lock) is newer than credits.txt - run: node tools/gen-credits.mjs";
+  }
+  if (committed !== fresh) {
+    return "mismatch: credits.txt differs from a fresh regeneration - run: node tools/gen-credits.mjs";
+  }
+  return null;
+}
 
 const results = [];
 let failed = false;
@@ -40,6 +56,25 @@ for (const [name, cmd, args] of steps) {
   results.push({ name, ok, code: res.status ?? -1, log: logName });
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}  (exit ${res.status})  -> gate-logs/${logName}`);
 }
+
+// Step 9: the About credits freshness (in-memory regeneration vs the
+// committed file). The build step (1) regenerates credits.txt, so a failure
+// here means a hand-edited or forgotten file.
+const creditsError = creditsCheck();
+writeFileSync(
+  join(logDir, "credits-freshness.log"),
+  creditsError ?? "credits.txt fresh and matches a regeneration",
+);
+if (creditsError) failed = true;
+results.push({
+  name: "9-credits-freshness",
+  ok: !creditsError,
+  code: creditsError ? 1 : 0,
+  log: "credits-freshness.log",
+});
+console.log(
+  `${creditsError ? "FAIL" : "PASS"}  9-credits-freshness${creditsError ? `  (${creditsError})` : ""}  -> gate-logs/credits-freshness.log`,
+);
 
 console.log("\n===== GATE SUMMARY =====");
 for (const r of results) console.log(`${r.ok ? "pass" : "FAIL"}  ${r.name}`);
