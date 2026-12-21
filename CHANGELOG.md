@@ -5,7 +5,11 @@ All notable changes to MermaidEditor, newest first. Versions follow
 one-file build per platform, built by the verification gate (Tauri bundling
 is off by design - there is no installer).
 
-## [Unreleased]
+## [0.1.10] - 2026-12-21
+
+Timelines are edited visually - a period, its events, the section names
+and the title, each written back in its own form - and the render-parity
+gate can no longer pass a drawing that differs.
 
 ### Added
 
