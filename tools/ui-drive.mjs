@@ -2150,10 +2150,15 @@ if (phase === "edittest") {
       const fs = parseFloat(getComputedStyle(l).fontSize);
       return l.getBoundingClientRect().height > fs * 2;
     }).map((c) => c.textContent.trim());
-    const clipped = chips.filter((c) => {
-      const l = c.querySelector(".pal-label");
-      return l && l.scrollWidth > l.clientWidth + 1;
-    }).map((c) => c.textContent.trim());
+    const clipped = chips
+      .filter((c) => {
+        const l = c.querySelector(".pal-label");
+        return l && l.scrollWidth > l.clientWidth + 1;
+      })
+      .map((c) => {
+        const l = c.querySelector(".pal-label");
+        return c.textContent.trim() + " (needs " + l.scrollWidth + ", has " + l.clientWidth + ")";
+      });
     const labels = chips.map((c) => (c.querySelector(".pal-label")?.textContent ?? "").trim());
     const cats = [...document.querySelectorAll("#me-palette .pal-cat")].map((c) => (c.querySelectorAll("span")[1]?.textContent ?? "").trim());
     return { count: chips.length, tall, clipped, labels, cats };
@@ -2165,6 +2170,38 @@ if (phase === "edittest") {
     assert(pal.labels.includes(name), `P1: official v13 shape name offered: ${name}`, JSON.stringify(pal.labels));
   }
   assert(pal.cats.includes("More shapes"), "P1: named shapes sit in their own category", JSON.stringify(pal.cats));
+
+  // P4: the palette's pictures. Chrome icons come from lucide (bundled
+  // offline); shape chips show mermaid's OWN drawing of the shape, taken
+  // from one render - never a font-dependent character.
+  let art = null;
+  for (let i = 0; i < 30; i++) {
+    await sleep(250);
+    art = await evalJs(`(() => {
+      const chips = [...document.querySelectorAll("#me-palette .pal-chip")];
+      const glyphText = chips.filter((c) => /[^\\x00-\\x7F]/.test(c.querySelector(".pal-glyph").textContent)).length;
+      const thumbs = chips.filter((c) => !!c.querySelector(".pal-glyph svg.shape-thumb")).length;
+      const withSvg = chips.filter((c) => !!c.querySelector(".pal-glyph svg")).length;
+      const pending = document.querySelectorAll("#me-palette .pal-glyph.pending").length;
+      const toolbar = ["tb-undo", "tb-redo", "tb-zoomin", "tb-zoomout"].filter((id) => !!document.getElementById(id).querySelector("svg.icon")).length;
+      const chevrons = document.querySelectorAll("#me-palette .pal-chevron svg.icon").length;
+      const shapeOf = (label) => {
+        const chip = chips.find((c) => (c.querySelector(".pal-label")?.textContent ?? "").trim() === label);
+        const svg = chip?.querySelector("svg.shape-thumb");
+        return svg ? [...svg.children].map((e) => e.tagName.toLowerCase()).join(",") + "@" + svg.getAttribute("viewBox") : null;
+      };
+      return { chips: chips.length, withSvg, glyphText, thumbs, pending, toolbar, chevrons, diamond: shapeOf("Diamond"), circle: shapeOf("Circle"), cylinder: shapeOf("Cylinder"), document: shapeOf("Document"), stadium: shapeOf("Stadium"), rounded: shapeOf("Rounded Rectangle") };
+    })()`);
+    if (art && art.pending === 0) break;
+  }
+  assert(art.thumbs === 38, "P4: every shape chip shows mermaid's own drawing of the shape", JSON.stringify(art));
+  assert(art.withSvg === art.chips && art.glyphText === 0, "P4: every chip carries an icon or a thumbnail - no font-dependent characters", JSON.stringify(art));
+  assert(art.toolbar === 4 && art.chevrons >= 3, "P4: toolbar and category chevrons are icons", JSON.stringify(art));
+  assert(
+    art.diamond && art.circle && art.cylinder && art.document && art.diamond !== art.circle && art.stadium !== art.rounded,
+    "P4: the thumbnails are the shapes themselves (diamond, circle, cylinder, document each distinct)",
+    JSON.stringify(art),
+  );
   await screenshot("60-palette.png");
 
   // P2: a named shape from the palette renders, persists and drags.

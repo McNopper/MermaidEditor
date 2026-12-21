@@ -5,6 +5,7 @@ Third-party components and their licenses, from the locked tree.
 
 npm
 @tauri-apps/api 2.13.0 - Apache-2.0 OR MIT
+lucide 1.94.0 - ISC
 mermaid 13.0.0 - MIT
 
 npm dev

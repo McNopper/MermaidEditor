@@ -5,6 +5,32 @@ All notable changes to MermaidEditor, newest first. Versions follow
 one-file build per platform, built by the verification gate (Tauri bundling
 is off by design - there is no installer).
 
+## [Unreleased]
+
+### Changed
+
+- **Icons instead of font characters.** The established-library evaluation
+  (ROADMAP v0.4) is settled with measurements:
+  - *Chrome icons* - toolbar chevrons, undo/redo, zoom, the palette's
+    non-shape chips - now come from **lucide** (ISC): 15 icons, bundled
+    offline through its tree-shaken ESM entry; the whole frontend bundle
+    grew by 7.9 KB.
+  - *Shape chips* show **mermaid's own drawing of the shape**: one diagram
+    with a node per shape is rendered on first use and everything of each
+    node except its label becomes the chip's thumbnail (38 shapes from one
+    render). A general icon set has no rounded rectangle, parallelogram or
+    trapezoid, and a hand-drawn look would drift from the pinned renderer;
+    taken from the renderer, the chip always shows the shape the user gets.
+  - *svg-pan-zoom (29.8 KB minified) and interact.js (98.2 KB minified)*
+    were measured against the in-house interaction layer and **not**
+    adopted: the canvas's pan/zoom is a plain `translate() scale()` on a
+    wrapper that the pin arithmetic converts through (`sizeSvgForGeom`,
+    `rootRect`) - a library-owned viewport would fight it - and the drag
+    path is not raw pointer plumbing but live edge re-routing, pin writes,
+    snapping, multi-select and group travel, proven by real-pointer tests.
+    The chips' labels keep their room: the longest name still fits on one
+    line (the test reports the pixel deficit when it does not).
+
 ## [0.1.7] - 2026-12-21
 
 Releases build themselves, the executable finally knows its own version, and

@@ -12,6 +12,7 @@ import type { DiagramType } from "../engine/types";
 import { applySkin, effectiveDark, ensureMermaid, type Skin } from "./themes";
 import { Sync } from "./sync";
 import { Palette, installCanvasDrop } from "./palette";
+import { installChromeIcons } from "./icons";
 
 export async function startApp(): Promise<void> {
   const settings = await loadSettings();
@@ -1096,6 +1097,8 @@ export async function startApp(): Promise<void> {
   applyPanelVisibility(settings_.panels);
   applyPaneWidths();
   sync.canvas.gridSnap = settings_.snap === true;
+  // the toolbar's icon placeholders (lucide, bundled offline)
+  installChromeIcons();
   ensureMermaid();
   // Boot with a starter flowchart (clean state) so the canvas is alive from
   // the first frame - the same behavior mermaid.live has.

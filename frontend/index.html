@@ -144,14 +144,14 @@
       .pal-chip {
         display: flex;
         align-items: center;
-        gap: 5px;
+        gap: 3px;
         font: inherit;
         font-size: 11px;
         color: var(--me-text);
         background: var(--me-bg);
         border: 1px solid var(--me-border);
         border-radius: 5px;
-        padding: 4px 6px;
+        padding: 4px 5px;
         cursor: grab;
         text-align: left;
       }
@@ -159,7 +159,35 @@
       .pal-chip:active { cursor: grabbing; }
       /* Names never break inside a chip or a category header. */
       .pal-label, .pal-cat > span:not(.pal-chevron) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .pal-glyph { width: 16px; text-align: center; flex: none; }
+      /* A chip's picture: lucide icons for the chrome, mermaid's own drawing
+         of the shape for shape chips (an outline in the chip's colour). */
+      .icon { width: 16px; height: 16px; display: inline-block; vertical-align: -3px; flex: none; }
+      #me-toolbar .icon-chevron-down { width: 13px; height: 13px; margin-left: 3px; vertical-align: -2px; }
+      .pal-glyph {
+        width: 18px;
+        height: 15px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex: none;
+        color: var(--me-muted);
+      }
+      .pal-glyph .icon { width: 14px; height: 14px; }
+      .pal-glyph svg.shape-thumb { width: 18px; height: 13px; display: block; }
+      .pal-glyph svg.shape-thumb * {
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.8px;
+        vector-effect: non-scaling-stroke;
+        stroke-linejoin: round;
+      }
+      .pal-glyph.pending::before {
+        content: "";
+        width: 12px;
+        height: 8px;
+        border: 1px solid var(--me-border);
+        border-radius: 2px;
+      }
       /* collapsible categories (draw.io-style) */
       .pal-cat {
         display: flex;
@@ -177,7 +205,8 @@
         text-align: left;
       }
       .pal-cat:hover { background: var(--me-accent-soft); }
-      .pal-chevron { width: 12px; color: var(--me-muted); }
+      .pal-chevron { width: 12px; color: var(--me-muted); display: inline-flex; }
+      .pal-chevron .icon { width: 12px; height: 12px; }
       .pal-count { margin-left: auto; color: var(--me-muted); font-weight: 400; }
       .pal-body { display: flex; flex-direction: column; gap: 4px; }
       body.palette-dragging, body.palette-dragging * { cursor: grabbing !important; }
@@ -506,15 +535,15 @@
   <body>
     <header id="me-toolbar">
       <span id="tb-title">Untitled</span><span id="tb-dirty" hidden>●</span>
-      <button id="tb-new" title="New diagram">New ▾</button>
+      <button id="tb-new" title="New diagram">New <i data-icon="chevron-down"></i></button>
       <button id="tb-open" title="Open (Ctrl+O)">Open</button>
       <button id="tb-save" title="Save (Ctrl+S)">Save</button>
       <button id="tb-saveas" title="Save As (Ctrl+Shift+S)">Save As…</button>
       <span class="sep"></span>
-      <button id="tb-undo" title="Undo (Ctrl+Z)">↶</button>
-      <button id="tb-redo" title="Redo (Ctrl+Y)">↷</button>
+      <button id="tb-undo" title="Undo (Ctrl+Z)" aria-label="Undo"><i data-icon="undo"></i></button>
+      <button id="tb-redo" title="Redo (Ctrl+Y)" aria-label="Redo"><i data-icon="redo"></i></button>
       <span class="sep"></span>
-      <button id="tb-addnode" title="Add a node or element">Add ▾</button>
+      <button id="tb-addnode" title="Add a node or element">Add <i data-icon="chevron-down"></i></button>
       <button id="tb-connect" title="Connect: click source, then target">Connect</button>
       <button id="tb-delete" title="Delete selection (Del)">Delete</button>
       <span class="sep"></span>
@@ -524,14 +553,14 @@
       <button id="tb-p-output" class="active" title="Toggle rendered output panel">Rendering</button>
       <button id="tb-p-palette" class="active" title="Toggle the element palette (gives the canvas its width back)">Palette</button>
       <span class="sep"></span>
-      <button id="tb-zoomout" title="Zoom out">−</button>
+      <button id="tb-zoomout" title="Zoom out" aria-label="Zoom out"><i data-icon="zoom-out"></i></button>
       <span id="tb-zoom">100%</span>
-      <button id="tb-zoomin" title="Zoom in">+</button>
+      <button id="tb-zoomin" title="Zoom in" aria-label="Zoom in"><i data-icon="zoom-in"></i></button>
       <button id="tb-fit" title="Fit diagram (Ctrl+0)">Fit</button>
       <button id="tb-layout" title="Auto layout: drop every manual position and let mermaid arrange the diagram">Auto layout</button>
       <span class="spacer"></span>
-      <button id="tb-copy" title="Copy / export">Export ▾</button>
-      <button id="tb-theme" title="Skin">Theme ▾</button>
+      <button id="tb-copy" title="Copy / export">Export <i data-icon="chevron-down"></i></button>
+      <button id="tb-theme" title="Skin">Theme <i data-icon="chevron-down"></i></button>
     </header>
 
     <main id="me-split">

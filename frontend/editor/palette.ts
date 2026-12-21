@@ -18,6 +18,7 @@ import {
   namedShape,
   shapeTooltip,
 } from "../engine/shapes";
+import { CHIP_ICONS, CHEVRON, lucideIcon, shapeThumb, type IconNode } from "./icons";
 
 export interface PaletteHandlers {
   /** Current diagram family (model kind) or null when not editable. */
@@ -27,11 +28,17 @@ export interface PaletteHandlers {
   svgPointFromClient: (x: number, y: number) => Pt;
 }
 
+/** What a chip shows on its left: mermaid's own drawing of a shape, or a
+ *  lucide icon (an `[tag, attrs]` node list). */
+export type ChipGlyph = { shape: FcShape } | IconNode;
+
+const isIcon = (glyph: ChipGlyph): glyph is IconNode => Array.isArray(glyph);
+
 interface ChipDef {
   /** Element kind (informational; the drop site is what matters). */
   kind: string;
-  /** Small glyph shown on the chip. */
-  glyph: string;
+  /** The chip's picture: a shape thumbnail or an icon. */
+  glyph: ChipGlyph;
   /** The chip's label: mermaid v13's official name, one line. */
   label: string;
   /** Tooltip: official name with its semantic meaning. */
@@ -45,48 +52,28 @@ interface CategoryDef {
   chips: ChipDef[];
 }
 
-/** Glyphs per classic shape (named shapes share a document-like glyph). */
-const SHAPE_GLYPHS: Record<string, string> = {
-  square: "▭",
-  round: "▢",
-  stadium: "▢",
-  diamond: "◇",
-  circle: "○",
-  dblcircle: "◎",
-  hexagon: "⬡",
-  cylinder: "☸",
-  subroutine: "⊟",
-  parallelogram: "▰",
-  parallelogramAlt: "▱",
-  trapezoid: "⏢",
-  trapezoidAlt: "⏢",
-  flag: "⚑",
-  text: "≡",
-};
-
-const FC_SHAPES: Array<[FcShape, string, string, string]> = FC_SHAPE_INFO.filter(
+const FC_SHAPES: Array<[FcShape, string, string]> = FC_SHAPE_INFO.filter(
   (s) => s.shape !== "text",
-).map((s) => [s.shape, SHAPE_GLYPHS[s.shape] ?? "▭", s.name, s.hint]);
+).map((s) => [s.shape, s.name, s.hint]);
 
 /** The palette's named shapes (metadata syntax), in the official list's
  *  order, with their official names. */
-const NAMED_CHIPS: Array<[FcShape, string, string, string]> = PALETTE_NAMED_SHORTS.map((short) => {
+const NAMED_CHIPS: Array<[FcShape, string, string]> = PALETTE_NAMED_SHORTS.map((short) => {
   const info = NAMED_SHAPES.find((n) => n.short === short);
-  return [namedShape(short), "▰", info?.name ?? short, info?.semantic ?? short];
+  return [namedShape(short), info?.name ?? short, info?.semantic ?? short];
 });
 
-const nodeChip = (
-  shape: FcShape,
-  glyph: string,
-  label: string,
-  hint: string,
-): ChipDef => ({
+const nodeChip = (shape: FcShape, label: string, hint: string): ChipDef => ({
   kind: "node",
-  glyph,
+  glyph: { shape },
   label,
   title: shapeTooltip(shape),
   build: (pt) => [{ op: "addNode", shape, label: hint, pt }],
 });
+
+/** A shape chip: the thumbnail is mermaid's drawing of that shape. */
+const shapeChip = ([shape, label, hint]: [FcShape, string, string]): ChipDef =>
+  nodeChip(shape, label, hint);
 
 /** Sequence frames: keyword (mermaid's own), chip label, default condition. */
 const SEQ_FRAMES: Array<[SeqFrameKind, string, string]> = [
@@ -105,22 +92,18 @@ function categoriesFor(kind: string): CategoryDef[] {
       return [
         {
           label: "Shapes",
-          chips: FC_SHAPES.map(([shape, glyph, label, hint]) =>
-            nodeChip(shape, glyph, label, hint),
-          ),
+          chips: FC_SHAPES.map(shapeChip),
         },
         {
           label: "More shapes",
-          chips: NAMED_CHIPS.map(([shape, glyph, label, hint]) =>
-            nodeChip(shape, glyph, label, hint),
-          ),
+          chips: NAMED_CHIPS.map(shapeChip),
         },
         {
           label: "Containers",
           chips: [
             {
               kind: "group",
-              glyph: "▦",
+              glyph: CHIP_ICONS.group,
               label: "Subgraph",
               build: () => [{ op: "addGroup", label: "Group" }],
             },
@@ -134,13 +117,13 @@ function categoriesFor(kind: string): CategoryDef[] {
           chips: [
             {
               kind: "participant",
-              glyph: "▢",
+              glyph: CHIP_ICONS.participant,
               label: "Participant",
               build: () => [{ op: "addParticipant", label: "Participant" }],
             },
             {
               kind: "actor",
-              glyph: "☻",
+              glyph: CHIP_ICONS.actor,
               label: "Actor",
               build: () => [{ op: "addParticipant", label: "Actor", actor: true }],
             },
@@ -151,7 +134,7 @@ function categoriesFor(kind: string): CategoryDef[] {
           chips: [
             {
               kind: "note",
-              glyph: "🗨",
+              glyph: CHIP_ICONS.note,
               label: "Note",
               build: (_pt, doc) => {
                 const m = doc?.model;
@@ -179,7 +162,7 @@ function categoriesFor(kind: string): CategoryDef[] {
           // frame with its default condition text.
           chips: SEQ_FRAMES.map(([kind, label, condition]) => ({
             kind: "frame",
-            glyph: "▢",
+            glyph: CHIP_ICONS.frame,
             label,
             title: `${label} frame`,
             build: () => [{ op: "addFrame", kind, label: condition }],
@@ -191,7 +174,7 @@ function categoriesFor(kind: string): CategoryDef[] {
         {
           label: "Elements",
           chips: [
-            { kind: "class", glyph: "▣", label: "Class", build: () => [{ op: "addClass", label: "Class" }] },
+            { kind: "class", glyph: CHIP_ICONS.class, label: "Class", build: () => [{ op: "addClass", label: "Class" }] },
           ],
         },
       ];
@@ -200,7 +183,7 @@ function categoriesFor(kind: string): CategoryDef[] {
         {
           label: "Elements",
           chips: [
-            { kind: "state", glyph: "▢", label: "State", build: () => [{ op: "addState", label: "state" }] },
+            { kind: "state", glyph: CHIP_ICONS.state, label: "State", build: () => [{ op: "addState", label: "state" }] },
           ],
         },
       ];
@@ -209,7 +192,7 @@ function categoriesFor(kind: string): CategoryDef[] {
         {
           label: "Elements",
           chips: [
-            { kind: "entity", glyph: "▤", label: "Entity", build: () => [{ op: "addClass", label: "ENTITY" }] },
+            { kind: "entity", glyph: CHIP_ICONS.entity, label: "Entity", build: () => [{ op: "addClass", label: "ENTITY" }] },
           ],
         },
       ];
@@ -218,7 +201,7 @@ function categoriesFor(kind: string): CategoryDef[] {
         {
           label: "Elements",
           chips: [
-            { kind: "mindmap", glyph: "◉", label: "Node", build: () => [{ op: "addChild", parent: null, text: "New idea" }] },
+            { kind: "mindmap", glyph: CHIP_ICONS.mindmap, label: "Node", build: () => [{ op: "addChild", parent: null, text: "New idea" }] },
           ],
         },
       ];
@@ -227,7 +210,7 @@ function categoriesFor(kind: string): CategoryDef[] {
         {
           label: "Elements",
           chips: [
-            { kind: "slice", glyph: "◔", label: "Slice", build: () => [{ op: "addSlice", label: "Slice", value: 10 }] },
+            { kind: "slice", glyph: CHIP_ICONS.slice, label: "Slice", build: () => [{ op: "addSlice", label: "Slice", value: 10 }] },
           ],
         },
       ];
@@ -276,7 +259,7 @@ export class Palette {
       catHead.setAttribute("aria-expanded", collapsed ? "false" : "true");
       const chevron = document.createElement("span");
       chevron.className = "pal-chevron";
-      chevron.textContent = collapsed ? "▸" : "▾";
+      chevron.appendChild(lucideIcon(collapsed ? CHEVRON.closed : CHEVRON.open));
       const catLabel = document.createElement("span");
       catLabel.textContent = cat.label;
       const count = document.createElement("span");
@@ -308,7 +291,17 @@ export class Palette {
     btn.title = `Drag onto the canvas — ${chip.title ?? chip.label}`;
     const glyph = document.createElement("span");
     glyph.className = "pal-glyph";
-    glyph.textContent = chip.glyph;
+    if (isIcon(chip.glyph)) {
+      glyph.appendChild(lucideIcon(chip.glyph));
+    } else {
+      // mermaid's own drawing of the shape: it arrives asynchronously from
+      // the one render every shape chip shares
+      glyph.classList.add("pending");
+      void shapeThumb(chip.glyph.shape).then((thumb) => {
+        glyph.classList.remove("pending");
+        if (thumb && glyph.isConnected) glyph.appendChild(thumb);
+      });
+    }
     const label = document.createElement("span");
     label.className = "pal-label";
     label.textContent = chip.label;

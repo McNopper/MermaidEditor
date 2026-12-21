@@ -166,8 +166,6 @@ below is in the shipped build; unchecked lines are open.
       (`placeLabel`: a label keeps its route's midpoint when clear, else
       the nearest clear point on its route, else beside it - applied by
       the canvas router and the layout plugin alike; `labeltest`)
-- [ ] Group-relative pins (spec-conform `tala.pins` semantics) — absolute
-      pins plus subgraph drag cover the use case; relative semantics open
 - [x] Drag for state/class/ER entities and mindmap nodes (v0.1.3, plus
       sequence participants)
 - [x] Subgraph geometry follows moved members; movable groups (v0.1.3)
@@ -176,6 +174,27 @@ below is in the shipped build; unchecked lines are open.
 
 ## v0.3 — editing depth
 
+- [ ] Group-relative pins - deferred on evidence (v0.1.7 review). mermaid's
+      own spec (v13 `layout-tala.md`, D791) reads a pin inside a subgraph
+      relative to it: "the subgraph's top-left corner, plus 60 px of
+      padding, plus the pin". But it applies to `layout: tala` only, that
+      package "is not published yet" ("ships once its licence is settled"),
+      the same document says the corner reading "may change to the centre
+      of the box before beta, so do not rely on it for long" (D784), and no
+      other engine places pins - so there is no renderer to verify parity
+      against. This editor keeps the settled parts (pin = top-left corner,
+      pinned nodes keep their positions relative to each other) and reads
+      every pin as an absolute diagram coordinate, inside subgraphs too,
+      growing a subgraph around moved members. Revisit when TALA ships and
+      its pin reading is final: then make the pin of a node inside a
+      subgraph relative when writing (drag commit) and placing (layout
+      post-pass), and prove it against TALA itself
+- [ ] Node resizing - not available in the renderer (v0.1.7 probe): mermaid
+      13.0.0 ignores a size in the node metadata (`w`, `h`, `width`,
+      `height`, alone or next to a pin: the node keeps its label-driven
+      box); sizes come from the label text. Resizing would mean drawing
+      something mermaid does not, which breaks render parity. Revisit only
+      if a mermaid release adds a node size
 - [ ] Structured models for more families (timeline, gantt basics, quadrant,
       block) with palette ops
 - [x] Sequence frames (loop/alt/par/opt/break/critical/rect) as
@@ -192,7 +211,7 @@ below is in the shipped build; unchecked lines are open.
       the field; proven through stock mermaid and `styletest`. Open: the
       same for class/state diagrams (their `classDef`/`style` are verbatim
       lines today) and for edges (`linkStyle`, `style` on an edge id)
-- [ ] Node resizing where the renderer supports it
+- [ ] Styling panel for class and state diagrams and for edges
 - [ ] Multi-document tabs
 
 ## v0.4 — polish
@@ -200,11 +219,15 @@ below is in the shipped build; unchecked lines are open.
 - [ ] CodeMirror 6 text pane via `@mermaid-js/language-service-codemirror`
       (live diagnostics/autocomplete for all 33 grammars) — experimental
       upstream APIs; pin exact versions
-- [ ] Established-library evaluations for the hand-rolled interaction
-      layer (reason stated per AGENTS.md before replacing anything):
-      lucide for toolbar/palette glyphs, svg-pan-zoom and interact.js
-      against the in-house pan/zoom and pointer drag (offline bundle size
-      and the WebView2 pointer-event requirements decide)
+- [x] Established-library evaluations (v0.1.8) - measured, then decided:
+      **lucide adopted** for the chrome icons (15 icons, +7.9 KB bundled
+      offline); the palette's shape chips show mermaid's own drawing of the
+      shape (one render, 38 thumbnails) - no icon set has mermaid's shapes;
+      **svg-pan-zoom (29.8 KB minified) and interact.js (98.2 KB minified)
+      not adopted**: the in-house pan/zoom is a wrapper transform the pin
+      arithmetic depends on, and the drag path is live edge re-routing,
+      pins, snap, multi-select and group travel (real-pointer tested), not
+      pointer plumbing a library could take over
 - [x] Single-instance launch (v0.1.7): the first-party
       `tauri-plugin-single-instance`. A file named on the command line
       opens at boot (a relative one against the launching directory); a

@@ -30,7 +30,8 @@ structured model behind the canvas:
   entities for ER, …) — every shape under its **mermaid v13
   name** (Rectangle, Rounded Rectangle, Framed Rectangle, Lean Right …,
   plus all named shapes such as Document, Notched Rectangle or Lightning
-  Bolt), one name per line; the palette collapses when you need the width.
+  Bolt), one name per line, and every shape chip shows **mermaid's own
+  drawing of that shape**; the palette collapses when you need the width.
   Whatever you add is brought into view (a node appears where you drop it;
   an element without a free position, like a sequence participant, lands in
   the layout and the diagram fits to show it)
@@ -198,7 +199,7 @@ they disagree, or when the executable does not report it).
 |---|---|
 | `src-tauri/` | The Tauri shell: window, lifecycle, native dialogs, file IO, settings, clipboard — the only crate that talks to Tauri. |
 | `frontend/engine/` | The pure-TypeScript editing brain: document model, per-family parsers and serializers, visual ops, path surgery, edge routing (`routing.ts`), the pin-aware layout post-pass (`pinlayout.ts`), official shape names (`shapes.ts`), layout pins (official and comment-carried), AST-id mapping, markdown-fence handling. No DOM, no Tauri — fully unit-tested. |
-| `frontend/editor/` | The DOM layer: canvas (mermaid render, pin wraps, edge routing via `edges.ts`, selection/drag, overlay), the registered pin-aware mermaid layout (`pinlayoutPlugin.ts`), sequence layout surgery (`seqdom.ts`), text pane (highlighting, gutter), output pane, properties panel, sync controller (history), app shell. |
+| `frontend/editor/` | The DOM layer: canvas (mermaid render, pin wraps, edge routing via `edges.ts`, selection/drag, overlay), the registered pin-aware mermaid layout (`pinlayoutPlugin.ts`), sequence layout surgery (`seqdom.ts`), icons (`icons.ts`: lucide for the chrome, mermaid's own drawings as shape thumbnails), text pane (highlighting, gutter), output pane, properties panel, sync controller (history), app shell. |
 | `frontend/bridge/` | The only module allowed to import `@tauri-apps/*`. |
 | `frontend/contract/` | The IPC wire types (mirror of the shell commands). |
 | `tools/` | Frontend bundler, engine bundler, icon generator, About-credits generator, verification-gate driver, version check and bump (`version.mjs`), CDP UI-test runner/driver. |
