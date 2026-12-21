@@ -80,13 +80,20 @@ exposes are experimental and may change in any release.
 - **Names come from mermaid v13**: user-visible element names are mermaid's
   own (Shape / Semantic / Short names in `frontend/engine/shapes.ts`,
   diagram titles per the v13 docs navigation) - never invented labels.
+- **Link forms come from mermaid's rule, not from a list.** The engine
+  generates every link token (`<start><line><end>`, `flowchart.ts`) and
+  `tests/links.test.mjs` checks each one against the renderer: modelled,
+  numbered as mermaid numbers links, drawn identically. A hand-kept table
+  fell behind it (23 of 40 combinations raw, two corrupted, and no fixture
+  noticed). A new link form goes into the rule and the gate's table - never
+  only into a fixture.
 - Workflow/tracking is `ROADMAP.md` alone.
 
 ## The verification gate
 
 `npm run gate` — steps: frontend build (also regenerates the About credits) ·
-typecheck · ESLint · engine tests (incl. render parity and element
-coverage) · `cargo fmt --check` ·
+typecheck · ESLint · engine tests (incl. render parity, the link-form gate
+and element coverage) · `cargo fmt --check` ·
 `cargo clippy -D warnings` · `cargo deny check licenses bans sources`
 (the `deny.toml` policy) · `cargo build --release` · `cargo test` ·
 About-credits freshness · package metadata (one version in `package.json`,
@@ -111,6 +118,13 @@ gate green · commit, push · CI green · tag. `src-tauri/tauri.conf.json`
 carries the version as a **literal** on purpose: the app is built by cargo
 directly (no Tauri CLI in this project), and tauri-build writes the
 executable's version resource only from that literal.
+
+The publish job's shell steps are scripts under `tools/`
+(`collect-release-assets.sh`, `release-notes.sh`), each tried locally
+against a simulated artifact layout - with negative controls - before a tag
+runs it: `actionlint` checks a workflow's syntax and wiring, not its shell.
+The first tagged run moved an executable onto its own directory and failed
+after a green gate.
 
 ## What "done" means
 

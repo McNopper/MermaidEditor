@@ -3,6 +3,7 @@
 // immutable-in / copy-out - headlessly testable.
 
 import { isPlainId, nextId } from "./text";
+import { headAllowedForLine } from "./flowchart";
 import type {
   ClassModel,
   ClsRelKind,
@@ -223,11 +224,9 @@ function applyFlowchart(
         to: op.to,
         label: op.label ?? null,
         head: op.head ?? "arrow",
-        headStart: (op.headStart ?? false) && (op.line ?? "solid") === "solid",
-        headStartSym:
-          (op.headStart ?? false) && (op.line ?? "solid") === "solid"
-            ? op.headStartSym ?? "o"
-            : null,
+        // a start head exists for every line style; a circle is its default symbol
+        headStart: op.headStart ?? false,
+        headStartSym: op.headStart ? op.headStartSym ?? "o" : null,
         line: op.line ?? "solid",
         invisible: op.invisible ?? false,
         srcLine: 0,
@@ -239,6 +238,9 @@ function applyFlowchart(
       if (edge) {
         if (op.head) edge.head = op.head;
         if (op.line) edge.line = op.line;
+        // mermaid has no dotted circle/cross end: the link stays an arrow
+        // rather than becoming text mermaid rejects
+        if (!headAllowedForLine(edge.line, edge.head)) edge.head = "arrow";
       }
       return;
     }

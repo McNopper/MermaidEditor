@@ -3,10 +3,10 @@
 // canvas regenerate together.
 
 import type { ErAttr, ErCard, MeDoc, MeOp } from "../engine/types";
-import type { FcNode, FcShape, FlowchartModel, SeqArrow } from "../engine/types";
+import type { FcHead, FcNode, FcShape, FlowchartModel, SeqArrow } from "../engine/types";
 import type { Selection } from "./canvas";
 import { FC_SHAPE_INFO, NAMED_SHAPES, namedShape } from "../engine/shapes";
-import { allItems, SEQ_ARROWS, classDefNameFor } from "../engine";
+import { allItems, SEQ_ARROWS, classDefNameFor, headAllowedForLine } from "../engine";
 
 export interface PropsHandlers {
   onOp: (op: MeOp) => void;
@@ -124,16 +124,18 @@ export class PropsPanel {
     return `<span class="pf"><label for="${id}">${label}</label><input id="${id}" value="${escapeAttr(value)}" /></span>`;
   }
 
+  /** A select; an option's third element disables it (with the fourth as
+   *  the reason, shown as a tooltip). */
   private select(
     id: string,
     label: string,
-    options: ReadonlyArray<readonly [string, string]>,
+    options: ReadonlyArray<readonly [string, string, boolean?, string?]>,
     value: string,
   ): string {
     const opts = options
       .map(
-        ([v, l]) =>
-          `<option value="${v}"${v === value ? " selected" : ""}>${l}</option>`,
+        ([v, l, disabled, why]) =>
+          `<option value="${v}"${v === value ? " selected" : ""}${disabled ? ' disabled title="' + escapeAttr(why ?? "") + '"' : ""}>${l}</option>`,
       )
       .join("");
     return `<span class="pf"><label for="${id}">${label}</label><select id="${id}">${opts}</select></span>`;
@@ -256,7 +258,12 @@ export class PropsPanel {
           head +
           `<span class="pf"><label>Connection</label><b>${escapeHtml(edge.from)} → ${escapeHtml(edge.to)}</b></span>` +
           this.field("p-label", "Label", edge.label ?? "") +
-          this.select("p-head", "Arrowhead", FC_HEADS, edge.head) +
+          this.select(
+            "p-head",
+            "Arrowhead",
+            FC_HEADS.map(([v, l]) => [v, l, !headAllowedForLine(edge.line, v as FcHead), "mermaid has no dotted circle or cross end"] as const),
+            edge.head,
+          ) +
           this.select("p-line", "Line", FC_LINES, edge.line) +
           deleteBtn
         );

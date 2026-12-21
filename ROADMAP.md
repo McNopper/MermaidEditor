@@ -165,7 +165,13 @@ below is in the shipped build; unchecked lines are open.
       live and in the layout); label-collision refinement added in v0.1.7
       (`placeLabel`: a label keeps its route's midpoint when clear, else
       the nearest clear point on its route, else beside it - applied by
-      the canvas router and the layout plugin alike; `labeltest`)
+      the canvas router and the layout plugin alike; `labeltest`). Also
+      v0.1.7: the link-form gate (`tests/links.test.mjs`) - every link
+      form mermaid documents is modelled in mermaid's own numbering
+      (`linkStyle` order) and drawn identically; it replaced a hand-kept
+      token table behind which 23 of 40 start/end combinations were raw
+      and two were corrupted (`<-.->`, `<==>`, and the open link `A --- B`
+      came back invalid)
 - [x] Drag for state/class/ER entities and mindmap nodes (v0.1.3, plus
       sequence participants)
 - [x] Subgraph geometry follows moved members; movable groups (v0.1.3)
@@ -211,7 +217,10 @@ below is in the shipped build; unchecked lines are open.
       the field; proven through stock mermaid and `styletest`. Open: the
       same for class/state diagrams (their `classDef`/`style` are verbatim
       lines today) and for edges (`linkStyle`, `style` on an edge id)
-- [ ] Styling panel for class and state diagrams and for edges
+- [ ] Styling panel for class and state diagrams and for edges. For
+      edges the groundwork is done: `linkStyle <n>` counts links in
+      mermaid's numbering, and the link-form gate keeps the engine's edge
+      order equal to it, so `linkStyle` can be structured per edge
 - [ ] Multi-document tabs
 
 ## v0.4 — polish
@@ -219,7 +228,7 @@ below is in the shipped build; unchecked lines are open.
 - [ ] CodeMirror 6 text pane via `@mermaid-js/language-service-codemirror`
       (live diagnostics/autocomplete for all 33 grammars) — experimental
       upstream APIs; pin exact versions
-- [x] Established-library evaluations (v0.1.8) - measured, then decided:
+- [x] Established-library evaluations (v0.1.7) - measured, then decided:
       **lucide adopted** for the chrome icons (15 icons, +7.9 KB bundled
       offline); the palette's shape chips show mermaid's own drawing of the
       shape (one render, 38 thumbnails) - no icon set has mermaid's shapes;

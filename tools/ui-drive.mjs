@@ -2924,5 +2924,100 @@ if (phase === "launchtest") {
   process.exit(0);
 }
 
+if (phase === "linktest") {
+  // Every link form mermaid documents must survive the editor. The canvas
+  // renders serialize(parse(text)), so a form the engine models wrongly
+  // breaks documents mermaid itself accepts (an open link `A --- B` used to
+  // come back as the invalid `A -- B`, and `B -- Yes --- C` as a chain
+  // through a new node named "Yes").
+  let booted = false;
+  for (let i = 0; i < 40; i++) {
+    booted = await evalJs(
+      "!!document.querySelector('#me-canvas svg') && document.readyState === 'complete'",
+    );
+    if (booted) break;
+    await sleep(250);
+  }
+  assert(booted, "boot: canvas rendered");
+  assert(await newDiagramViaMenu("Flowchart"), "new flowchart via menu");
+  await sleep(400);
+  const doc = [
+    "flowchart TD",
+    "    A --- B",
+    "    B -- Yes --- C",
+    "    B -. No .-> D",
+    "    B ==> E",
+    "    a --> b & c--> d",
+    "",
+  ].join("\n");
+  await evalJs(`(() => {
+    const ta = document.getElementById("me-text");
+    ta.focus();
+    ta.value = ${JSON.stringify(doc)};
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    window.__meSync.textPane.flush();
+    return "typed";
+  })()`);
+  await settle();
+  await sleep(900);
+  // L1: mermaid accepts this text - so the editor's canvas must show it
+  const error = await evalJs("(() => { const e = document.getElementById('me-canvas-error'); return e.hidden ? null : e.textContent.slice(0, 140); })()");
+  assert(error === null, "L1: a document with open, labelled and combined links renders in the canvas", String(error));
+  // L2: the text pane still holds valid mermaid - the open link keeps its three dashes
+  const text = await textOf();
+  assert(/\nA --- B\n/.test(text), "L2: the open link round-trips as `A --- B`", JSON.stringify(text));
+  assert(!/Yes\[Yes\]|Yes -- C|-- Yes\n/.test(text), "L2: `Yes` is the label of one link, not a node", JSON.stringify(text));
+  // L3: every link mermaid draws is in the model (so each can be selected and followed)
+  const counts = await evalJs(`(() => ({
+    drawn: document.querySelectorAll('#me-canvas svg g.edge.flowchart-link').length,
+    modeled: window.__meSync.doc.model.edges.length,
+    nodes: window.__meSync.doc.model.nodes.map((n) => n.id),
+    labelled: window.__meSync.doc.model.edges.filter((e) => e.label).map((e) => e.label),
+  }))()`);
+  // (A---B, B--Yes---C, B-.No.->D, B==>E, and `a --> b & c--> d` = four)
+  assert(counts.drawn === 8, "L3: mermaid draws eight links", JSON.stringify(counts));
+  assert(counts.modeled === counts.drawn, "L3: every drawn link is in the model", JSON.stringify(counts));
+  assert(!counts.nodes.includes("Yes") && counts.labelled.join(",") === "Yes,No", "L3: the two inline labels are labels", JSON.stringify(counts));
+  await clickElement("#tb-fit");
+  await settle();
+  await sleep(300);
+  await screenshot("57-link-forms.png");
+  // L4: each modelled edge is a selectable target
+  const hitKinds = await evalJs("[...window.__meCanvas.geom.edges.values()].map((e) => e.key)");
+  assert(hitKinds.length === counts.drawn, "L4: every link is mapped for selection", JSON.stringify(hitKinds));
+
+  // L5: the panel offers only what mermaid has. A dotted link has no circle
+  // or cross end, and a circle-headed link made dotted becomes an arrow -
+  // never text mermaid rejects.
+  const headOptions = () =>
+    evalJs("[...document.getElementById('p-head').options].map((o) => o.value + (o.disabled ? ':off' : '')).join(',')");
+  const choose = async (id, value) => {
+    await evalJs(`(() => {
+      const s = document.getElementById(${JSON.stringify(id)});
+      s.value = ${JSON.stringify(value)};
+      s.dispatchEvent(new Event("change", { bubbles: true }));
+      return "ok";
+    })()`);
+    await settle();
+    await sleep(450);
+  };
+  assert(await clickEdgeByAst("e:B>D"), "L5: the labelled dotted link is selectable");
+  assert((await headOptions()) === "arrow,open,circle:off,cross:off", "L5: no circle or cross end for a dotted link", String(await headOptions()));
+  assert(await clickEdgeByAst("e:B>C"), "L5: the labelled open link is selectable");
+  assert((await headOptions()) === "arrow,open,circle,cross", "L5: every end for a solid link", String(await headOptions()));
+  assert(await clickEdgeByAst("e:A>B"), "L5: the open link is selectable");
+  await choose("p-line", "thick");
+  assert((await textOf()).includes("\nA === B\n"), "L5: a thick open link is written", JSON.stringify(await textOf()));
+  await choose("p-head", "circle");
+  assert((await textOf()).includes("\nA ==o B\n"), "L5: a circle end on a thick link is written", JSON.stringify(await textOf()));
+  await choose("p-line", "dotted");
+  assert((await textOf()).includes("\nA -.-> B\n"), "L5: made dotted, the link keeps an end mermaid has", JSON.stringify(await textOf()));
+  assert((await headOptions()) === "arrow,open,circle:off,cross:off", "L5: circle and cross are not offered any more", String(await headOptions()));
+  assert(await evalJs("document.getElementById('me-canvas-error').hidden"), "L5: still renders");
+
+  console.log("LINKTEST DONE");
+  process.exit(0);
+}
+
 console.log(`unknown phase: ${phase}`);
 process.exit(5);

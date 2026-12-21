@@ -180,40 +180,53 @@ function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-const LINK_TOKENS = [
+/**
+ * Every link token mermaid 13 accepts, longest first (a shorter token must
+ * never match inside a longer one: `o-->` before `-->`).
+ *
+ * A link is `<start><line><end>`. The start is nothing, a circle `o`, a
+ * cross `x` or an arrowhead `<`; the line is solid `--`, thick `==` or
+ * dotted `-.`; the end is nothing (an open link), an arrowhead `>`, a
+ * circle `o` or a cross `x`. An open link has no end symbol to close it and
+ * takes one more dash or equals (`---`, `===`). A dotted link has no circle
+ * or cross end in mermaid 13 (`-.o-` is a syntax error): it is open (`-.-`)
+ * or arrowed (`-.->`). `~~~` is the invisible link.
+ *
+ * This table is generated from that rule because a hand-kept one fell
+ * behind: 21 of the 40 combinations mermaid draws were not modelled (raw
+ * lines, unselectable) and two (`<-.->`, `<==>`) were modelled with their
+ * start arrowhead silently dropped. `tests/links.test.mjs` checks every
+ * combination against the renderer.
+ */
+type LinkLine = "solid" | "thick" | "dotted";
+const LINK_STARTS = ["", "o", "x", "<"] as const;
+const LINK_ENDS = ["", ">", "o", "x"] as const;
+
+/** The token for a line style with a start symbol and an end symbol. */
+function linkTokenOf(line: LinkLine, start: string, end: string): string {
+  if (line === "dotted") return `${start}-.${end === ">" ? "->" : "-"}`;
+  const base = line === "thick" ? "==" : "--";
+  const close = end === "" ? (line === "thick" ? "=" : "-") : end;
+  return `${start}${base}${close}`;
+}
+
+const LINK_TOKENS: string[] = [
   "~~~",
-  "<-->",
-  "<==>",
-  "<-.->",
-  "<--",
-  "==>",
-  "===",
-  "==o",
-  "==x",
-  "-.->",
-  "-.o-",
-  "-.x-",
-  "o--o",
-  "o--x",
-  "x--o",
-  "x--x",
-  "-->",
-  "---",
-  "--o",
-  "--x",
-  "o--",
-  "x--",
-  "-.-",
-  "--",
-];
+  ...LINK_STARTS.flatMap((start) => LINK_ENDS.map((end) => linkTokenOf("solid", start, end))),
+  ...LINK_STARTS.flatMap((start) => LINK_ENDS.map((end) => linkTokenOf("thick", start, end))),
+  ...LINK_STARTS.flatMap((start) => (["", ">"] as const).map((end) => linkTokenOf("dotted", start, end))),
+].sort((a, b) => b.length - a.length);
 const LINK_RE = new RegExp(LINK_TOKENS.map((t) => escapeRe(t)).join("|"), "g");
 
 /**
  * Longer links (`----->`, `=====`, `-...->`) add ranks between the nodes.
  * Each extra dash/equals/dot is one more rank; the canonical token carries
- * the style, the count rides on the edge as `minLen`.
+ * the style, the count rides on the edge as `minLen`. A link is "long" one
+ * character past its canonical form: `-->`, `==>` and `-.->` (arrowed) are
+ * two dashes / equals / one dot, `---`, `===` and `-.-` (open) three / one
+ * dot - so `--->` and `===>` are length 2, as in mermaid's length table.
  */
-const LONG_LINK_RE = /(-{4,}>?|={4,}>?|-\.{2,}->?)/g;
+const LONG_LINK_RE = /(-{3,}>|-{4,}|={3,}>|={4,}|-\.{2,}->|-\.{2,}-)/g;
 
 function shortenLinks(text: string): { text: string; extra: number[] } {
   const extra: number[] = [];
@@ -225,16 +238,16 @@ function shortenLinks(text: string): { text: string; extra: number[] } {
       core = core.slice(0, -1);
     }
     if (core[0] === "=") {
-      extra.push(core.length - 2);
-      return "==" + tail;
+      extra.push(core.length - (tail ? 2 : 3));
+      return tail ? "==>" : "===";
     }
     if (core.startsWith("-.")) {
       const dots = (core.match(/\./g) ?? []).length;
       extra.push(Math.max(0, dots - 1));
       return "-." + (tail ? "->" : "-");
     }
-    extra.push(core.length - 2);
-    return (tail ? "--" : "---") + tail;
+    extra.push(core.length - (tail ? 2 : 3));
+    return tail ? "-->" : "---";
   });
   return { text: out, extra };
 }
@@ -254,6 +267,12 @@ function linkTokenWithLength(e: {
   // A start arrowhead (`<-->`) wraps the lengthened token.
   if (base.startsWith("<")) {
     return `<${linkTokenWithLength({ ...e, headStart: false, minLen: e.minLen })}`;
+  }
+  // An open solid link grows its run of dashes (three in the canonical form),
+  // keeping a start-side circle/cross (a start arrowhead took the `<` branch).
+  if (e.line === "solid" && e.head === "open") {
+    const start = e.headStart && e.headStartSym ? e.headStartSym : "";
+    return `${start}${"-".repeat(3 + extra)}`;
   }
   if (e.line === "thick") return base.replace("==", "=".repeat(2 + extra));
   if (e.line === "dotted") return base.replace("-.", "-." + ".".repeat(extra));
@@ -278,27 +297,30 @@ export function tokenProps(token: string): LinkProps {
       invisible: true,
     };
   }
+  // `<start><line><end>`: the first symbol is the start head, the last the
+  // end head, and the style is in the body (`==` thick, a dot dotted).
   let line: FcLine = "solid";
   if (token.includes("==")) line = "thick";
-  else if (token.includes("-.") || token.includes(".-")) line = "dotted";
+  else if (token.includes(".")) line = "dotted";
 
-  let headStart = false;
-  let headStartSym: "o" | "x" | null = null;
   const start = token[0];
-  if (start === "<" && token.length >= 3) {
-    // `<-->`: an arrowhead at the start end.
-    headStart = true;
-    headStartSym = null;
-  } else if ((start === "o" || start === "x") && token.length >= 3) {
-    headStart = true;
-    headStartSym = start === "o" ? "o" : "x";
-  }
+  const headStart = start === "<" || start === "o" || start === "x";
+  const headStartSym: "o" | "x" | null = start === "o" ? "o" : start === "x" ? "x" : null;
   let head: FcHead = "open";
   const end = token[token.length - 1];
   if (end === ">") head = "arrow";
   else if (end === "o") head = "circle";
   else if (end === "x") head = "cross";
   return { head, headStart, headStartSym, line, invisible: false };
+}
+
+/**
+ * Whether mermaid 13 has a token for a line style with these ends: a dotted
+ * link has no circle or cross end (and `~~~` aside, neither has an
+ * invisible variant of its own).
+ */
+export function headAllowedForLine(line: FcLine, head: FcHead): boolean {
+  return line !== "dotted" || head === "arrow" || head === "open";
 }
 
 /** The canonical link token for an edge model. */
@@ -310,39 +332,17 @@ export function edgeToken(e: {
   invisible: boolean;
 }): string {
   if (e.invisible) return "~~~";
-  // A start arrowhead on dotted/thick links is the `<` form (`<-.->`, `<==>`).
-  const startArrow = e.headStart && e.headStartSym === null ? "<" : "";
-  if (e.line === "dotted") {
-    switch (e.head) {
-      case "arrow":
-        return `${startArrow}-.->`;
-      case "circle":
-        return "-.o-";
-      case "cross":
-        return "-.x-";
-      default:
-        return "-.-";
-    }
-  }
-  if (e.line === "thick") {
-    switch (e.head) {
-      case "arrow":
-        return `${startArrow}==>`;
-      case "circle":
-        return "==o";
-      case "cross":
-        return "==x";
-      default:
-        return "===";
-    }
-  }
-  const endSym =
-    e.head === "arrow" ? ">" : e.head === "circle" ? "o" : e.head === "cross" ? "x" : "";
-  if (e.headStart) {
-    // No start symbol means an arrowhead there: `<-->`.
-    return `${e.headStartSym ?? "<"}--${endSym}`;
-  }
-  return `--${endSym}`;
+  // No start symbol means an arrowhead there (`<-->`); a dotted link cannot
+  // carry a circle or cross end, so it falls back to an arrowhead.
+  const start = e.headStart ? e.headStartSym ?? "<" : "";
+  const endSym = e.head === "circle" ? "o" : e.head === "cross" ? "x" : "";
+  const arrow = e.head === "arrow" || !headAllowedForLine(e.line, e.head);
+  if (e.line === "dotted") return `${start}-.${arrow ? "->" : "-"}`;
+  const base = e.line === "thick" ? "==" : "--";
+  // An open link (`A --- B`) has no end symbol to close it, so it takes a
+  // third dash; with an arrowhead or a circle/cross the two suffice.
+  const close = arrow ? ">" : e.head === "open" ? (e.line === "thick" ? "=" : "-") : endSym;
+  return `${start}${base}${close}`;
 }
 
 interface LinkMatch {
@@ -451,8 +451,9 @@ export function parseFlowchart(
       to,
       label,
       head: props.head,
-      headStart: props.headStart && props.line === "solid",
-      headStartSym: props.headStart && props.line === "solid" ? props.headStartSym : null,
+      // a start head exists for every line style (`o-.->`, `<==>`, `x---`)
+      headStart: props.headStart,
+      headStartSym: props.headStart ? props.headStartSym : null,
       line: props.line,
       invisible: props.invisible,
       minLen,
@@ -581,33 +582,59 @@ export function parseFlowchart(
     }
 
     // Inline-label edge forms: `B -- Yes --> C[Do it]`, `A-. text .->B`,
-    // `A== text ==>B`. The label must not start with '>'/'-'/'.'/'=' so
-    // plain chains (`A --> B --> C`) never misfire as inline labels.
-    const inlineForms: Array<{ re: RegExp; token: string }> = [
+    // `A== text ==>B`, and the same with an open link (`B -- Yes --- C`,
+    // `A-. text .- B`, `A== text === B`). They run on the length-shortened
+    // line, so `B -- Yes ----> C` is a length-2 link with a label; a dotted
+    // link's extra length sits on its closing dots (`A -. text ..-> B`).
+    //
+    // Each form is anchored on an EXACT token - two dashes, three dashes,
+    // `-.`, `==`, by lookaround - so that a chain of open links
+    // (`A --- B --- C`) is never read as one link labelled "B": the label
+    // may also not start with '>'/'-'/'.'/'='.
+    const DASH2 = "(?<!-)--(?!-)";
+    const DASH3 = "(?<!-)---(?!-)";
+    const DOTTED_START = "(?<![.-])-\\.(?![.-])";
+    const EQ2 = "(?<!=)==(?![=>])";
+    // group numbers inside the match (a dotted form also captures its closing dots)
+    const inlineForms: Array<{
+      re: RegExp;
+      token: string;
+      labelAt: number;
+      tgtAt: number;
+      dotsAt?: number;
+    }> = [
       {
-        // The label may not start with '>'/'-'/'.'/'=' so plain chains and
-        // open links (`A --> B`, `A --- B`, `A ==> B`) never misfire here.
-        re: /^(.+?)\s*-\.-\s*([^|>\-.][^|]*?)\s*\.->\s*(.+)$/u,
+        re: new RegExp(`^(.+?)\\s*${DOTTED_START}\\s*([^|>\\-.][^|]*?)\\s*(?<!\\.)(\\.{1,})->\\s*(.+)$`, "u"),
         token: "-.->",
+        labelAt: 2,
+        tgtAt: 4,
+        dotsAt: 3,
       },
       {
-        re: /^(.+?)\s*==\s*([^|>\-=][^|]*?)\s*==>\s*(.+)$/u,
-        token: "==>",
+        re: new RegExp(`^(.+?)\\s*${DOTTED_START}\\s*([^|>\\-.][^|]*?)\\s*(?<!\\.)(\\.{1,})-(?![->])\\s*(.+)$`, "u"),
+        token: "-.-",
+        labelAt: 2,
+        tgtAt: 4,
+        dotsAt: 3,
       },
-      {
-        re: /^(.+?)\s*--\s*([^|>\-.][^|]*?)\s*-->\s*(.+)$/u,
-        token: "-->",
-      },
+      { re: new RegExp(`^(.+?)\\s*${EQ2}\\s*([^|>\\-=][^|]*?)\\s*(?<!=)==>\\s*(.+)$`, "u"), token: "==>", labelAt: 2, tgtAt: 3 },
+      { re: new RegExp(`^(.+?)\\s*${EQ2}\\s*([^|>\\-=][^|]*?)\\s*(?<!=)===(?!=)\\s*(.+)$`, "u"), token: "===", labelAt: 2, tgtAt: 3 },
+      { re: new RegExp(`^(.+?)\\s*${DASH2}\\s*([^|>\\-.][^|]*?)\\s*${DASH3}\\s*(.+)$`, "u"), token: "---", labelAt: 2, tgtAt: 3 },
+      { re: new RegExp(`^(.+?)\\s*${DASH2}\\s*([^|>\\-.][^|]*?)\\s*(?<!-)-->\\s*(.+)$`, "u"), token: "-->", labelAt: 2, tgtAt: 3 },
     ];
-    let inline: { src: string; label: string; tgt: string; token: string } | null = null;
+    const shortenedInline = shortenLinks(t);
+    let inline: { src: string; label: string; tgt: string; token: string; minLen: number } | null = null;
     for (const form of inlineForms) {
-      const m = form.re.exec(t);
+      const m = form.re.exec(shortenedInline.text);
       if (m) {
         inline = {
           src: m[1] ?? "",
-          label: (m[2] ?? "").trim(),
-          tgt: m[3] ?? "",
+          label: (m[form.labelAt] ?? "").trim(),
+          tgt: m[form.tgtAt] ?? "",
           token: form.token,
+          // a dotted link's length is its closing dots; the others were
+          // shortened, and the shortening counted the extra length
+          minLen: form.dotsAt !== undefined ? (m[form.dotsAt] ?? ".").length : 1 + (shortenedInline.extra[0] ?? 0),
         };
         break;
       }
@@ -627,7 +654,7 @@ export function parseFlowchart(
           ? ensureNode(ctx, inline.tgt.trim(), n)
           : null;
       if (a && b) {
-        addEdge(a.id, b.id, props, inline.label, n);
+        addEdge(a.id, b.id, props, inline.label, n, inline.minLen);
         continue;
       }
     }
@@ -651,6 +678,10 @@ export function parseFlowchart(
       if (metaOnly.pin) node.pin = metaOnly.pin;
       continue;
     }
+
+    // A class attached to a node on a line of its own (`A:::someclass`,
+    // `A[Label]:::someclass`): no link on the line, the node gets the class.
+    if (t.includes(":::") && resolveIdPart(t, ctx, n) !== null) continue;
 
     // Bare id line: defines a square node.
     if (ID_RE.test(t)) {
@@ -676,6 +707,50 @@ export function parseFlowchart(
 }
 
 type EdgeParseResult = "edge" | "no";
+
+/**
+ * One id of a link end (or of a line of its own): `id`, `id[Label]`,
+ * `id@{ ... }` metadata, with a class attached through mermaid's `:::`
+ * operator (`id:::class`, `id[Label]:::class`), or a subgraph id. A node
+ * that is new gets defined; a subgraph stays a group. Null when the text is
+ * none of these.
+ */
+function resolveIdPart(pieceT: string, ctx: Ctx, n: number): string | null {
+  if (pieceT.length === 0) return null;
+  // A node defined by metadata (`b@{ shape: doc, label: "x" }`) may sit at
+  // either end of an edge.
+  const meta = parseNodeMeta(pieceT);
+  if (meta) {
+    const node = ensureNode(ctx, meta.id, n);
+    if (meta.shape) node.shape = meta.shape;
+    if (meta.label !== null) node.label = meta.label;
+    if (meta.pin) node.pin = meta.pin;
+    return meta.id;
+  }
+  // A class attaches to the node through mermaid's `:::` operator - THREE
+  // colons, then one class name (chaining `:::a:::b` is a syntax error in
+  // mermaid 13). The part before it must not itself end in a colon.
+  const clsMatch = new RegExp(`^(.*?[^:\\s])\\s*(?::{3}([\\w-]+))$`, "u").exec(pieceT);
+  const bare = clsMatch ? (clsMatch[1] ?? "").trim() : pieceT;
+  const classes = clsMatch ? [(clsMatch[2] ?? "")] : [];
+  const attach = (node: FcNode): void => {
+    for (const c of classes) if (!node.classes.includes(c)) node.classes.push(c);
+  };
+  const def = parseNodeDef(bare);
+  if (def) {
+    attach(ensureNode(ctx, def.id, n, { shape: def.shape, label: def.label }));
+    return def.id;
+  }
+  if (ctx.groupIds.has(bare)) {
+    // A subgraph as an edge end: no node for it.
+    return bare;
+  }
+  if (ID_RE.test(bare)) {
+    attach(ensureNode(ctx, bare, n));
+    return bare;
+  }
+  return null;
+}
 
 function parseEdgeLine(
   t: string,
@@ -703,48 +778,18 @@ function parseEdgeLine(
     const rest = peelLabel(seg)[1];
     const ids: string[] = [];
     for (const piece of rest.split("&")) {
-      const pieceT = piece.trim();
-      if (pieceT.length === 0) return null;
-      // A node defined by metadata (`b@{ shape: doc, label: "x" }`) may sit
-      // at either end of an edge.
-      const meta = parseNodeMeta(pieceT);
-      if (meta) {
-        const node = ensureNode(ctx, meta.id, n);
-        if (meta.shape) node.shape = meta.shape;
-        if (meta.label !== null) node.label = meta.label;
-        if (meta.pin) node.pin = meta.pin;
-        ids.push(meta.id);
-        continue;
-      }
-      // `id:::class` / `id[Label]:::class`: classes attach to the node (the
-      // part before the `:::` must not itself end in a colon).
-      const clsMatch = /^(.*?[^:\s])\s*((?:::[\w-]+)+)$/.exec(pieceT);
-      const bare = clsMatch ? (clsMatch[1] ?? "").trim() : pieceT;
-      const classes = clsMatch
-        ? (clsMatch[2] ?? "").split(":::").filter((c) => c.length > 0)
-        : [];
-      const def = parseNodeDef(bare);
-      if (def) {
-        const node = ensureNode(ctx, def.id, n, { shape: def.shape, label: def.label });
-        for (const c of classes) if (!node.classes.includes(c)) node.classes.push(c);
-        ids.push(def.id);
-      } else if (ctx.groupIds.has(bare)) {
-        // A subgraph as an edge end: no node for it.
-        ids.push(bare);
-      } else if (ID_RE.test(bare)) {
-        const node = ensureNode(ctx, bare, n);
-        for (const c of classes) if (!node.classes.includes(c)) node.classes.push(c);
-        ids.push(bare);
-      } else {
-        return null;
-      }
+      const id = resolveIdPart(piece.trim(), ctx, n);
+      if (id === null) return null;
+      ids.push(id);
     }
     if (!allowMulti && ids.length !== 1) return null;
     return { ids };
   };
 
   // parts[i] holds the ids between link i-1 and link i; each part after the
-  // first may carry the incoming edge's |label| prefix.
+  // first may carry the incoming edge's |label| prefix. A part between two
+  // links may name several ids (`a --> b & c--> d`): each is a target of
+  // the link before it and a source of the one after, as in mermaid.
   const src = shortened.text;
   const parts: { ids: string[]; label: string | null }[] = [];
   const pre = resolvePart(src.slice(0, links[0]?.start ?? 0), true);
@@ -757,7 +802,7 @@ function parseEdgeLine(
     const gapEnd = i + 1 < links.length ? (links[i + 1]?.start ?? src.length) : src.length;
     const gap = src.slice(link.end, gapEnd);
     const [label, rest] = peelLabel(gap);
-    const resolved = resolvePart(rest, i === links.length - 1);
+    const resolved = resolvePart(rest, true);
     if (!resolved) return "no";
     parts.push({ ids: resolved.ids, label });
   }

@@ -4,7 +4,7 @@
 
 import { parseClassDiagram, serializeClassDiagram } from "./classdiagram";
 import { parseErDiagram, serializeErDiagram } from "./erdiagram";
-import { parseFlowchart, serializeFlowchart } from "./flowchart";
+import { parseFlowchart, serializeFlowchart, headAllowedForLine } from "./flowchart";
 import { parseGeneric, serializeGeneric } from "./generic";
 import { parseMindmap, serializeMindmap } from "./mindmap";
 import { parsePie, serializePie } from "./pie";
@@ -21,7 +21,7 @@ import type {
 } from "./types";
 import { applyOp, docStats, classDefNameFor, CLASS_DEF_STARTER } from "./ops";
 
-export { applyOp, docStats, classDefNameFor, CLASS_DEF_STARTER };export { detectType, tierFor, templateFor, DIAGRAM_TYPES } from "./registry";
+export { applyOp, docStats, classDefNameFor, CLASS_DEF_STARTER, headAllowedForLine };export { detectType, tierFor, templateFor, DIAGRAM_TYPES } from "./registry";
 export { shiftPathD, pointInBox, pathEndpoints } from "./pathsurgery";
 export { routeEdge, borderAnchor, boxCenter, unionBox, shiftBox, detourRoute, polylinePath, polylineMid, segmentHitsBox, cubicPoint, sampleCubic, samplePolyline, boxesOverlap, labelBoxAt, placeLabel } from "./routing";
 export type { Box, RouteEnd, DetourPoint, DetourRoute, SideName, LabelPlacement } from "./routing";

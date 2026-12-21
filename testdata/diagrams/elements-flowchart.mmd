@@ -31,6 +31,18 @@ flowchart TD
     invisible x--x bothcross[Cross both ends]
     invisible x--o crosstocircle[Cross to circle]
     rect -----> longer[Minimum length]
+    %% The rest of the length table, start heads on the other line styles,
+    %% a labelled open link, every circle/cross end, combined ids
+    rect ==o thickcircle[Circle on thick]
+    rect ==x thickcross[Cross on thick]
+    rect o-.-> dottedstart[Circle on dotted]
+    thick <==> thickstart[Bidirectional thick]
+    dotted x--- openfromcross[Open from a cross]
+    openlink -- labelled --- labelledopen[Labelled open link]
+    thickarrow == fast ===> thicklong[Thick, length 2]
+    rect ----- longopen[Open, length 3]
+    circlehead & crosshead --> bothsrc[Two sources]
+    classed[Classed]:::emphasized --> openlink
     %% Named shapes (metadata syntax)
     doc@{ shape: doc, label: "Document" } --> lindoc@{ shape: lin-doc, label: "Lined Document" }
     lindoc --> docs@{ shape: docs, label: "Stacked Document" }

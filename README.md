@@ -143,13 +143,16 @@ npm run gate       # the verification gate (see below)
 ```
 
 The gate runs, in order: frontend build (which also regenerates the About
-credits) · `tsc --noEmit` · ESLint · the headless engine test suite (381
+credits) · `tsc --noEmit` · ESLint · the headless engine test suite (471
 tests: parse/serialize round-trips for every diagram family, visual ops,
 path surgery, edge routing and pin-layout math, comment pins, **render
 smoke tests** for every template, fixture and shape through mermaid 13 in
 Node, the **render-parity gate** — stock mermaid's drawing of the original
 text and of the engine's round-trip text must be identical for all 45
-fixtures and every template, the **arrow contract** — every arrow form the
+fixtures and every template, the **link-form gate** — every link form
+mermaid documents (all 40 start/end combinations, the length table,
+labels, chains, `&` groups, classes on link ends) is modelled, numbered
+and drawn identically, the **arrow contract** — every arrow form the
 engine can write renders — and the **element-coverage gate** — every
 diagram type and every element the editor offers is exercised by a
 fixture) · `cargo
@@ -177,6 +180,7 @@ node tools/ui-run.mjs edittest   # unified undo, multi-select, align/distribute,
 node tools/ui-run.mjs frametest  # sequence frames: select, edit, grow, delete; messages and arrows
 node tools/ui-run.mjs styletest  # flowchart styling: node style, classes, class definitions
 node tools/ui-run.mjs labeltest  # edge labels stay readable when edges are re-routed
+node tools/ui-run.mjs linktest   # every link form survives the editor: open, labelled, combined links
 $env:ME_UI_LAUNCH_FILE = "diagram.mmd"; node tools/ui-run.mjs launchtest  # a file named on the command line; a second launch hands over its file
 node tools/ui-run.mjs renderall  # all 45 fixtures render; the editor canvas matches the plain mermaid render
 ```

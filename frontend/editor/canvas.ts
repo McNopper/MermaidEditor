@@ -713,6 +713,19 @@ export class Canvas {
         if (band) addHit("edge", edge.key, band);
       }
     }
+    // An edge's label selects the edge: users click the word, not the line.
+    // Appended last, the label box wins over the line's ghost where the two
+    // overlap. (A sequence message's band already covers its text.)
+    if (selectable) {
+      for (const edge of this.geom.edges.values()) {
+        if (!edge.labelEl || !(edge.pathEl instanceof SVGPathElement)) continue;
+        try {
+          addHit("edge", edge.key, rootRect(edge.labelEl, svg));
+        } catch {
+          /* not measurable */
+        }
+      }
+    }
   }
 
   /** Box (root user units) around a sequence message's line and text. */

@@ -43,60 +43,28 @@ jobs:
     permissions:
       contents: write
     steps:
-      # the tag itself: the notes come from the commit that was gated
       - uses: actions/checkout@v7
 
       # one artifact per platform, each holding one executable (all three are
-      # named `MermaidEditor` inside) - keep them apart, then name them
+      # named `MermaidEditor` inside) - kept apart and named after the artifact
       - uses: actions/download-artifact@v8
         with:
           pattern: MermaidEditor-*
           path: assets
 
+      # Both steps are scripts under tools/, tried locally against a
+      # simulated artifact layout before a tag ever ran them.
       - name: Collect the gated executables
-        run: |
-          set -euo pipefail
-          for d in assets/MermaidEditor-*/; do
-            name="$(basename "$d")"
-            file="$(find "$d" -maxdepth 1 -type f)"
-            [ "$(printf '%s\n' "$file" | wc -l)" -eq 1 ] || { echo "::error::artifact $name must hold exactly one file"; ls -la "$d"; exit 1; }
-            ext=""
-            case "$name" in MermaidEditor-windows-*) ext=".exe" ;; esac
-            mv "$file" "assets/$name$ext"
-            rmdir "$d"
-          done
-          count="$(find assets -maxdepth 1 -type f -name 'MermaidEditor-*' | wc -l)"
-          test "$count" -eq 3 || { echo "::error::expected 3 executables, found $count"; ls -la assets; exit 1; }
-          ls -la assets
+        run: bash tools/collect-release-assets.sh assets out
 
       - name: Release notes (the tagged commit's CHANGELOG section)
-        run: |
-          set -euo pipefail
-          version="${GITHUB_REF_NAME#v}"
-          awk -v v="$version" '
-            BEGIN { gsub(/\./, "\\.", v) }
-            $0 ~ "^## \\[" v "\\]" { emit = 1; next }
-            emit && /^## \[/ { exit }
-            emit { print }
-          ' CHANGELOG.md > body.md
-          test -s body.md || { echo "::error::CHANGELOG.md has no section for $version - document the release before tagging"; exit 1; }
-          {
-            echo "Portable one-file builds - no installer. Download the file for your platform and run it."
-            echo
-            cat body.md
-            echo
-            echo "### SHA-256"
-            echo
-            echo '```'
-            (cd assets && sha256sum MermaidEditor-*)
-            echo '```'
-          } > notes.md
+        run: bash tools/release-notes.sh "${GITHUB_REF_NAME#v}" out > notes.md
 
       - name: Publish
         run: |
           set -euo pipefail
           tag="$GITHUB_REF_NAME"
-          assets=(assets/MermaidEditor-*)
+          assets=(out/MermaidEditor-*)
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$tag" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"
             gh release edit "$tag" --title "$tag" --notes-file notes.md --repo "$GITHUB_REPOSITORY"

@@ -5,36 +5,11 @@ All notable changes to MermaidEditor, newest first. Versions follow
 one-file build per platform, built by the verification gate (Tauri bundling
 is off by design - there is no installer).
 
-## [Unreleased]
-
-### Changed
-
-- **Icons instead of font characters.** The established-library evaluation
-  (ROADMAP v0.4) is settled with measurements:
-  - *Chrome icons* - toolbar chevrons, undo/redo, zoom, the palette's
-    non-shape chips - now come from **lucide** (ISC): 15 icons, bundled
-    offline through its tree-shaken ESM entry; the whole frontend bundle
-    grew by 7.9 KB.
-  - *Shape chips* show **mermaid's own drawing of the shape**: one diagram
-    with a node per shape is rendered on first use and everything of each
-    node except its label becomes the chip's thumbnail (38 shapes from one
-    render). A general icon set has no rounded rectangle, parallelogram or
-    trapezoid, and a hand-drawn look would drift from the pinned renderer;
-    taken from the renderer, the chip always shows the shape the user gets.
-  - *svg-pan-zoom (29.8 KB minified) and interact.js (98.2 KB minified)*
-    were measured against the in-house interaction layer and **not**
-    adopted: the canvas's pan/zoom is a plain `translate() scale()` on a
-    wrapper that the pin arithmetic converts through (`sizeSvgForGeom`,
-    `rootRect`) - a library-owned viewport would fight it - and the drag
-    path is not raw pointer plumbing but live edge re-routing, pin writes,
-    snapping, multi-select and group travel, proven by real-pointer tests.
-    The chips' labels keep their room: the longest name still fits on one
-    line (the test reports the pixel deficit when it does not).
-
 ## [0.1.7] - 2026-12-21
 
-Releases build themselves, the executable finally knows its own version, and
-flowcharts can be styled from the properties panel.
+Releases build themselves, the executable finally knows its own version,
+flowcharts can be styled from the properties panel, every link form mermaid
+accepts is editable, and the palette shows mermaid's own drawings.
 
 ### Added
 
@@ -50,6 +25,15 @@ flowcharts can be styled from the properties panel.
   `.mermaid` handler for the current user - owner-run, `-WhatIf` shows
   what they write; the app itself never touches the registry. Proven with
   a real second process in `tools/ui-run.mjs launchtest`.
+- **A link-form gate** (`tests/links.test.mjs`, 90 checks through stock
+  mermaid): every link form mermaid documents - all 40 start/end
+  combinations, the length table, inline and pipe labels, chains and `&`
+  groups, links to subgraphs, classes on link ends - must be modelled with
+  as many edges as mermaid draws, in mermaid's own numbering (what
+  `linkStyle <n>` counts), with the right line, ends, length and label,
+  and must round-trip to text mermaid draws identically; the forms mermaid
+  rejects must stay verbatim. The fixture parity gate never saw the broken
+  forms because no fixture contained them - this gate enumerates them.
 - **Label-collision refinement**: an edge label keeps its route's midpoint
   when that is clear, and otherwise moves to the nearest clear point along
   its own route - off the nodes and off the labels placed before it; only
@@ -94,6 +78,44 @@ flowcharts can be styled from the properties panel.
 
 ### Fixed
 
+- **Documents with ordinary links were broken in the editor.** The canvas
+  renders the engine's round trip of the text, and for several link forms
+  mermaid accepts that round trip was wrong: an open link `A --- B` came
+  back as the invalid `A -- B` (the canvas showed "Unclosed edge label"),
+  and `B -- Yes --- C` was read as a chain through a new node named "Yes" -
+  the text pane was rewritten with a different diagram. Found while
+  preparing edge styling, fixed at the root, the hand-kept token table:
+  - The link table is now generated from mermaid's rule (`<start><line><end>`;
+    4 starts x 4 ends on solid and thick links, 4 x 2 on dotted ones, an
+    open link one dash longer). Of the 40 combinations mermaid 13 draws,
+    23 were not modelled (kept as raw lines: not selectable, editable or
+    followed by a drag) and two (`<-.->`, `<==>`) were modelled with their
+    start arrowhead dropped.
+  - Inline labels work on open links (`B -- Yes --- C`), on dotted links
+    (`B -. No .-> D`) and on longer links (`A -- long ----> B`, the extra
+    dots of a dotted one included) - and can no longer be mistaken for a
+    chain: an open chain `A --- B --- C` stays a chain.
+  - Longer links start one character past the canonical form, so `--->`
+    and `===>` (length 2 in mermaid's table) are recognised.
+  - `a --> b & c--> d`: an id group between two links is target of the
+    first and source of the second, as in mermaid.
+  - `id:::class` on a link end attaches the class to the node. The pattern
+    matched two colons (`rect::x`, a syntax mermaid does not have) and
+    never mermaid's three, so no link with a `:::` had ever been modelled;
+    the "class attachment used" coverage check was satisfied by `class`
+    statements instead.
+  - The forms mermaid rejects (`-.o-`, `o--`, `A:::a:::b --> B`, ...) stay
+    verbatim and are never written: a dotted link has no circle or cross
+    end, so the properties panel does not offer one, and the engine turns
+    that combination into an arrowhead rather than into invalid text.
+  - A link's label is now a click target for the link (users click the
+    word, not the one-pixel line).
+- **The first run of the release workflow failed after the gate**: the
+  publish step moved each executable onto a path that was still its own
+  artifact directory. The two shell steps are scripts under `tools/` now,
+  tried locally against a simulated artifact layout with negative controls
+  (a missing platform, an artifact holding two files, an undocumented
+  version) before a tag ran them again.
 - **The UI test runner killed every `MermaidEditor.exe` by name** before
   each phase - the editor the user has open included, against the repo's
   own rule. It now stops only a stale instance it can prove is its own
@@ -119,6 +141,30 @@ flowcharts can be styled from the properties panel.
 - CI actions moved off the deprecated Node 20 runtime (`actions/checkout`
   v7, `setup-node` v7, `upload-artifact` v7, `download-artifact` v8), and
   the release artifacts are named after the runner's real architecture.
+
+### Changed
+
+- **Icons instead of font characters.** The established-library evaluation
+  (ROADMAP v0.4) is settled with measurements:
+  - *Chrome icons* - toolbar chevrons, undo/redo, zoom, the palette's
+    non-shape chips - now come from **lucide** (ISC): 15 icons, bundled
+    offline through its tree-shaken ESM entry; the whole frontend bundle
+    grew by 7.9 KB.
+  - *Shape chips* show **mermaid's own drawing of the shape**: one diagram
+    with a node per shape is rendered on first use and everything of each
+    node except its label becomes the chip's thumbnail (38 shapes from one
+    render). A general icon set has no rounded rectangle, parallelogram or
+    trapezoid, and a hand-drawn look would drift from the pinned renderer;
+    taken from the renderer, the chip always shows the shape the user gets.
+  - *svg-pan-zoom (29.8 KB minified) and interact.js (98.2 KB minified)*
+    were measured against the in-house interaction layer and **not**
+    adopted: the canvas's pan/zoom is a plain `translate() scale()` on a
+    wrapper that the pin arithmetic converts through (`sizeSvgForGeom`,
+    `rootRect`) - a library-owned viewport would fight it - and the drag
+    path is not raw pointer plumbing but live edge re-routing, pin writes,
+    snapping, multi-select and group travel, proven by real-pointer tests.
+    The chips' labels keep their room: the longest name still fits on one
+    line (the test reports the pixel deficit when it does not).
 
 ## [0.1.6] - 2026-12-20
 

@@ -93,7 +93,8 @@ export interface FcEdge {
   label: string | null;
   head: FcHead;
   /** True when the line carries a start-side head (o/x, or an arrowhead
-   *  written as the leading `<` of `<-->`). Solid links only. */
+   *  written as the leading `<` of `<-->`), on every line style
+   *  (`o-.->`, `<==>`, `x---`). */
   headStart: boolean;
   /** Which start-side head symbol; null when headStart is false or the
    *  start head is an arrowhead. */

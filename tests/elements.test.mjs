@@ -49,13 +49,42 @@ test("flowchart fixture uses every shape, link style, arrowhead and styling elem
   ]) {
     assert.ok(combos.has(want), `link style/arrowhead used: ${want}`);
   }
+  // every head on every line the panel offers (a dotted link has no circle
+  // or cross end in mermaid 13), and a start head on each line style
+  const headLines = new Set(m.edges.map((e) => `${e.head}/${e.line}`));
+  for (const want of [
+    "arrow/solid", "open/solid", "circle/solid", "cross/solid",
+    "arrow/dotted", "open/dotted", "arrow/thick", "open/thick", "circle/thick", "cross/thick",
+  ]) {
+    assert.ok(headLines.has(want), `arrowhead on a line style used: ${want}`);
+  }
+  for (const want of ["arrow/dotted/o", "arrow/thick/arrow", "open/solid/x"]) {
+    assert.ok(combos.has(want), `start head on a line style used: ${want}`);
+  }
+  assert.ok(m.edges.some((e) => (e.minLen ?? 1) === 3), "link of length 3 used");
+  assert.ok(m.edges.some((e) => e.head === "open" && e.label === "labelled"), "a labelled open link used");
+  assert.deepEqual(
+    m.edges.filter((e) => e.from === "circlehead" || e.from === "crosshead").map((e) => `${e.from}>${e.to}`),
+    ["circlehead>bothsrc", "crosshead>bothsrc"],
+    "combined ids on the source side",
+  );
   assert.ok(m.edges.some((e) => e.invisible), "invisible link used");
   assert.ok(m.edges.some((e) => (e.minLen ?? 1) > 1), "minimum-length link used");
   assert.ok(m.edges.some((e) => e.label), "edge labels used");
   assert.ok(m.groups.length >= 1 && m.groups.some((g) => g.direction), "subgraph with direction used");
   assert.ok(m.classDefs.length >= 1, "classDef used");
-  assert.ok(m.nodes.some((n) => n.classes.length > 0), "class attachment (:::) used");
   assert.ok(m.nodes.some((n) => n.styleText), "style statement used");
+  // A class written on a link end (`id:::class`) is attached to its node -
+  // checked on the node of that line, not merely on "some node has a class"
+  // (which `class X name` statements satisfy too).
+  for (const id of ["rect", "classed"]) {
+    const node = m.nodes.find((n) => n.id === id);
+    assert.ok(node?.classes.includes("emphasized"), `\`${id}:::emphasized\` attached the class to ${id}`);
+  }
+  assert.ok(
+    m.edges.some((e) => e.from === "rect" && e.to === "openlink" && e.head === "open" && !e.invisible),
+    "the open link on the `:::` line is modelled",
+  );
   assert.ok(m.extras.some((l) => l.trim().startsWith("linkStyle")), "linkStyle kept verbatim");
   assert.ok(m.groups.some((g) => m.edges.some((e) => e.from === g.id || e.to === g.id)), "edge to a subgraph used");
   assert.equal(m.nodes.some((n) => m.groups.some((g) => g.id === n.id)), false, "a subgraph id never becomes a node");
