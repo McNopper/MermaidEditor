@@ -5,6 +5,26 @@ All notable changes to MermaidEditor, newest first. Versions follow
 one-file build per platform, built by the verification gate (Tauri bundling
 is off by design - there is no installer).
 
+## [Unreleased]
+
+### Added
+
+- **Styling panel for class and state diagrams**: the same **Diagram ▸
+  Styles and classes** a flowchart has (add, rename, restyle, delete
+  `classDef`s; the drawing follows live) now works there, and a class's or
+  state's own properties gained **Style** and its **Classes** toggles. Each
+  family writes its own attachment form - `class Name:::cls` in a class
+  diagram (mermaid's flowchart-style `class A,B cls` *declares a junk class
+  named "A B cls"* there), `class A,B cls` in a state diagram - and a
+  state's `:::cls` on a transition end is read as the attachment it is.
+  `classDef`, `class` and `style` are structured statements now (they were
+  verbatim); what mermaid rejects or ignores stays as written (`class A big`
+  in a class diagram, a bare `A:::big` line in a state diagram - mermaid
+  warns and draws nothing for it - and `[*]:::big --> B`). Proven through
+  stock mermaid (render parity for the extended `elements-class.mmd` and
+  `elements-state.mmd`; the same result whatever order the statements come
+  in) and with real pointer input (`styletest`, 30 new checks).
+
 ## [0.1.8] - 2026-12-21
 
 Quadrant charts are edited visually - a point is dragged to where its data

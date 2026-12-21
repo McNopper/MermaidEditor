@@ -11,7 +11,7 @@ import {
 import type { BodyLine } from "./text";
 import { isNamedShape, namedShape, namedShapeName } from "./shapes";
 import type {
-  FcDef,
+  StyleDef,
   FcEdge,
   FcGroup,
   FcHead,
@@ -432,7 +432,7 @@ export function parseFlowchart(
   const ctx: Ctx = { nodes: new Map(), nodeOrder: [], groupStack: [], groupIds: new Set() };
   const edges: FcEdge[] = [];
   const groups: FcGroup[] = [];
-  const classDefs: FcDef[] = [];
+  const classDefs: StyleDef[] = [];
   const extras: string[] = [];
   let defaultLinkStyle: string | null = null;
   // `linkStyle <numbers | default> <styles>`: resolved onto the edges once

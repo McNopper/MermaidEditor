@@ -79,10 +79,11 @@ have a structured model behind the canvas:
   removes its edges)
 - A properties panel edits labels, shapes, arrowheads (the whole **mermaid
   v13 arrow table** with its own names, activation shortcuts and central
-  connections), cardinalities, members/attributes — and, for flowcharts,
-  styling: a node's own `style` and the classes it carries, a link's own
-  `linkStyle`, plus **Diagram ▸ Styles and classes** for the diagram's
-  `classDef`s (add, rename, restyle, delete; the drawing follows live)
+  connections), cardinalities, members/attributes — and styling: a node's
+  own `style` and the classes it carries (flowcharts, class and state
+  diagrams), a link's own `linkStyle`, plus **Diagram ▸ Styles and classes**
+  for the diagram's `classDef`s (add, rename, restyle, delete; the drawing
+  follows live)
 - **Help → About** shows the app info, the bundled engine versions and
   every third-party dependency with its license (MIT for the editor
   itself)
@@ -152,7 +153,7 @@ npm run gate       # the verification gate (see below)
 ```
 
 The gate runs, in order: frontend build (which also regenerates the About
-credits) · `tsc --noEmit` · ESLint · the headless engine test suite (514
+credits) · `tsc --noEmit` · ESLint · the headless engine test suite (517
 tests: parse/serialize round-trips for every diagram family, visual ops,
 path surgery, edge routing and pin-layout math, comment pins, **render
 smoke tests** for every template, fixture and shape through mermaid 13 in
@@ -191,7 +192,7 @@ node tools/ui-run.mjs dragtest   # flowchart drag with arrow-follow and edge avo
 node tools/ui-run.mjs dragtest2  # class/state/ER/mindmap/sequence drags, subgraphs
 node tools/ui-run.mjs edittest   # unified undo, multi-select, align/distribute, snap, auto layout, palette
 node tools/ui-run.mjs frametest  # sequence frames: select, edit, grow, delete; messages and arrows
-node tools/ui-run.mjs styletest  # flowchart styling: node style, classes, class definitions
+node tools/ui-run.mjs styletest  # styling: node/class/state style, classes, class definitions
 node tools/ui-run.mjs labeltest  # edge labels stay readable when edges are re-routed
 node tools/ui-run.mjs linktest   # every link form survives the editor: open, labelled, combined links
 node tools/ui-run.mjs quadtest   # quadrant charts: a point dragged to its coordinates, labels, styles, palette drop, the chart form

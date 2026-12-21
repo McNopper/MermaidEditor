@@ -118,7 +118,10 @@ export interface FcGroup {
   srcLine: number;
 }
 
-export interface FcDef {
+/** A `classDef` (flowchart, class and state diagrams): the styles as
+ *  written on the statement. mermaid drops an individual bad property with
+ *  a warning rather than failing, so the text is kept as written. */
+export interface StyleDef {
   name: string;
   styleText: string;
   srcLine: number;
@@ -130,7 +133,7 @@ export interface FlowchartModel {
   nodes: FcNode[];
   edges: FcEdge[];
   groups: FcGroup[];
-  classDefs: FcDef[];
+  classDefs: StyleDef[];
   /** `linkStyle default <styles>` (null: none). */
   defaultLinkStyle: string | null;
   /** Verbatim lines we do not structure (click, ...). `linkStyle` lines
@@ -243,6 +246,11 @@ export interface ClsEntity {
   generic: string | null;
   /** The `namespace` block the class was declared in; null at top level. */
   namespace: string | null;
+  /** The style classes it carries (`class A:::hot`; `class A hot` is not
+   *  this form in a class diagram - it declares a class named "A hot"). */
+  classes: string[];
+  /** Its own `style` statement (null: none). */
+  styleText: string | null;
   srcLine: number;
 }
 
@@ -270,6 +278,7 @@ export interface ClassModel {
   kind: "class";
   entities: ClsEntity[];
   rels: ClsRel[];
+  classDefs: StyleDef[];
   extras: string[];
 }
 
@@ -283,6 +292,11 @@ export interface StEntity {
   /** `fork`, `join`, `choice` ... from `state X <<fork>>`; null for a
    *  plain state. */
   stereotype: string | null;
+  /** The style classes it carries (`class A,B hot`, or `:::hot` on a
+   *  transition's end). */
+  classes: string[];
+  /** Its own `style` statement (null: none). */
+  styleText: string | null;
   srcLine: number;
 }
 
@@ -298,6 +312,7 @@ export interface StateModel {
   kind: "state";
   entities: StEntity[];
   rels: StRel[];
+  classDefs: StyleDef[];
   extras: string[];
 }
 
@@ -559,18 +574,21 @@ export type MeOp =
     }
   | { op: "setGroup"; key: string; group: string | null }
   | { op: "addGroup"; label: string }
-  /** A node's own `style` statement (null/empty: remove it). */
+  /** An entity's own `style` statement (flowchart, class, state; null/empty:
+   *  remove it). */
   | { op: "setNodeStyle"; id: string; styleText: string | null }
-  /** Replace the classes a node carries (`class A,B name` / `A:::name`). */
+  /** Replace the style classes an entity carries (`class A,B name` /
+   *  `A:::name`; flowchart, class, state). */
   | { op: "setNodeClasses"; id: string; classes: string[] }
-  /** Define a class (`classDef`); the name is made usable and unique. */
+  /** Define a class (`classDef`; flowchart, class, state); the name is
+   *  made usable and unique. */
   | { op: "addClassDef"; name?: string; styleText?: string }
   /** Change a class definition's styles (an empty style is ignored: a
    *  style-less `classDef` is invalid mermaid). */
   | { op: "setClassDef"; name: string; styleText: string }
-  /** Rename a class definition; its members follow. */
+  /** Rename a class definition; the entities carrying it follow. */
   | { op: "renameClassDef"; name: string; next: string }
-  /** Delete a class definition; its members lose the class. */
+  /** Delete a class definition; the entities carrying it lose the class. */
   | { op: "removeClassDef"; name: string }
   | { op: "delete"; key: string }
   | { op: "addParticipant"; label: string; actor?: boolean }

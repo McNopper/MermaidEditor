@@ -2,14 +2,14 @@
 // becomes one op through the sync controller, so the mermaid text and the
 // canvas regenerate together.
 
-import type { ErAttr, ErCard, MeDoc, MeOp, QuadStyles, QuadrantModel } from "../engine/types";
-import type { FcHead, FcNode, FcShape, FlowchartModel, SeqArrow } from "../engine/types";
+import type { ErAttr, ErCard, MeDoc, MeOp, QuadStyles, QuadrantModel, StyleDef } from "../engine/types";
+import type { ClassModel, FcHead, FcShape, FlowchartModel, SeqArrow, StateModel } from "../engine/types";
 import type { Selection } from "./canvas";
 import { FC_SHAPE_INFO, NAMED_SHAPES, namedShape } from "../engine/shapes";
 import {
   allItems,
   SEQ_ARROWS,
-  classDefNameFor,
+  classDefNameForModel,
   headAllowedForLine,
   quadAxisEnd,
   quadAxisStart,
@@ -97,7 +97,7 @@ export class PropsPanel {
 
   show(doc: MeDoc, sel: Selection | null): void {
     if (!sel) {
-      if (this.stylesMode && (doc.model.kind === "flowchart" || doc.model.kind === "quadrant")) {
+      if (this.stylesMode && (doc.model.kind === "flowchart" || doc.model.kind === "quadrant" || doc.model.kind === "class" || doc.model.kind === "state")) {
         this.showStyles(doc);
         return;
       }
@@ -116,16 +116,17 @@ export class PropsPanel {
     this.wire(doc, sel);
   }
 
-  /** The diagram's own form, shown through the Diagram menu: a flowchart's
-   *  class definitions (list, rename, restyle, add, delete) or a quadrant
-   *  chart's labels and axes. Stays up across re-renders until something
-   *  is selected or it is closed. */
+  /** The diagram's own form, shown through the Diagram menu: the class
+   *  definitions of a flowchart, class or state diagram (list, rename,
+   *  restyle, add, delete), or a quadrant chart's labels and axes. Stays
+   *  up across re-renders until something is selected or it is closed. */
   showStyles(doc: MeDoc): void {
     const m = doc.model;
-    if (m.kind === "flowchart") {
+    if (m.kind === "flowchart" || m.kind === "class" || m.kind === "state") {
       this.stylesMode = true;
       this.el.hidden = false;
-      this.el.innerHTML = this.buildStyles(m);
+      const carriers = m.kind === "flowchart" ? m.nodes : m.entities;
+      this.el.innerHTML = this.buildStyles(m.classDefs, carriers);
       this.wireStyles(m);
       return;
     }
@@ -167,24 +168,24 @@ export class PropsPanel {
 
   /** A node's own `style` statement and the classes it carries - one toggle
    *  per class definition of the diagram. */
-  private nodeStyleHtml(m: FlowchartModel, node: FcNode): string {
-    const toggles = m.classDefs.map((def) => {
-      const on = node.classes.includes(def.name);
+  private nodeStyleHtml(defs: StyleDef[], styleText: string | null, classes: string[]): string {
+    const toggles = defs.map((def) => {
+      const on = classes.includes(def.name);
       const title = `classDef ${def.name} ${def.styleText}`;
       return `<button type="button" class="cls-toggle${on ? " on" : ""}" data-cls="${escapeAttr(def.name)}" title="${escapeAttr(title)}" aria-pressed="${on}">${escapeHtml(def.name)}</button>`;
     });
     const none = `<i class="hint">No classes yet — Diagram ▸ Styles and classes</i>`;
     return (
       `<span class="pf wide"><label for="p-style">Style</label>` +
-      `<input id="p-style" class="mono" value="${escapeAttr(node.styleText ?? "")}" placeholder="fill:#f9f,stroke:#333,stroke-width:4px" spellcheck="false" /></span>` +
+      `<input id="p-style" class="mono" value="${escapeAttr(styleText ?? "")}" placeholder="fill:#f9f,stroke:#333,stroke-width:4px" spellcheck="false" /></span>` +
       `<span class="pf wide"><label>Classes</label><span class="cls-list">${toggles.join("")}${toggles.length === 0 ? none : ""}</span></span>`
     );
   }
 
   /** The diagram's class definitions, one editable row each. */
-  private buildStyles(m: FlowchartModel): string {
-    const rows = m.classDefs.map((def) => {
-      const count = m.nodes.filter((n) => n.classes.includes(def.name)).length;
+  private buildStyles(defs: StyleDef[], carriers: Array<{ classes: string[] }>): string {
+    const rows = defs.map((def) => {
+      const count = carriers.filter((c) => c.classes.includes(def.name)).length;
       // a swatch of the class's fill, when it names one
       const fill = /(?:^|,)\s*fill\s*:\s*(#[0-9a-fA-F]{3,8}|[A-Za-z]+)\b/.exec(def.styleText)?.[1] ?? null;
       const name = escapeAttr(def.name);
@@ -199,16 +200,16 @@ export class PropsPanel {
       );
     });
     const help =
-      `<span class="pf wide hint">A class (<code>classDef</code>) styles every node that carries it. ` +
+      `<span class="pf wide hint">A class (<code>classDef</code>) styles every element that carries it. ` +
       `mermaid style properties: <code>fill</code>, <code>stroke</code>, <code>stroke-width</code>, ` +
       `<code>stroke-dasharray</code>, <code>color</code>, <code>opacity</code>, <code>font-size</code>, ` +
-      `<code>font-weight</code>. Assign a class to a node in that node's properties.</span>`;
+      `<code>font-weight</code>. Assign a class to an element in that element's properties.</span>`;
     const empty = `<span class="pf wide hint">No classes yet.</span>`;
     const actions = `<span class="pf wide cd-actions"><button id="cd-add">Add class</button><button id="cd-close">Close</button></span>`;
     return `<h3>Styles — classes</h3>${help}${rows.join("") || empty}${actions}`;
   }
 
-  private wireStyles(m: FlowchartModel): void {
+  private wireStyles(m: FlowchartModel | ClassModel | StateModel): void {
     const op = this.handlers.onOp;
     // The engine is the judge of what a rename may be called: an unusable or
     // taken name keeps the current one. Decide here with the same rule, so
@@ -216,7 +217,7 @@ export class PropsPanel {
     this.el.querySelectorAll<HTMLInputElement>(".cd-name").forEach((input) => {
       input.addEventListener("change", () => {
         const from = input.dataset.name ?? "";
-        const next = classDefNameFor(m, input.value, from);
+        const next = classDefNameForModel(m, input.value, from);
         if (next !== from) op({ op: "renameClassDef", name: from, next });
         else input.value = from;
       });
@@ -234,7 +235,7 @@ export class PropsPanel {
       btn.addEventListener("click", () => op({ op: "removeClassDef", name: btn.dataset.name ?? "" }));
     });
     document.getElementById("cd-add")?.addEventListener("click", () => {
-      op({ op: "addClassDef", name: classDefNameFor(m, "") });
+      op({ op: "addClassDef", name: classDefNameForModel(m, "") });
     });
     document.getElementById("cd-close")?.addEventListener("click", () => {
       this.stylesMode = false;
@@ -266,7 +267,7 @@ export class PropsPanel {
               (g) => [g.id, g.label || g.id] as [string, string],
             ),
           ], node.group ?? "") +
-          this.nodeStyleHtml(m, node) +
+          this.nodeStyleHtml(m.classDefs, node.styleText, node.classes) +
           `<button id="p-unpin"${node.pin ? "" : " hidden"}>Release pin (auto layout)</button>` +
           deleteBtn
         );
@@ -345,6 +346,7 @@ export class PropsPanel {
           head +
           this.field("p-label", "Class name", e.id) +
           this.area("p-members", "Members (one per line)", e.members.join("\n")) +
+          this.nodeStyleHtml(m.classDefs, e.styleText, e.classes) +
           deleteBtn
         );
       }
@@ -367,6 +369,7 @@ export class PropsPanel {
         return (
           head +
           this.field("p-label", "Display name", e.label ?? e.id) +
+          this.nodeStyleHtml(m.classDefs, e.styleText, e.classes) +
           deleteBtn
         );
       }
@@ -593,8 +596,15 @@ export class PropsPanel {
       this.handlers.onOp({ op: "setGroup", key: sel.key, group: v.length > 0 ? v : null });
     });
 
-    // Styling: the node's own `style` statement and the classes it carries
-    // (one toggle per class definition of the diagram).
+    // Styling: the entity's own `style` statement and the classes it
+    // carries (one toggle per class definition of the diagram) - the same
+    // for flowchart nodes, class and state entities.
+    const carrier =
+      m.kind === "flowchart"
+        ? m.nodes.find((n) => n.id === sel.key)
+        : m.kind === "class" || m.kind === "state"
+          ? m.entities.find((e) => e.id === sel.key)
+          : undefined;
     const styleEl = document.getElementById("p-style") as HTMLInputElement | null;
     styleEl?.addEventListener("change", () => {
       this.handlers.onOp({ op: "setNodeStyle", id: sel.key, styleText: styleEl.value });
@@ -604,15 +614,14 @@ export class PropsPanel {
     linkStyleEl?.addEventListener("change", () => {
       this.handlers.onOp({ op: "setLinkStyle", key: sel.key, styleText: linkStyleEl.value });
     });
-    if (m.kind === "flowchart" && sel.kind === "node") {
+    if (carrier) {
       this.el.querySelectorAll<HTMLButtonElement>(".cls-toggle").forEach((btn) => {
         btn.addEventListener("click", () => {
-          const node = m.nodes.find((n) => n.id === sel.key);
           const cls = btn.dataset.cls ?? "";
-          if (!node || cls.length === 0) return;
-          const classes = node.classes.includes(cls)
-            ? node.classes.filter((c) => c !== cls)
-            : [...node.classes, cls];
+          if (cls.length === 0) return;
+          const classes = carrier.classes.includes(cls)
+            ? carrier.classes.filter((c) => c !== cls)
+            : [...carrier.classes, cls];
           this.handlers.onOp({ op: "setNodeClasses", id: sel.key, classes });
         });
       });

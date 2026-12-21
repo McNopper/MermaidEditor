@@ -25,3 +25,7 @@ stateDiagram-v2
     choice_state --> [*] : no
     note right of Running : A note
     Running --> [*] : stop
+    classDef hot fill:#f9f,stroke:#333,stroke-width:4px
+    class Idle,Running hot
+    join_state --> choice_state:::hot
+    style fork_state fill:#bbf

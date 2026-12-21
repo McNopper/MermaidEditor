@@ -240,8 +240,17 @@ below is in the shipped build; unchecked lines are open.
       followed (v0.1.8): a link's own `linkStyle` from the properties
       panel, structured per edge and written with the edge's number in
       mermaid's link order - the numbering the link-form gate keeps true
-- [ ] Styling panel for class and state diagrams (their `classDef`/`style`
-      are verbatim lines today)
+- [x] Styling panel for class and state diagrams (v0.1.9): Diagram ▸
+      Styles and classes works there now, and a class's/state's own
+      properties gained Style and Classes toggles. Each family writes its
+      own attachment form (`class Name:::cls` in a class diagram -
+      mermaid's flowchart-style `class A,B cls` declares a junk class named
+      "A B cls" there; `class A,B cls` in a state diagram), a state's
+      `:::cls` on a transition end is read as an attachment, and what
+      mermaid rejects or ignores stays as written (`class A big` in a class
+      diagram, a bare `A:::big` line in a state diagram). Proven through
+      stock mermaid (parity for the extended elements fixtures) and with
+      real pointer input (`styletest`)
 - [ ] Multi-document tabs
 
 ## v0.4 — polish

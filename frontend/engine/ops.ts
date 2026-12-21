@@ -32,6 +32,7 @@ import type {
   SeqItem,
   SequenceModel,
   StateModel,
+  StyleDef,
 } from "./types";
 
 export const STATE_PSEUDO = "[*]";
@@ -57,37 +58,74 @@ export const CLASS_DEF_STARTER = "fill:#f9f,stroke:#333,stroke-width:4px";
 /** Statement keywords a class name must not start with. mermaid's lexer
  *  matches longest, so `classy` is an id - but `class-2` reads as the
  *  keyword `class` followed by junk, which is a parse error. */
-const LEADING_KEYWORDS =
+const LEADING_KEYWORDS_FLOWCHART =
   /^(class|classDef|style|linkStyle|subgraph|direction|flowchart|graph|click|end)(?![A-Za-z0-9])/i;
+/** The class- and state-diagram grammars have their own keywords (and no
+ *  `subgraph`/`linkStyle`; `note`, `namespace` and `state` start
+ *  statements there). */
+const LEADING_KEYWORDS_CLASS_STATE =
+  /^(class|classDef|style|note|namespace|state|direction|accTitle|accDescr|title)(?![A-Za-z0-9])/i;
 
 /**
- * A usable class name for `wanted` in a flowchart: only characters mermaid
- * accepts, never a leading keyword, and not another definition's name.
- * Empty or unusable input becomes `c1`, `c2`, ...; a taken name gets a
- * numeric suffix. For a rename (`keep` = the current name) an unusable or
- * taken name keeps the current one instead - a rename never invents a name.
+ * A usable class name for `wanted` in any family with `classDef`: only
+ * characters mermaid accepts, never a leading keyword, and not taken by a
+ * definition or carried by an entity. Empty or unusable input becomes `c1`,
+ * `c2`, ...; a taken name gets a numeric suffix. For a rename (`keep` = the
+ * current name) an unusable or taken name keeps the current one instead -
+ * a rename never invents a name.
  */
-export function classDefNameFor(model: FlowchartModel, wanted: string, keep?: string): string {
+export function styleDefNameFor(
+  defs: StyleDef[],
+  carried: Iterable<string>,
+  wanted: string,
+  keep?: string,
+  keywords: RegExp = LEADING_KEYWORDS_FLOWCHART,
+): string {
   const base = (wanted ?? "")
     .trim()
     .replace(/[^A-Za-z0-9_-]+/g, "-")
     .replace(/^-+|-+$/g, "");
-  const taken = new Set(model.classDefs.map((d) => d.name));
+  const taken = new Set<string>([...defs.map((d) => d.name), ...carried]);
   if (keep) taken.delete(keep);
-  const usable = /^[A-Za-z0-9]/.test(base) && !LEADING_KEYWORDS.test(base);
-  if (!usable) return keep ?? firstFree(model, "c", taken);
+  const usable = /^[A-Za-z0-9]/.test(base) && !keywords.test(base);
+  if (!usable) return keep ?? firstFree(taken, "c");
   if (!taken.has(base)) return base;
-  return keep ?? firstFree(model, `${base}-`, taken);
+  return keep ?? firstFree(taken, `${base}-`);
 }
 
-/** `<prefix><n>` (n = 1, 2, ...) that no definition and no class carried by a
- *  node uses. */
-function firstFree(model: FlowchartModel, prefix: string, taken: Set<string>): string {
-  const used = new Set(taken);
-  for (const node of model.nodes) for (const c of node.classes) used.add(c);
+/** Flowchart form of the shared rule (its own keyword set). */
+export function classDefNameFor(model: FlowchartModel, wanted: string, keep?: string): string {
+  return styleDefNameFor(
+    model.classDefs,
+    model.nodes.flatMap((n) => n.classes),
+    wanted,
+    keep,
+    LEADING_KEYWORDS_FLOWCHART,
+  );
+}
+
+/** The name rule for the model's own family (flowchart and class/state
+ *  diagrams have different keyword sets). */
+export function classDefNameForModel(
+  m: FlowchartModel | ClassModel | StateModel,
+  wanted: string,
+  keep?: string,
+): string {
+  if (m.kind === "flowchart") return classDefNameFor(m, wanted, keep);
+  return styleDefNameFor(
+    m.classDefs,
+    m.entities.flatMap((x) => x.classes),
+    wanted,
+    keep,
+    LEADING_KEYWORDS_CLASS_STATE,
+  );
+}
+
+/** `<prefix><n>` (n = 1, 2, ...) that is not taken. */
+function firstFree(taken: Set<string>, prefix: string): string {
   for (let i = 1; ; i += 1) {
     const candidate = `${prefix}${i}`;
-    if (!used.has(candidate)) return candidate;
+    if (!taken.has(candidate)) return candidate;
   }
 }
 
@@ -169,6 +207,93 @@ function prunePins(d: MeDoc): void {
   d.pins = d.pins.filter((p) => live.has(p.key));
 }
 
+// ------------------------------------------------------- styles (3 families)
+
+/** The entity shape the styling ops work on (flowchart nodes, class and
+ *  state entities). */
+interface StyledEntity {
+  id: string;
+  classes: string[];
+  styleText: string | null;
+}
+
+/**
+ * The styling ops shared by the three families with `classDef`: an
+ * entity's own `style` statement, the classes it carries, and the class
+ * definitions (add, restyle, rename with the carriers following, delete).
+ * Returns false when the op is not one of them.
+ */
+function applyStyles(
+  classDefs: StyleDef[],
+  entities: StyledEntity[],
+  op: MeOp,
+  keywords: RegExp,
+): boolean {
+  switch (op.op) {
+    case "setNodeStyle": {
+      const e = entities.find((x) => x.id === op.id);
+      if (e) {
+        const text = op.styleText?.trim() ?? "";
+        e.styleText = text.length > 0 ? text : null;
+      }
+      return true;
+    }
+    case "setNodeClasses": {
+      const e = entities.find((x) => x.id === op.id);
+      if (e) e.classes = [...new Set(op.classes.map((c) => c.trim()).filter((c) => c.length > 0))];
+      return true;
+    }
+    case "addClassDef": {
+      const styleText = op.styleText?.trim() ?? "";
+      classDefs.push({
+        name: styleDefNameFor(
+          classDefs,
+          entities.flatMap((x) => x.classes),
+          op.name ?? "",
+          undefined,
+          keywords,
+        ),
+        // a style-less `classDef` is invalid mermaid: start from the docs'
+        // own example
+        styleText: styleText.length > 0 ? styleText : CLASS_DEF_STARTER,
+        srcLine: 0,
+      });
+      return true;
+    }
+    case "setClassDef": {
+      const def = classDefs.find((x) => x.name === op.name);
+      const text = op.styleText.trim();
+      // emptied styles would write an invalid `classDef name`: keep them
+      if (def && text.length > 0) def.styleText = text;
+      return true;
+    }
+    case "renameClassDef": {
+      const def = classDefs.find((x) => x.name === op.name);
+      if (!def || op.next.trim().length === 0) return true;
+      const next = styleDefNameFor(
+        classDefs,
+        entities.flatMap((x) => x.classes),
+        op.next,
+        def.name,
+        keywords,
+      );
+      if (next === def.name) return true;
+      for (const e of entities) e.classes = e.classes.map((c) => (c === def.name ? next : c));
+      def.name = next;
+      return true;
+    }
+    case "removeClassDef": {
+      const keep = classDefs.filter((x) => x.name !== op.name);
+      classDefs.length = 0;
+      classDefs.push(...keep);
+      for (const e of entities) e.classes = e.classes.filter((c) => c !== op.name);
+      return true;
+    }
+    default:
+      return false;
+  }
+}
+
 // ---------------------------------------------------------------- flowchart
 
 function applyFlowchart(
@@ -176,6 +301,7 @@ function applyFlowchart(
   m: FlowchartModel,
   op: MeOp,
 ): void {
+  if (applyStyles(m.classDefs, m.nodes, op, LEADING_KEYWORDS_FLOWCHART)) return;
   switch (op.op) {
     case "rename": {
       const node = m.nodes.find((x) => x.id === op.key);
@@ -289,53 +415,6 @@ function applyFlowchart(
         parent: null,
         srcLine: 0,
       });
-      return;
-    }
-    case "setNodeStyle": {
-      const node = m.nodes.find((x) => x.id === op.id);
-      if (node) {
-        const text = op.styleText?.trim() ?? "";
-        node.styleText = text.length > 0 ? text : null;
-      }
-      return;
-    }
-    case "setNodeClasses": {
-      const node = m.nodes.find((x) => x.id === op.id);
-      if (node) {
-        node.classes = [...new Set(op.classes.map((c) => c.trim()).filter((c) => c.length > 0))];
-      }
-      return;
-    }
-    case "addClassDef": {
-      const styleText = op.styleText?.trim() ?? "";
-      m.classDefs.push({
-        name: classDefNameFor(m, op.name ?? ""),
-        // a style-less `classDef` is invalid mermaid: start from the docs'
-        // own example
-        styleText: styleText.length > 0 ? styleText : CLASS_DEF_STARTER,
-        srcLine: 0,
-      });
-      return;
-    }
-    case "setClassDef": {
-      const def = m.classDefs.find((x) => x.name === op.name);
-      const text = op.styleText.trim();
-      // emptied styles would write an invalid `classDef name`: keep them
-      if (def && text.length > 0) def.styleText = text;
-      return;
-    }
-    case "renameClassDef": {
-      const def = m.classDefs.find((x) => x.name === op.name);
-      if (!def || op.next.trim().length === 0) return;
-      const next = classDefNameFor(m, op.next, def.name);
-      if (next === def.name) return;
-      for (const node of m.nodes) node.classes = node.classes.map((c) => (c === def.name ? next : c));
-      def.name = next;
-      return;
-    }
-    case "removeClassDef": {
-      m.classDefs = m.classDefs.filter((x) => x.name !== op.name);
-      for (const node of m.nodes) node.classes = node.classes.filter((c) => c !== op.name);
       return;
     }
     case "delete": {
@@ -578,12 +657,13 @@ function removeItem(items: SeqItem[], key: string): SeqItem[] {
 // ---------------------------------------------------------------- class
 
 function applyClass(m: ClassModel, op: MeOp): void {
+  if (applyStyles(m.classDefs, m.entities, op, LEADING_KEYWORDS_CLASS_STATE)) return;
   switch (op.op) {
     case "addClass": {
       const base = (op.label ?? "Class").replace(/[^A-Za-z0-9_]/g, "") || "Class";
       const taken = new Set(m.entities.map((x) => x.id));
       const id = isPlainId(base) && !taken.has(base) ? base : nextId(taken, base);
-      m.entities.push({ id, members: [], generic: null, namespace: null, srcLine: 0 });
+      m.entities.push({ id, members: [], generic: null, namespace: null, classes: [], styleText: null, srcLine: 0 });
       return;
     }
     case "setMembers": {
@@ -601,7 +681,7 @@ function applyClass(m: ClassModel, op: MeOp): void {
     case "addRel": {
       const ensure = (id: string): void => {
         if (!m.entities.some((x) => x.id === id)) {
-          m.entities.push({ id, members: [], generic: null, namespace: null, srcLine: 0 });
+          m.entities.push({ id, members: [], generic: null, namespace: null, classes: [], styleText: null, srcLine: 0 });
         }
       };
       ensure(op.from);
@@ -647,6 +727,7 @@ function applyClass(m: ClassModel, op: MeOp): void {
 // ---------------------------------------------------------------- state
 
 function applyState(m: StateModel, op: MeOp): void {
+  if (applyStyles(m.classDefs, m.entities, op, LEADING_KEYWORDS_CLASS_STATE)) return;
   switch (op.op) {
     case "addState": {
       const base = (op.label ?? "state").replace(/[^A-Za-z0-9_]/g, "") || "state";
@@ -658,6 +739,8 @@ function applyState(m: StateModel, op: MeOp): void {
         composite: false,
         inner: [],
         stereotype: null,
+        classes: [],
+        styleText: null,
         srcLine: 0,
       });
       return;

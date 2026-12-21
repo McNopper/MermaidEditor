@@ -32,8 +32,8 @@ syntax under its official names:
 | --- | --- | --- |
 | `elements-flowchart.mmd` | Flowchart | classic and named shape (15 + 38), link style, arrowhead on either end, longer link, edge label form, subgraph with direction, edge to a subgraph, `classDef`/`class`/`:::`/`style`/`linkStyle` |
 | `elements-sequence.mmd` | Sequence Diagram | message arrow, participant/actor/alias, `box`, activation, frame (`alt`, `loop`, `par`, `opt`, `break`, `critical`, `rect`), note form, `autonumber`, link |
-| `elements-class.mmd` | Class Diagram | relation kind, cardinality, member visibility, generics, `<<interface>>`, note, `namespace`, `classDef`/`class`/`:::` |
-| `elements-state.mmd` | State Diagram | start/end, described state, labeled and self transition, composite state, `<<fork>>`/`<<join>>`/`<<choice>>`, note |
+| `elements-class.mmd` | Class Diagram | relation kind, cardinality, member visibility, generics, `<<interface>>`, note, `namespace`, `classDef`, `class Name:::cls` (on its own and beside a members block), `style` |
+| `elements-state.mmd` | State Diagram | start/end, described state, labeled and self transition, composite state, `<<fork>>`/`<<join>>`/`<<choice>>`, note, `classDef`, `class A,B cls`, `:::cls` on a transition end, `style` |
 | `elements-er.mmd` | Entity Relationship Diagram | cardinality on both sides, identifying and non-identifying line, attribute type, PK/FK/UK, attribute comment, label |
 | `elements-mindmap.mmd` | Mindmap | the seven v13 shapes (default, square, rounded, circle, cloud, bang, hexagon), nested branch |
 | `elements-pie.mmd` | Pie Chart | `showData`, `title`, slices |
@@ -43,11 +43,15 @@ mermaid 13.0.0 details these fixtures pinned down (the engine matches them):
 composite states close with `}`; ER "one or more" on the right is `|{`
 (`|}` is rejected); multi-word ER labels must be quoted; a `:::` class
 attaches to a class's `class` line in class diagrams and to an edge's
-source id in flowcharts. In a quadrant chart a coordinate is `1`, `0` or
-`0.` and digits (`1.0` and `.5` are errors), an axis needs its start label
-(`x-axis --> High` is an error), a repeated `title`/`quadrant-N`/axis
-statement yields to the last one, and a point outside 0…1 is left out with
-a warning.
+source id in flowcharts. A class diagram attaches a class **only** as
+`class Name:::cls` - its `class A,B cls` declares a junk class named
+"A B cls" - while a state diagram's documented form is `class A,B cls`;
+in a state diagram a bare `A:::big` line is a CLASS_NOT_APPLIED no-op
+(mermaid warns and draws nothing for it). In a quadrant chart a
+coordinate is `1`, `0` or `0.` and digits (`1.0` and `.5` are errors), an
+axis needs its start label (`x-axis --> High` is an error), a repeated
+`title`/`quadrant-N`/axis statement yields to the last one, and a point
+outside 0…1 is left out with a warning.
 
 ## Files
 

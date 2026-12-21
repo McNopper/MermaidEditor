@@ -2763,6 +2763,100 @@ if (phase === "styletest") {
   assert(!(await textOf()).includes("linkStyle"), "S9: an emptied style removes the statement");
   assert((await linkStroke()) !== "#ff00ff", "S9: and the link is drawn plainly again");
 
+  // S10: a class diagram. A class attaches as `class Name:::cls` there -
+  // mermaid's `class A,B cls` declares a junk class named "A B cls" in that
+  // family - and the same styles view and entity panel drive it.
+  const shapeFill = (id) =>
+    evalJs(`(() => {
+      const g = document.querySelector('#me-canvas svg [data-ast="n:${id}"]');
+      const shape = g ? g.querySelector("rect, path, circle, polygon") : null;
+      return shape ? shape.getAttribute("fill") : null;
+    })()`);
+  assert(await newDiagramViaMenu("Class Diagram"), "S10: new class diagram via menu");
+  await sleep(400);
+  await evalJs(`(() => {
+    const ta = document.getElementById("me-text");
+    ta.focus();
+    ta.value = ${JSON.stringify(["classDiagram", "    class Animal {", "        +String name", "    }", "    class Dog", "    Animal <|-- Dog", ""].join("\n"))};
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    window.__meSync.textPane.flush();
+    return "typed";
+  })()`);
+  await settle();
+  await sleep(900);
+  await clickElement("#tb-fit");
+  await settle();
+  await sleep(300);
+  assert(await clean(), "S10: the class diagram renders");
+  assert(await clickNodeByKey("Dog"), "S10: the class is selectable");
+  assert((await evalJs("!!document.getElementById('p-style') && !!document.querySelector('#me-props .cls-list')")), "S10: the class panel has Style and Classes");
+  assert(await openStyles(), "S10: the styles view opens for a class diagram");
+  assert((await heading()) === "Styles — classes", "S10: the same class list", String(await heading()));
+  await clickVisible("#cd-add");
+  await setField("#me-props .cd-name", "highlighted");
+  await setField("#me-props .cd-style", "fill:#ff0000");
+  text = await textOf();
+  assert(text.includes("classDef highlighted fill:#ff0000"), "S10: the classDef is written", text);
+  assert(await clickNodeByKey("Dog"), "S10: back to the class");
+  await clickVisible('#me-props .cls-toggle[data-cls="highlighted"]');
+  text = await textOf();
+  assert(/^\s*class Dog:::highlighted$/m.test(text), "S10: the class is attached as `class Name:::cls`", text);
+  assert(!/\n\s*class Dog highlighted\n/.test(text + "\n"), "S10: never the form that declares a junk class", text);
+  assert((await shapeFill("Dog")) === "#ff0000", "S10: the class fill reaches the drawing", String(await shapeFill("Dog")));
+  await setField("#p-style", "fill:#0000ff");
+  text = await textOf();
+  assert(/^\s*style Dog fill:#0000ff$/m.test(text), "S10: the class's own style is written", text);
+  assert((await shapeFill("Dog")) === "#0000ff", "S10: and wins over the class", String(await shapeFill("Dog")));
+  assert(await clean(), "S10: still renders");
+  await screenshot("61-style-class.png");
+
+  // S11: a state diagram, in its own form (`class A,B cls` is the documented
+  // one there) and with a state's own style.
+  assert(await newDiagramViaMenu("State Diagram"), "S11: new state diagram via menu");
+  await sleep(400);
+  await evalJs(`(() => {
+    const ta = document.getElementById("me-text");
+    ta.focus();
+    ta.value = ${JSON.stringify(["stateDiagram-v2", "    [*] --> Idle", "    Idle --> Running", ""].join("\n"))};
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    window.__meSync.textPane.flush();
+    return "typed";
+  })()`);
+  await settle();
+  await sleep(900);
+  await clickElement("#tb-fit");
+  await settle();
+  await sleep(300);
+  assert(await clean(), "S11: the state diagram renders");
+  assert(await clickNodeByKey("Idle"), "S11: the state is selectable");
+  assert((await evalJs("!!document.getElementById('p-style') && !!document.querySelector('#me-props .cls-list')")), "S11: the state panel has Style and Classes");
+  assert(await openStyles(), "S11: the styles view opens for a state diagram");
+  await clickVisible("#cd-add");
+  await setField("#me-props .cd-name", "hot");
+  await setField("#me-props .cd-style", "fill:#ff0000");
+  assert(await clickNodeByKey("Idle"), "S11: the state again");
+  await clickVisible('#me-props .cls-toggle[data-cls="hot"]');
+  text = await textOf();
+  assert(/^\s*class Idle hot$/m.test(text), "S11: the class is attached as `class A cls`", text);
+  assert((await shapeFill("Idle")) === "#ff0000", "S11: the class fill reaches the drawing", String(await shapeFill("Idle")));
+  assert(await clickNodeByKey("Running"), "S11: another state");
+  await setField("#p-style", "fill:#00ff00");
+  text = await textOf();
+  assert(/^\s*style Running fill:#00ff00$/m.test(text), "S11: the state's own style is written", text);
+  assert((await shapeFill("Running")) === "#00ff00", "S11: and drawn", String(await shapeFill("Running")));
+  assert(await openStyles(), "S11: back to the styles view");
+  assert(
+    JSON.stringify(await classRows()) === JSON.stringify([["hot", "fill:#ff0000", "1 node"]]),
+    "S11: the list counts the states carrying the class",
+    JSON.stringify(await classRows()),
+  );
+  await clickVisible("#me-props .cd-del");
+  text = await textOf();
+  assert(!text.includes("classDef hot") && !/^\s*class Idle/m.test(text), "S11: deleting the class removes it and its attachment", text);
+  assert((await shapeFill("Idle")) !== "#ff0000", "S11: the state is drawn plainly again", String(await shapeFill("Idle")));
+  assert(await clean(), "S11: still renders");
+  await screenshot("62-style-state.png");
+
   console.log("STYLETEST DONE");
   process.exit(0);
 }

@@ -520,6 +520,87 @@ test("flowchart styling ops: node style, node classes, class definitions", () =>
   }
 });
 
+test("class and state styling ops: one classDef machinery, each family's own forms", () => {
+  // a class diagram attaches a class as `class Name:::cls` (its `class A,B cls`
+  // would declare a junk class named "A B cls"), a state diagram as
+  // `class A,B cls` - what each family's own grammar has
+  const cls = stable("classDiagram\n    class A {\n        +int x\n    }\n    class B\n");
+  let d = applyOp(cls, { op: "addClassDef", name: "hot" });
+  d = applyOp(d, { op: "setNodeClasses", id: "A", classes: ["hot"] });
+  d = applyOp(d, { op: "setNodeStyle", id: "B", styleText: "fill:#bbf" });
+  let text = serializeDiagram(d);
+  assert.ok(text.includes("\nclassDef hot fill:#f9f,stroke:#333,stroke-width:4px"), text);
+  assert.ok(text.includes("\nclass A:::hot"), text);
+  assert.ok(text.includes("\nstyle B fill:#bbf"), text);
+  assert.equal(serializeDiagram(parseDiagram(text).doc), text, "stable");
+  // the marker rides with the declaration's generic parameter
+  const gen = applyOp(stable("classDiagram\n    class A~T~\n"), { op: "setNodeClasses", id: "A", classes: ["hot"] });
+  assert.ok(serializeDiagram(gen).includes("\nclass A~T~:::hot"), serializeDiagram(gen));
+
+  const st = stable("stateDiagram-v2\n    [*] --> A\n    A --> B\n");
+  let s = applyOp(st, { op: "addClassDef", name: "hot" });
+  s = applyOp(s, { op: "setNodeClasses", id: "A", classes: ["hot"] });
+  s = applyOp(s, { op: "setNodeClasses", id: "B", classes: ["hot"] });
+  text = serializeDiagram(s);
+  assert.ok(text.includes("\nclass A,B hot"), text);
+  assert.equal(serializeDiagram(parseDiagram(text).doc), text, "stable");
+  // a rename follows the carriers in both families
+  s = applyOp(s, { op: "renameClassDef", name: "hot", next: "warm" });
+  assert.ok(serializeDiagram(s).includes("\nclass A,B warm"), serializeDiagram(s));
+  d = applyOp(d, { op: "renameClassDef", name: "hot", next: "warm" });
+  assert.ok(serializeDiagram(d).includes("\nclass A:::warm"), serializeDiagram(d));
+  // a delete takes the class off the carriers
+  s = applyOp(s, { op: "removeClassDef", name: "warm" });
+  assert.equal(serializeDiagram(s).includes("warm"), false, serializeDiagram(s));
+  assert.deepEqual(s.model.entities.map((e) => e.classes), [[], []]);
+  // the name rule follows the family: `class` is a keyword in both, while
+  // `note` only starts a statement in class/state diagrams
+  assert.equal(serializeDiagram(applyOp(st, { op: "addClassDef", name: "note" })).includes("classDef note "), false);
+  assert.equal(serializeDiagram(applyOp(stable("flowchart TD\n    A\n"), { op: "addClassDef", name: "note" })).includes("classDef note "), true);
+});
+
+test("class and state: what mermaid rejects or ignores stays as written", () => {
+  // `class A big` in a class diagram declares a junk class named "A big" -
+  // kept verbatim, so the drawing keeps drawing it
+  const junk = parseDiagram("classDiagram\n    class A\n    class A big\n");
+  assert.equal(junk.ok, true);
+  assert.deepEqual(junk.doc.model.entities.map((e) => e.id), ["A"], "no ghost entity");
+  assert.deepEqual(junk.doc.model.extras, ["class A big"]);
+  const junkText = serializeDiagram(junk.doc);
+  assert.ok(junkText.includes("\nclass A big"), junkText);
+  assert.equal(serializeDiagram(parseDiagram(junkText).doc), junkText, "stable");
+  // a bare `A:::big` line is a CLASS_NOT_APPLIED no-op in a state diagram
+  // (mermaid warns and draws nothing for it) - kept as written
+  const bare = parseDiagram("stateDiagram-v2\n    A --> B\n    A:::big\n    classDef big fill:#f00\n");
+  assert.equal(bare.ok, true);
+  assert.deepEqual(bare.doc.model.extras, ["A:::big"]);
+  assert.equal(bare.doc.model.classDefs.length, 1, "the classDef beside it is structured");
+  const bareText = serializeDiagram(bare.doc);
+  assert.ok(bareText.includes("\nA:::big"), bareText);
+  assert.equal(serializeDiagram(parseDiagram(bareText).doc), bareText, "stable");
+  // a marker on `[*]` is a no-op in mermaid too - the line stays verbatim
+  const pseudo = parseDiagram("stateDiagram-v2\n    [*]:::big --> B\n    classDef big fill:#f00\n");
+  assert.equal(pseudo.ok, true);
+  assert.deepEqual(pseudo.doc.model.extras, ["[*]:::big --> B"]);
+});
+
+test("class and state: class assignments reach the states they name, in either order", () => {
+  // `class A,B hot` names states the document may declare before or after
+  // it (mermaid reads it order-free); an id that never becomes a state is
+  // ignored there, and its name is not written back
+  const before = stable("stateDiagram-v2\n    classDef hot fill:#f00\n    class A,B hot\n    [*] --> A\n    B --> C\n");
+  const after = stable("stateDiagram-v2\n    classDef hot fill:#f00\n    [*] --> A\n    B --> C\n    class A,B hot\n");
+  const carriers = (d) => d.model.entities.map((e) => [e.id, e.classes.join(",")]);
+  assert.deepEqual(carriers(before), [["A", "hot"], ["B", "hot"], ["C", ""]]);
+  assert.deepEqual(carriers(after), carriers(before), "the same result either way");
+  const unknown = stable("stateDiagram-v2\n    classDef hot fill:#f00\n    class Z hot\n    A --> B\n");
+  assert.equal(serializeDiagram(unknown).includes("class Z"), false, "an unknown id is dropped with its assignment");
+  // both of mermaid's attachment forms land on the same model
+  const marked = stable("stateDiagram-v2\n    classDef hot fill:#f00\n    [*] --> A:::hot\n    A --> B\n");
+  assert.deepEqual(carriers(marked), [["A", "hot"], ["B", ""]]);
+  assert.ok(serializeDiagram(marked).includes("\nclass A hot"), serializeDiagram(marked));
+});
+
 test("sequence: ops", () => {
   const doc = stable("sequenceDiagram\nA->>B: Hi");
   let d = applyOp(doc, { op: "addParticipant", label: "Carol C", actor: true });

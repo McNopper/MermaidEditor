@@ -438,9 +438,11 @@ export async function startApp(): Promise<void> {
       } else if (kind === "class") {
         menuItem(box, "Add class", () => sync.canvasOp({ op: "addClass", label: "Class" }));
         menuItem(box, "Add relation (Connect)", () => ($("tb-connect") as HTMLButtonElement).click());
+        menuItem(box, "Styles and classes…", () => sync.showStyles());
       } else if (kind === "state") {
         menuItem(box, "Add state", () => sync.canvasOp({ op: "addState", label: "state" }));
         menuItem(box, "Add transition (Connect)", () => ($("tb-connect") as HTMLButtonElement).click());
+        menuItem(box, "Styles and classes…", () => sync.showStyles());
       } else if (kind === "er") {
         menuItem(box, "Add entity", () => sync.canvasOp({ op: "addClass", label: "ENTITY" }));
         menuItem(box, "Add relationship (Connect)", () => ($("tb-connect") as HTMLButtonElement).click());
@@ -557,6 +559,7 @@ export async function startApp(): Promise<void> {
           check("Connect mode", sync.canvas.connectMode, () =>
             ($("tb-connect") as HTMLButtonElement).click(),
           ),
+          item("Styles and classes…", () => sync.showStyles()),
         ];
         break;
       case "state":
@@ -565,6 +568,7 @@ export async function startApp(): Promise<void> {
           check("Connect mode", sync.canvas.connectMode, () =>
             ($("tb-connect") as HTMLButtonElement).click(),
           ),
+          item("Styles and classes…", () => sync.showStyles()),
         ];
         break;
       case "er":

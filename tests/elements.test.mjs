@@ -140,7 +140,7 @@ test("sequence fixture uses every message arrow, participant kind, frame and not
   }
 });
 
-test("class fixture uses every relation kind, cardinalities, members, notes and namespaces", () => {
+test("class fixture uses every relation kind, cardinalities, members, notes and styling", () => {
   const m = model("elements-class.mmd").model;
   const kinds = new Set(m.rels.map((r) => r.kind));
   for (const k of ["extends", "realizes", "composition", "aggregation", "association", "dependency", "link"]) {
@@ -155,10 +155,18 @@ test("class fixture uses every relation kind, cardinalities, members, notes and 
   assert.ok(members.includes("<<interface>>"), "annotation used");
   const extras = m.extras.join("\n");
   assert.ok(extras.includes("note "), "notes kept");
-  assert.ok(extras.includes("classDef"), "classDef kept");
+  // styling is structured: `classDef`, the `class Name:::cls` attachment
+  // (the only form this family has - `class A,B cls` declares a junk class
+  // named "A B cls" in mermaid) and the entity's own `style`
+  assert.equal(m.classDefs.length, 1, "classDef structured");
+  assert.equal(m.classDefs[0].name, "highlighted");
+  assert.equal(m.entities.find((e) => e.id === "Dog")?.classes.join(","), "highlighted", "a class attached after a members block");
+  assert.equal(m.entities.find((e) => e.id === "Cat")?.classes.join(","), "highlighted", "a class attached on its own line");
+  assert.equal(m.entities.find((e) => e.id === "Food")?.styleText, "fill:#bbf", "an entity's own style");
+  assert.equal(m.extras.some((l) => l.includes("classDef") || l.includes(":::")), false, "no styling line left verbatim");
 });
 
-test("state fixture uses start/end, described, composite, fork, join, choice and note", () => {
+test("state fixture uses start/end, described, composite, fork, join, choice, note and styling", () => {
   const m = model("elements-state.mmd").model;
   assert.ok(m.rels.some((r) => r.from === "[*]") && m.rels.some((r) => r.to === "[*]"), "start and end used");
   assert.ok(m.entities.some((e) => e.label && e.label !== e.id), "described state used");
@@ -168,6 +176,15 @@ test("state fixture uses start/end, described, composite, fork, join, choice and
   assert.ok(m.rels.some((r) => r.label), "transition labels used");
   assert.ok(m.rels.some((r) => r.from === r.to), "self transition used");
   assert.ok(m.extras.some((l) => l.startsWith("note ")), "note kept");
+  // styling is structured, in both forms mermaid has: `class A,B name` and
+  // `:::name` on a transition's end
+  assert.equal(m.classDefs.length, 1, "classDef structured");
+  assert.equal(m.classDefs[0].name, "hot");
+  assert.equal(m.entities.find((e) => e.id === "Idle")?.classes.join(","), "hot", "`class Idle,Running hot` attached");
+  assert.equal(m.entities.find((e) => e.id === "Running")?.classes.join(","), "hot", "`class Idle,Running hot` attached");
+  assert.equal(m.entities.find((e) => e.id === "choice_state")?.classes.join(","), "hot", "`:::hot` on a transition end attached");
+  assert.equal(m.entities.find((e) => e.id === "fork_state")?.styleText, "fill:#bbf", "a state's own style");
+  assert.equal(m.extras.some((l) => l.includes("classDef") || l.includes(":::") || l.startsWith("class ")), false, "no styling line left verbatim");
 });
 
 test("ER fixture uses every cardinality on both sides, both line kinds, keys and comments", () => {
