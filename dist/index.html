@@ -379,6 +379,35 @@
       #me-props button.danger { color: var(--me-error-text); border-color: var(--me-error-border); }
       #me-props .xy { display: flex; gap: 6px; align-items: center; }
 
+      /* styling: a node's classes (toggles) and the diagram's class list */
+      #me-props .mono { font-family: Consolas, "Cascadia Mono", monospace; font-size: 12px; }
+      #me-props .hint { display: block; color: var(--me-muted); font-size: 12px; line-height: 1.45; }
+      #me-props .hint code { font-family: Consolas, "Cascadia Mono", monospace; }
+      #me-props .cls-list { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+      #me-props .cls-toggle { align-self: auto; padding: 1px 9px; border-radius: 10px; }
+      #me-props .cls-toggle.on {
+        background: var(--me-accent-soft);
+        border-color: var(--me-accent);
+        color: var(--me-accent);
+        font-weight: 600;
+      }
+      #me-props .cd-row {
+        display: grid;
+        grid-template-columns: 14px minmax(90px, 130px) minmax(160px, 1fr) auto auto;
+        gap: 6px;
+        align-items: center;
+      }
+      #me-props .cd-row input { min-width: 0; }
+      #me-props .swatch {
+        display: inline-block;
+        width: 14px;
+        height: 14px;
+        border: 1px solid var(--me-border);
+        border-radius: 3px;
+      }
+      #me-props .cd-count { color: var(--me-muted); font-size: 12px; white-space: nowrap; }
+      #me-props .cd-actions { flex-direction: row; gap: 8px; }
+
       /* ---------------- status bar ---------------- */
       #me-status {
         flex: none;
@@ -548,6 +577,6 @@
     <input id="me-inline-edit" hidden />
     <div id="me-drop-ring"></div>
 
-    <script type="module" src="./app-ZYCGKXYV.js"></script>
+    <script type="module" src="./app-QOL57LXQ.js"></script>
   </body>
 </html>

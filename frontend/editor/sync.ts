@@ -333,6 +333,13 @@ export class Sync {
     this.updateTextHighlight();
   }
 
+  /** Show the diagram's class definitions in the properties panel. */
+  showStyles(): void {
+    this.canvas.setSelection(null);
+    this.selectionChanged(null);
+    if (this.doc) this.props.showStyles(this.doc);
+  }
+
   private updateTextHighlight(): void {
     const sel = this.selection;
     const doc = this.doc;

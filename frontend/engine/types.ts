@@ -472,6 +472,19 @@ export type MeOp =
     }
   | { op: "setGroup"; key: string; group: string | null }
   | { op: "addGroup"; label: string }
+  /** A node's own `style` statement (null/empty: remove it). */
+  | { op: "setNodeStyle"; id: string; styleText: string | null }
+  /** Replace the classes a node carries (`class A,B name` / `A:::name`). */
+  | { op: "setNodeClasses"; id: string; classes: string[] }
+  /** Define a class (`classDef`); the name is made usable and unique. */
+  | { op: "addClassDef"; name?: string; styleText?: string }
+  /** Change a class definition's styles (an empty style is ignored: a
+   *  style-less `classDef` is invalid mermaid). */
+  | { op: "setClassDef"; name: string; styleText: string }
+  /** Rename a class definition; its members follow. */
+  | { op: "renameClassDef"; name: string; next: string }
+  /** Delete a class definition; its members lose the class. */
+  | { op: "removeClassDef"; name: string }
   | { op: "delete"; key: string }
   | { op: "addParticipant"; label: string; actor?: boolean }
   | {

@@ -7,10 +7,27 @@ is off by design - there is no installer).
 
 ## [0.1.7] - 2026-12-21
 
-Releases build themselves, and the executable finally knows its own version.
+Releases build themselves, the executable finally knows its own version, and
+flowcharts can be styled from the properties panel.
 
 ### Added
 
+- **Styling panel for flowcharts**: a node's properties gained **Style**
+  (its own `style` statement) and **Classes** (one toggle per class
+  definition of the diagram). **Diagram ▸ Styles and classes…** lists the
+  diagram's `classDef`s - each with a fill swatch, an editable name and
+  style text and its member count - to add, rename, restyle or delete;
+  renaming carries the members along, deleting removes the assignments.
+  Names are made safe for mermaid's lexer (`class-2` would be read as the
+  keyword `class`), a new class starts from the docs' own `classDef`
+  example (a style-less `classDef` is invalid), and an emptied style or a
+  refused name is put back in the field instead of becoming an undo step.
+  Everything reaches the drawing: a contract test renders the styled nodes
+  through stock mermaid (the class on the node group, the styles as inline
+  attributes of the shape, a node's own style winning where it names the
+  same property), and `tools/ui-run.mjs styletest` drives it with real
+  clicks (42 checks). Class and state diagrams keep `classDef`/`style` as
+  verbatim lines - the panel is flowchart-only for now.
 - **Tag-driven release workflow** (`.github/workflows/release.yml`): a
   pushed `vX.Y.Z` tag runs the full gate on Windows, Linux and macOS
   (`verify.yml` is now a reusable workflow, so the gate is defined once)

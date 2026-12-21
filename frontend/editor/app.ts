@@ -423,6 +423,7 @@ export async function startApp(): Promise<void> {
         head2.textContent = "Container";
         box.appendChild(head2);
         menuItem(box, "Add subgraph", () => sync.canvasOp({ op: "addGroup", label: "Group" }));
+        menuItem(box, "Styles and classes…", () => sync.showStyles());
       } else if (kind === "sequence") {
         menuItem(box, "Add participant", () => sync.canvasOp({ op: "addParticipant", label: "Participant" }));
         menuItem(box, "Add actor", () => sync.canvasOp({ op: "addParticipant", label: "Actor", actor: true }));
@@ -525,6 +526,7 @@ export async function startApp(): Promise<void> {
           check("Connect mode", sync.canvas.connectMode, () =>
             ($("tb-connect") as HTMLButtonElement).click(),
           ),
+          item("Styles and classes…", () => sync.showStyles()),
         ];
         break;
       case "sequence":

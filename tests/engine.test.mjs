@@ -14,7 +14,7 @@ import {
 import { findMermaidFence } from "../.gate/engine.mjs";
 import { parseAstId } from "../.gate/engine.mjs";
 import { routeEdge, borderAnchor, unionBox } from "../.gate/engine.mjs";
-import { FC_SHAPE_INFO, NAMED_SHAPES, DIAGRAM_TYPES, detourRoute, segmentHitsBox, polylinePath, polylineMid, docStats } from "../.gate/engine.mjs";
+import { FC_SHAPE_INFO, NAMED_SHAPES, DIAGRAM_TYPES, detourRoute, segmentHitsBox, polylinePath, polylineMid, docStats, CLASS_DEF_STARTER } from "../.gate/engine.mjs";
 
 function stable(text) {
   const p1 = parseDiagram(text);
@@ -403,6 +403,52 @@ test("sequence: every arrow mermaid 13 accepts round-trips losslessly; rejected 
     const r = stable(`sequenceDiagram\n    A${bad}B: t\n`).model;
     assert.ok("line" in r.items[0], `${bad} stays a verbatim line`);
     assert.equal(r.participants.length, 0, `${bad} declares no participant`);
+  }
+});
+
+test("flowchart styling ops: node style, node classes, class definitions", () => {
+  const base = stable("flowchart TD\n    A[Start] --> B[Stop]\n");
+  const styleOf = (d, id) => d.model.nodes.find((n) => n.id === id)?.styleText ?? null;
+  const classesOf = (d, id) => d.model.nodes.find((n) => n.id === id)?.classes ?? [];
+  const defNames = (d) => d.model.classDefs.map((x) => x.name);
+  // a node's own `style` statement
+  let d = applyOp(base, { op: "setNodeStyle", id: "B", styleText: "fill:#ffff00" });
+  assert.equal(styleOf(d, "B"), "fill:#ffff00");
+  assert.ok(serializeDiagram(d).includes("\nstyle B fill:#ffff00"), serializeDiagram(d));
+  d = applyOp(d, { op: "setNodeStyle", id: "B", styleText: "  " });
+  assert.equal(styleOf(d, "B"), null, "an emptied style removes the statement (a bare `style B` is invalid)");
+  assert.equal(serializeDiagram(d).includes("style B"), false);
+  // classes carried by a node: deduplicated, blanks dropped
+  d = applyOp(base, { op: "setNodeClasses", id: "A", classes: ["y", "x", "x", " "] });
+  assert.deepEqual(classesOf(d, "A"), ["y", "x"]);
+  assert.ok(serializeDiagram(d).includes("\nclass A x\nclass A y"), serializeDiagram(d));
+  // class definitions: generated, sanitized, suffixed when taken
+  d = applyOp(base, { op: "addClassDef" });
+  assert.deepEqual(d.model.classDefs.map((x) => [x.name, x.styleText]), [["c1", CLASS_DEF_STARTER]]);
+  d = applyOp(d, { op: "addClassDef", name: "class-2" });
+  d = applyOp(d, { op: "addClassDef", name: "My Highlight!" });
+  d = applyOp(d, { op: "addClassDef", name: "c1" });
+  assert.deepEqual(defNames(d), ["c1", "c2", "My-Highlight", "c1-1"]);
+  // styles: editable, never emptied
+  d = applyOp(d, { op: "setClassDef", name: "c2", styleText: "stroke-dasharray: 5 5" });
+  d = applyOp(d, { op: "setClassDef", name: "c2", styleText: "" });
+  assert.equal(d.model.classDefs.find((x) => x.name === "c2").styleText, "stroke-dasharray: 5 5");
+  // rename: members follow, unusable names are made usable
+  d = applyOp(d, { op: "setNodeClasses", id: "B", classes: ["c2"] });
+  d = applyOp(d, { op: "renameClassDef", name: "c2", next: "dashed" });
+  assert.deepEqual(defNames(d), ["c1", "dashed", "My-Highlight", "c1-1"]);
+  assert.deepEqual(classesOf(d, "B"), ["dashed"], "members follow a rename");
+  d = applyOp(d, { op: "renameClassDef", name: "dashed", next: "style-1" });
+  assert.deepEqual(defNames(d), ["c1", "dashed", "My-Highlight", "c1-1"], "a keyword-leading name is not adopted");
+  // delete: members lose the class
+  d = applyOp(d, { op: "removeClassDef", name: "dashed" });
+  assert.deepEqual(classesOf(d, "B"), [], "members lose a deleted class");
+  assert.deepEqual(defNames(d), ["c1", "My-Highlight", "c1-1"]);
+  // canonical and stable
+  const text = serializeDiagram(d);
+  assert.equal(serializeDiagram(parseDiagram(text).doc), text);
+  for (const name of ["c1", "My-Highlight", "c1-1"]) {
+    assert.ok(text.includes(`classDef ${name} ${CLASS_DEF_STARTER}`), name);
   }
 });
 

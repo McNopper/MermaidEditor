@@ -25,6 +25,7 @@ import {
   SEQ_ARROW_FORMS,
   SEQ_ARROWS,
   seqArrowToken,
+  classDefNameFor,
 } from "../.gate/engine.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -276,6 +277,56 @@ test("sequence arrows the renderer rejects are never written: they stay verbatim
       `${bad} is not an engine arrow`,
     );
   }
+});
+
+// ------------------------------------------------------ flowchart styling
+
+const nodeGroup = (svg, id) => {
+  const g = new RegExp(`<g class="([^"]*)"[^>]*data-ast="n:${id}"[^>]*>([\\s\\S]*?)</g>`).exec(svg);
+  return g ? { classes: g[1].split(/\s+/), inner: g[2] } : null;
+};
+const rectOf = (group) => /<rect[^>]*>/.exec(group?.inner ?? "")?.[0] ?? "";
+
+test("styling ops draw in stock mermaid: the class on the node group, the styles on the rect", async () => {
+  mermaid.initialize({ startOnLoad: false, securityLevel: "strict", flowchart: { useMaxWidth: false } });
+  let d = parseDiagram("flowchart TD\n    A[Plain] --> B[Styled]\n").doc;
+  d = applyOp(d, { op: "addClassDef", name: "highlight" });
+  d = applyOp(d, { op: "setClassDef", name: "highlight", styleText: "fill:#f9f,stroke:#333,stroke-width:4px" });
+  d = applyOp(d, { op: "setNodeClasses", id: "B", classes: ["highlight"] });
+  const text = serializeDiagram(d);
+  assert.ok(text.includes("classDef highlight fill:#f9f,stroke:#333,stroke-width:4px"), text);
+  assert.ok(text.includes("class B highlight"), text);
+  let r = await mermaid.render(`styling-${Math.random().toString(36).slice(2, 8)}`, text);
+  let b = nodeGroup(r.svg, "B");
+  assert.ok(b, "B drawn");
+  assert.deepEqual(b.classes, ["node", "default", "highlight"], "the class is on the node group");
+  let rect = rectOf(b);
+  assert.ok(/fill="#f9f"/.test(rect) && /stroke="#333"/.test(rect) && /stroke-width="4px"/.test(rect), `class styles on the rect: ${rect}`);
+  assert.equal(nodeGroup(r.svg, "A").classes.includes("highlight"), false, "only B carries the class");
+  // the node's own style wins where it names the same property
+  d = applyOp(d, { op: "setNodeStyle", id: "B", styleText: "fill:#ffff00" });
+  r = await mermaid.render(`styling-${Math.random().toString(36).slice(2, 8)}`, serializeDiagram(d));
+  rect = rectOf(nodeGroup(r.svg, "B"));
+  assert.ok(/fill="#ffff00"/.test(rect) && /stroke="#333"/.test(rect), `own fill, class stroke: ${rect}`);
+  // a renamed class follows its members; a deleted one leaves nothing behind
+  d = applyOp(d, { op: "renameClassDef", name: "highlight", next: "warn" });
+  const renamed = serializeDiagram(d);
+  assert.ok(renamed.includes("classDef warn ") && renamed.includes("class B warn") && !renamed.includes("highlight"), renamed);
+  r = await mermaid.render(`styling-${Math.random().toString(36).slice(2, 8)}`, renamed);
+  assert.ok(nodeGroup(r.svg, "B").classes.includes("warn"));
+  // class names the engine produces or accepts all render
+  const model = parseDiagram("flowchart TD\n    A --> B\n").doc.model;
+  assert.equal(classDefNameFor(model, ""), "c1");
+  assert.equal(classDefNameFor(model, "class-2"), "c1", "a keyword-leading name is replaced by a generated one");
+  for (const name of ["c1", "my-class", "classy", "endpoint", "A1_b-2"]) {
+    assert.equal(classDefNameFor(model, name), name, `${name} is usable as given`);
+    await messageCount(`flowchart TD\n    A --> B\n    classDef ${name} fill:#f00\n    B:::${name}\n`);
+  }
+  // and the rejected form is never written: mermaid refuses it
+  await assert.rejects(
+    messageCount("flowchart TD\n    A --> B\n    classDef class-2 fill:#f00\n    B:::class-2\n"),
+    "class-2 is invalid mermaid",
+  );
 });
 
 test("sequence activation shortcut and central connections round-trip, render, and stay mutually exclusive", async () => {

@@ -183,7 +183,13 @@ below is in the shipped build; unchecked lines are open.
       (18 forms), activation shortcuts and central connections as
       structured message properties, and sequence messages selectable on
       the canvas
-- [ ] Styling panel (classDef/style/`:::` classes) for tier-visual families
+- [x] Styling panel (v0.1.7, flowcharts): a node's own `style` and its
+      classes in the properties panel; Diagram ▸ Styles and classes lists
+      the `classDef`s (add, rename with members following, restyle,
+      delete) - names kept safe for mermaid's lexer, refused edits restore
+      the field; proven through stock mermaid and `styletest`. Open: the
+      same for class/state diagrams (their `classDef`/`style` are verbatim
+      lines today) and for edges (`linkStyle`, `style` on an edge id)
 - [ ] Node resizing where the renderer supports it
 - [ ] Multi-document tabs
 

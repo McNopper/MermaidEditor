@@ -36,6 +36,47 @@ function asClsKind(kind: string | undefined): ClsRelKind {
   return CLS_KINDS.includes(kind as ClsRelKind) ? (kind as ClsRelKind) : "association";
 }
 
+/** The first style of a new class: the `classDef` example from mermaid's
+ *  flowchart docs (a style-less `classDef` is invalid mermaid). */
+export const CLASS_DEF_STARTER = "fill:#f9f,stroke:#333,stroke-width:4px";
+
+/** Statement keywords a class name must not start with. mermaid's lexer
+ *  matches longest, so `classy` is an id - but `class-2` reads as the
+ *  keyword `class` followed by junk, which is a parse error. */
+const LEADING_KEYWORDS =
+  /^(class|classDef|style|linkStyle|subgraph|direction|flowchart|graph|click|end)(?![A-Za-z0-9])/i;
+
+/**
+ * A usable class name for `wanted` in a flowchart: only characters mermaid
+ * accepts, never a leading keyword, and not another definition's name.
+ * Empty or unusable input becomes `c1`, `c2`, ...; a taken name gets a
+ * numeric suffix. For a rename (`keep` = the current name) an unusable or
+ * taken name keeps the current one instead - a rename never invents a name.
+ */
+export function classDefNameFor(model: FlowchartModel, wanted: string, keep?: string): string {
+  const base = (wanted ?? "")
+    .trim()
+    .replace(/[^A-Za-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  const taken = new Set(model.classDefs.map((d) => d.name));
+  if (keep) taken.delete(keep);
+  const usable = /^[A-Za-z0-9]/.test(base) && !LEADING_KEYWORDS.test(base);
+  if (!usable) return keep ?? firstFree(model, "c", taken);
+  if (!taken.has(base)) return base;
+  return keep ?? firstFree(model, `${base}-`, taken);
+}
+
+/** `<prefix><n>` (n = 1, 2, ...) that no definition and no class carried by a
+ *  node uses. */
+function firstFree(model: FlowchartModel, prefix: string, taken: Set<string>): string {
+  const used = new Set(taken);
+  for (const node of model.nodes) for (const c of node.classes) used.add(c);
+  for (let i = 1; ; i += 1) {
+    const candidate = `${prefix}${i}`;
+    if (!used.has(candidate)) return candidate;
+  }
+}
+
 export function applyOp(doc: MeDoc, op: MeOp): MeDoc {
   const d: MeDoc = structuredClone(doc);
   switch (op.op) {
@@ -220,6 +261,53 @@ function applyFlowchart(
         parent: null,
         srcLine: 0,
       });
+      return;
+    }
+    case "setNodeStyle": {
+      const node = m.nodes.find((x) => x.id === op.id);
+      if (node) {
+        const text = op.styleText?.trim() ?? "";
+        node.styleText = text.length > 0 ? text : null;
+      }
+      return;
+    }
+    case "setNodeClasses": {
+      const node = m.nodes.find((x) => x.id === op.id);
+      if (node) {
+        node.classes = [...new Set(op.classes.map((c) => c.trim()).filter((c) => c.length > 0))];
+      }
+      return;
+    }
+    case "addClassDef": {
+      const styleText = op.styleText?.trim() ?? "";
+      m.classDefs.push({
+        name: classDefNameFor(m, op.name ?? ""),
+        // a style-less `classDef` is invalid mermaid: start from the docs'
+        // own example
+        styleText: styleText.length > 0 ? styleText : CLASS_DEF_STARTER,
+        srcLine: 0,
+      });
+      return;
+    }
+    case "setClassDef": {
+      const def = m.classDefs.find((x) => x.name === op.name);
+      const text = op.styleText.trim();
+      // emptied styles would write an invalid `classDef name`: keep them
+      if (def && text.length > 0) def.styleText = text;
+      return;
+    }
+    case "renameClassDef": {
+      const def = m.classDefs.find((x) => x.name === op.name);
+      if (!def || op.next.trim().length === 0) return;
+      const next = classDefNameFor(m, op.next, def.name);
+      if (next === def.name) return;
+      for (const node of m.nodes) node.classes = node.classes.map((c) => (c === def.name ? next : c));
+      def.name = next;
+      return;
+    }
+    case "removeClassDef": {
+      m.classDefs = m.classDefs.filter((x) => x.name !== op.name);
+      for (const node of m.nodes) node.classes = node.classes.filter((c) => c !== op.name);
       return;
     }
     case "delete": {

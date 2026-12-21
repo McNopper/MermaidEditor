@@ -19,12 +19,9 @@ import type {
   PinComment,
   Pt,
 } from "./types";
-import { applyOp } from "./ops";
+import { applyOp, docStats, classDefNameFor, CLASS_DEF_STARTER } from "./ops";
 
-import { docStats } from "./ops";
-
-export { applyOp, docStats };
-export { detectType, tierFor, templateFor, DIAGRAM_TYPES } from "./registry";
+export { applyOp, docStats, classDefNameFor, CLASS_DEF_STARTER };export { detectType, tierFor, templateFor, DIAGRAM_TYPES } from "./registry";
 export { shiftPathD, pointInBox, pathEndpoints } from "./pathsurgery";
 export { routeEdge, borderAnchor, boxCenter, unionBox, shiftBox, detourRoute, polylinePath, polylineMid, segmentHitsBox } from "./routing";
 export type { Box, RouteEnd, DetourPoint, DetourRoute, SideName } from "./routing";

@@ -2522,5 +2522,180 @@ if (phase === "frametest") {
   console.log("FRAMETEST DONE");
   process.exit(0);
 }
+if (phase === "styletest") {
+  // The styling panel: a node's own `style` statement and the classes it
+  // carries, and the diagram's class definitions (Diagram ▸ Styles and
+  // classes) added, restyled, renamed and deleted - with the drawing as the
+  // oracle (mermaid resolves both into inline attributes of the node rect).
+  let booted = false;
+  for (let i = 0; i < 40; i++) {
+    booted = await evalJs(
+      "!!document.querySelector('#me-canvas svg') && document.readyState === 'complete'",
+    );
+    if (booted) break;
+    await sleep(250);
+  }
+  assert(booted, "boot: canvas rendered");
+  const clean = () => evalJs("document.getElementById('me-canvas-error').hidden");
+  const rectAttr = (id, attr) =>
+    evalJs(
+      `(document.querySelector('#me-canvas svg [data-ast="n:${id}"] rect')?.getAttribute(${JSON.stringify(attr)}) ?? null)`,
+    );
+  const groupClasses = (id) =>
+    evalJs(
+      `(document.querySelector('#me-canvas svg [data-ast="n:${id}"]')?.getAttribute("class") ?? "").split(/\\s+/)`,
+    );
+  const setField = async (selector, value) => {
+    await evalJs(`(() => {
+      const e = document.querySelector(${JSON.stringify(selector)});
+      e.value = ${JSON.stringify(value)};
+      e.dispatchEvent(new Event("change", { bubbles: true }));
+      return "set";
+    })()`);
+    await settle();
+    await sleep(450);
+  };
+  /** The Add popover entry (the same action the native Diagram menu runs). */
+  const openStyles = async () => {
+    await clickElement("#tb-addnode");
+    await sleep(250);
+    const pos = await evalJs(`(() => {
+      const btn = [...document.querySelectorAll('#me-menu-layer .me-menu button')].find((b) => b.textContent.trim() === "Styles and classes…");
+      if (!btn) return null;
+      const r = btn.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    })()`);
+    if (!pos) return false;
+    await clickAt(pos.x, pos.y);
+    await settle();
+    await sleep(350);
+    return true;
+  };
+  const heading = () => evalJs("(document.querySelector('#me-props h3') ?? {}).textContent ?? null");
+  /** Scroll an element into view (as a user would), then click its center;
+   *  reports what sits under the point (the panel scrolls). */
+  const clickVisible = async (selector) => {
+    const pos = await evalJs(`(() => {
+      const el = document.querySelector(${JSON.stringify(selector)});
+      if (!el) return null;
+      el.scrollIntoView({ block: "nearest", inline: "nearest" });
+      const r = el.getBoundingClientRect();
+      const x = r.left + r.width / 2;
+      const y = r.top + r.height / 2;
+      const at = document.elementFromPoint(x, y);
+      return { x, y, under: at ? at.tagName.toLowerCase() + (at.id ? "#" + at.id : "") + "." + (at.className || "") : "none" };
+    })()`);
+    if (!pos) return null;
+    await clickAt(pos.x, pos.y);
+    await settle();
+    await sleep(400);
+    return pos;
+  };
+  const classRows = () =>
+    evalJs(
+      "[...document.querySelectorAll('#me-props .cd-row')].map((r) => [r.querySelector('.cd-name').value, r.querySelector('.cd-style').value, r.querySelector('.cd-count').textContent.trim()])",
+    );
+
+  assert(await newDiagramViaMenu("Flowchart"), "new flowchart via menu");
+  await sleep(400);
+  await clickElement("#tb-fit");
+  await settle();
+  await sleep(300);
+  const fillBefore = await rectAttr("A", "fill");
+
+  // S1: the node panel offers Style and Classes.
+  assert(await clickNodeByKey("A"), "S1: node A selected");
+  assert((await evalJs("!!document.getElementById('p-style') && !!document.querySelector('#me-props .cls-list')")), "S1: the node panel has Style and Classes");
+  assert((await evalJs("document.querySelectorAll('#me-props .cls-toggle').length")) === 0, "S1: no class toggles before any class exists");
+  assert((await evalJs("document.querySelector('#me-props .cls-list').textContent")).includes("No classes yet"), "S1: the empty state points to the styles view");
+
+  // S2: the node's own style statement reaches the drawing.
+  await setField("#p-style", "fill:#ffff00");
+  let text = await textOf();
+  assert(/\nstyle A fill:#ffff00/.test(text), "S2: the style statement is written", text);
+  const fillAfter = await rectAttr("A", "fill");
+  assert(fillAfter === "#ffff00" && fillAfter !== fillBefore, "S2: the node rect takes the fill", `${fillBefore} -> ${fillAfter}`);
+  assert(await clean(), "S2: still renders");
+  await screenshot("50-style-node.png");
+
+  // S3: the diagram's classes, through the Add popover / Diagram menu.
+  assert((await openStyles()) === true, "S3: Styles and classes opens");
+  assert((await heading()) === "Styles — classes", "S3: the panel shows the class list", String(await heading()));
+  assert((await evalJs("document.getElementById('me-props').textContent")).includes("No classes yet"), "S3: empty at first");
+
+  // S4: a new class starts from mermaid's own classDef example.
+  const addClick = await clickVisible("#cd-add");
+  assert(addClick !== null, "S4: the Add class button exists");
+  assert(
+    JSON.stringify(await classRows()) === JSON.stringify([["c1", "fill:#f9f,stroke:#333,stroke-width:4px", "0 nodes"]]),
+    "S4: the new class is listed with the starter style",
+    `${JSON.stringify(await classRows())} clicked ${JSON.stringify(addClick)}`,
+  );
+  text = await textOf();
+  assert(text.includes("classDef c1 fill:#f9f,stroke:#333,stroke-width:4px"), "S4: the classDef is written", text);
+
+  // S5: restyle and rename in place.
+  await setField("#me-props .cd-style", "fill:#00ff00,stroke:#000000");
+  text = await textOf();
+  assert(text.includes("classDef c1 fill:#00ff00,stroke:#000000"), "S5: restyled", text);
+  assert((await evalJs("getComputedStyle(document.querySelector('#me-props .swatch')).backgroundColor")) === "rgb(0, 255, 0)", "S5: the swatch shows the class fill");
+  await setField("#me-props .cd-name", "go");
+  text = await textOf();
+  assert(text.includes("classDef go fill:#00ff00,stroke:#000000") && !text.includes("c1"), "S5: renamed", text);
+  // an emptied style is refused (a style-less classDef is invalid mermaid)
+  await setField("#me-props .cd-style", "   ");
+  text = await textOf();
+  assert(text.includes("classDef go fill:#00ff00,stroke:#000000"), "S5: an emptied style keeps the last valid one", text);
+  assert((await evalJs("document.querySelector('#me-props .cd-style').value")) === "fill:#00ff00,stroke:#000000", "S5: the field shows the kept style");
+  // a keyword-leading name is refused (mermaid's lexer splits `class` off)
+  await setField("#me-props .cd-name", "class-2");
+  text = await textOf();
+  assert(text.includes("classDef go ") && !text.includes("class-2"), "S5: a keyword-leading name is refused", text);
+  assert((await evalJs("document.querySelector('#me-props .cd-name').value")) === "go", "S5: the field shows the kept name");
+  await screenshot("51-style-classes.png");
+
+  // S6: assign the class to a node without an own style: the drawing follows.
+  // (B in the template is a diamond - a <polygon>; C is a plain rectangle)
+  assert(await clickNodeByKey("C"), "S6: node C selected");
+  const toggles = await evalJs("[...document.querySelectorAll('#me-props .cls-toggle')].map((b) => [b.textContent.trim(), b.getAttribute('aria-pressed')])");
+  assert(JSON.stringify(toggles) === JSON.stringify([["go", "false"]]), "S6: the node lists the diagram's classes as toggles", JSON.stringify(toggles));
+  assert((await clickVisible("#me-props .cls-toggle")) !== null, "S6: the class toggle is clickable");
+  text = await textOf();
+  assert(/\nclass C go\n/.test(text), "S6: the class assignment is written", text);
+  assert((await groupClasses("C")).includes("go"), "S6: the node group carries the class", JSON.stringify(await groupClasses("C")));
+  assert((await rectAttr("C", "fill")) === "#00ff00", "S6: the class fill reaches the drawing", String(await rectAttr("C", "fill")));
+  assert((await evalJs("document.querySelector('#me-props .cls-toggle').getAttribute('aria-pressed')")) === "true", "S6: the toggle shows the state");
+  // A has its own fill: the own style wins, the class still adds its stroke
+  assert(await clickNodeByKey("A"), "S6: node A selected");
+  await clickVisible("#me-props .cls-toggle");
+  assert((await rectAttr("A", "fill")) === "#ffff00" && (await rectAttr("A", "stroke")) === "#000000", "S6: a node's own style wins over the class, the rest applies", `${await rectAttr("A", "fill")} / ${await rectAttr("A", "stroke")}`);
+  // toggle off removes the assignment
+  await clickVisible("#me-props .cls-toggle");
+  assert(!(await textOf()).includes("\nclass A go\n"), "S6: toggling off removes the assignment");
+  assert((await rectAttr("A", "stroke")) !== "#000000", "S6: the drawing follows");
+  await screenshot("52-style-assigned.png");
+
+  // S7: the list counts members; delete removes the class and its assignments.
+  assert((await openStyles()) === true, "S7: the class list is back");
+  assert(JSON.stringify(await classRows()) === JSON.stringify([["go", "fill:#00ff00,stroke:#000000", "1 node"]]), "S7: member count", JSON.stringify(await classRows()));
+  assert((await clickVisible("#me-props .cd-del")) !== null, "S7: Delete is clickable");
+  text = await textOf();
+  assert(!text.includes("classDef") && !text.includes("\nclass C go\n"), "S7: the class and its assignments are gone", text);
+  assert((await evalJs("document.getElementById('me-props').textContent")).includes("No classes yet"), "S7: the list is empty again");
+  assert(await clean(), "S7: still renders");
+
+  // S8: undo brings the class back; Close hides the view.
+  await evalJs("window.__meSync.undo(); 'u'");
+  await settle();
+  await sleep(450);
+  text = await textOf();
+  assert(text.includes("classDef go fill:#00ff00,stroke:#000000") && text.includes("\nclass C go\n"), "S8: one undo restores the class with its assignment", text);
+  assert((await clickVisible("#cd-close")) !== null, "S8: Close is clickable");
+  assert(await evalJs("document.getElementById('me-props').hidden"), "S8: Close hides the class list");
+
+  console.log("STYLETEST DONE");
+  process.exit(0);
+}
+
 console.log(`unknown phase: ${phase}`);
 process.exit(5);
