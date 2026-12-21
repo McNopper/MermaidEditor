@@ -11,7 +11,7 @@
     "build": "node tools/gen-credits.mjs && node tools/build-frontend.mjs",
     "lint": "eslint . --max-warnings=0",
     "typecheck": "tsc --noEmit",
-    "test": "node tools/build-engine.mjs && node --test tests/engine.test.mjs tests/templates.test.mjs tests/fixtures.test.mjs tests/pinlayout.test.mjs tests/parity.test.mjs tests/links.test.mjs tests/quadrant.test.mjs tests/timeline.test.mjs tests/gantt.test.mjs tests/elements.test.mjs",
+    "test": "node tools/build-engine.mjs && node --test tests/engine.test.mjs tests/templates.test.mjs tests/fixtures.test.mjs tests/pinlayout.test.mjs tests/parity.test.mjs tests/links.test.mjs tests/quadrant.test.mjs tests/timeline.test.mjs tests/gantt.test.mjs tests/block.test.mjs tests/elements.test.mjs",
     "ui": "node tools/ui-run.mjs",
     "ui:phase1": "node tools/ui-run.mjs phase1",
     "ui:phase3": "node tools/ui-run.mjs phase3",

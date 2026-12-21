@@ -359,6 +359,7 @@ const DETECT: Array<[string, DiagramType]> = [
   ["journey", "journey"],
   ["kanban", "kanban"],
   ["block-beta", "block"],
+  ["block", "block"],
   ["architecture-beta", "architecture"],
   ["architecture", "architecture"],
   ["c4context", "c4"],

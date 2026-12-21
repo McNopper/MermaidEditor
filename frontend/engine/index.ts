@@ -9,6 +9,7 @@ import { parseGeneric, serializeGeneric } from "./generic";
 import { parseMindmap, serializeMindmap } from "./mindmap";
 import { parsePie, serializePie } from "./pie";
 import { parseQuadrant, serializeQuadrant } from "./quadrant";
+import { parseBlock, serializeBlock } from "./block";
 import { parseGantt, serializeGantt } from "./gantt";
 import { parseTimeline, serializeTimeline } from "./timeline";
 import { parseSequence, serializeSequence } from "./sequence";
@@ -16,6 +17,7 @@ import { parseStateDiagram, serializeStateDiagram } from "./statediagram";
 import { splitLines, maskComments } from "./text";
 import { detectType, tierFor } from "./registry";
 import type {
+  BlockModel,
   MeDoc,
   MeOp,
   ParseResult,
@@ -245,6 +247,15 @@ export function parseDiagram(text: string): ParseResult {
         degraded = r.model.statements.some((s) => s.kind === "raw");
         break;
       }
+      case "block": {
+        const r = parseBlock(body);
+        if ("error" in r) return { ok: false, error: r.error };
+        model = r.model;
+        const raws = (items: BlockModel["items"]): boolean =>
+          items.some((s) => s.kind === "raw" || (s.kind === "composite" && raws(s.items)));
+        degraded = raws(r.model.items);
+        break;
+      }
       default: {
         model = parseGeneric(body).model;
         break;
@@ -326,6 +337,9 @@ export function pinCommentLine(pin: PinComment): string {
       break;
     case "gantt":
       out.push(...serializeGantt(doc.model));
+      break;
+    case "block":
+      out.push(...serializeBlock(doc.model));
       break;
     case "text":
       out.push(...serializeGeneric(doc.model));

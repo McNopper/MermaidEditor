@@ -20,6 +20,9 @@ import {
   validQuadStyles,
 } from "./quadrant";
 import type {
+  BlockMention,
+  BlockModel,
+  BlockStmt,
   ClassModel,
   ClsRelKind,
   DocStats,
@@ -193,6 +196,9 @@ export function applyOp(doc: MeDoc, op: MeOp): MeDoc {
       break;
     case "gantt":
       applyGantt(d.model, op);
+      break;
+    case "block":
+      applyBlock(d.model, op);
       break;
     case "text":
       break;
@@ -1094,6 +1100,240 @@ function quadrantOf(key: string): 1 | 2 | 3 | 4 | null {
   return m ? (Number(m[1]) as 1 | 2 | 3 | 4) : null;
 }
 
+// ---------------------------------------------------------------- block
+
+/** Every statement of a block diagram, composites' items included. */
+function blockStatements(items: BlockModel["items"]): BlockStmt[] {
+  return items.flatMap((s) => (s.kind === "composite" ? [s, ...blockStatements(s.items)] : [s]));
+}
+
+/** Every id a block diagram names: mentions and composites. */
+function blockIds(m: BlockModel): Set<string> {
+  const taken = new Set<string>();
+  for (const s of blockStatements(m.items)) {
+    if (s.kind === "composite") taken.add(s.id);
+    else if (s.kind === "chain") {
+      taken.add(s.first.id);
+      for (const link of s.links) taken.add(link.node.id);
+    }
+  }
+  return taken;
+}
+
+/** The mention that draws the block. mermaid merges the mentions of an id
+ *  and a LATER explicit label wins - but a bare mention's text is the id,
+ *  which never replaces a label. So the drawing shows the last explicit
+ *  label; without one, the first mention is the block's declaration. */
+function blockMentionOf(m: BlockModel, id: string): BlockMention | null {
+  let first: BlockMention | null = null;
+  let draws: BlockMention | null = null;
+  for (const s of blockStatements(m.items)) {
+    if (s.kind !== "chain") continue;
+    for (const node of [s.first, ...s.links.map((l) => l.node)]) {
+      if (node.id !== id) continue;
+      if (!first) first = node;
+      if (node.label && node.label.text !== id) draws = node;
+    }
+  }
+  return draws ?? first;
+}
+
+/**
+ * Block diagram ops. The statements keep their order (the grid fills in
+ * declaration order and mermaid numbers the edges by it), an edit touches
+ * the statement that draws - the last mention of a block, the link that
+ * holds the edge - and what it adds goes at the end, or into a composite.
+ */
+function applyBlock(m: BlockModel, op: MeOp): void {
+  switch (op.op) {
+    case "rename": {
+      const text = op.label.trim();
+      const mention = blockMentionOf(m, op.key);
+      if (mention) {
+        // a label is a quoted string: quotes are grammar, so a label that
+        // would need one is refused
+        if (text.length > 0 && !text.includes('"')) {
+          mention.label = { text, md: false };
+          // a bare id draws its own text - to carry a label it grows the
+          // square wrapper mermaid reads it in (the quotes come from the
+          // label itself)
+          if (!mention.wrapOpen) {
+            mention.wrapOpen = "[";
+            mention.wrapClose = "]";
+          }
+        }
+        return;
+      }
+      const composite = blockStatements(m.items).find(
+        (s) => s.kind === "composite" && s.key === op.key,
+      );
+      if (
+        composite &&
+        composite.kind === "composite" &&
+        composite.named &&
+        text.length > 0 &&
+        !text.includes('"')
+      ) {
+        composite.label = { text, md: false };
+        return;
+      }
+      for (const s of blockStatements(m.items)) {
+        if (s.kind !== "chain") continue;
+        for (const link of s.links) {
+          if (link.key !== op.key) continue;
+          if (text.length > 0 && !text.includes('"')) {
+            link.label = { text, md: false };
+            if (link.startLink === null) link.startLink = "--";
+          }
+          return;
+        }
+      }
+      return;
+    }
+    case "delete": {
+      // an edge key (`eN`) removes just the link; a block id goes with
+      // every mention of it and every edge to it. Either way a chain SPLITS
+      // at the gap: `a --> b --> c` loses `b` as `a` and `c`, never as a
+      // new `a --> c` edge.
+      type ChainStmt = Extract<BlockStmt, { kind: "chain" }>;
+      const rebuild = (items: BlockModel["items"]): BlockModel["items"] => {
+        const out: BlockModel["items"] = [];
+        for (const s of items) {
+          if (s.kind === "composite") {
+            if (s.key === op.key) continue;
+            out.push({ ...s, items: rebuild(s.items) });
+            continue;
+          }
+          if (s.kind !== "chain") {
+            if (!("key" in s) || s.key !== op.key) out.push(s);
+            continue;
+          }
+          const isBlock = blockMentionOf(m, op.key) !== null;
+          if (!isBlock && !s.links.some((l) => l.key === op.key)) {
+            out.push(s);
+            continue;
+          }
+          const segs: Array<{ first: ChainStmt["first"]; links: ChainStmt["links"] }> = [];
+          let cur: { first: ChainStmt["first"]; links: ChainStmt["links"] } | null =
+            s.first.id === op.key ? null : { first: s.first, links: [] };
+          for (const link of s.links) {
+            if (link.key === op.key) {
+              // the link dies, its target stays: a new segment starts there
+              if (cur) segs.push(cur);
+              cur = { first: link.node, links: [] };
+              continue;
+            }
+            if (link.node.id === op.key) {
+              // the target dies with the link; the next node starts anew
+              if (cur) segs.push(cur);
+              cur = null;
+              continue;
+            }
+            if (cur) cur.links.push(link);
+            else cur = { first: link.node, links: [] };
+          }
+          if (cur) segs.push(cur);
+          for (const seg of segs) {
+            out.push({ kind: "chain", key: "", first: seg.first, links: seg.links, srcLine: s.srcLine });
+          }
+        }
+        return out;
+      };
+      // the keys are positions in the document: renumber after the rebuild
+      let chainN = 0;
+      let edgeN = 0;
+      let spaceN = 0;
+      let compositeN = 0;
+      const renumber = (items: BlockModel["items"]): void => {
+        for (const s of items) {
+          if (s.kind === "composite") {
+            s.key = `c${(compositeN += 1)}`;
+            renumber(s.items);
+          } else if (s.kind === "chain") {
+            s.key = `ch${(chainN += 1)}`;
+            for (const link of s.links) link.key = `e${(edgeN += 1)}`;
+          } else if (s.kind === "space") {
+            s.key = `sp${(spaceN += 1)}`;
+          }
+        }
+      };
+      m.items = rebuild(m.items);
+      renumber(m.items);
+      return;
+    }
+    case "addBlock": {
+      const label = (op.label ?? "").trim();
+      const stmt: BlockStmt = {
+        kind: "chain",
+        key: `ch${blockStatements(m.items).filter((s) => s.kind === "chain").length + 1}`,
+        first: {
+          id: nextId(blockIds(m), "block"),
+          wrapOpen: label.length > 0 ? "[" : "",
+          wrapClose: label.length > 0 ? "]" : "",
+          label: label.length > 0 ? { text: label, md: false } : null,
+          span: null,
+          dirs: null,
+        },
+        links: [],
+        srcLine: 0,
+      };
+      blockSink(m, op.into).push(stmt);
+      return;
+    }
+    case "addBlockEdge": {
+      const count = blockStatements(m.items).filter((s) => s.kind === "chain").length;
+      const edges = blockStatements(m.items).reduce(
+        (n, s) => n + (s.kind === "chain" ? s.links.length : 0),
+        0,
+      );
+      const label = op.label?.trim() || "";
+      const stmt: BlockStmt = {
+        kind: "chain",
+        key: `ch${count + 1}`,
+        first: { id: op.from, wrapOpen: "", wrapClose: "", label: null, span: null, dirs: null },
+        links: [
+          {
+            key: `e${edges + 1}`,
+            startLink: label.length > 0 ? "--" : null,
+            label: label.length > 0 ? { text: label, md: false } : null,
+            link: "-->",
+            node: { id: op.to, wrapOpen: "", wrapClose: "", label: null, span: null, dirs: null },
+          },
+        ],
+        srcLine: 0,
+      };
+      blockSink(m, op.into).push(stmt);
+      return;
+    }
+    case "addComposite": {
+      const stmt: BlockStmt & { kind: "composite" } = {
+        kind: "composite",
+        key: `c${blockStatements(m.items).filter((s) => s.kind === "composite").length + 1}`,
+        named: true,
+        id: nextId(blockIds(m), "group"),
+        span: null,
+        label: null,
+        headerTail: null,
+        closed: true,
+        items: [],
+        srcLine: 0,
+      };
+      blockSink(m, op.into).push(stmt);
+      return;
+    }
+    default:
+      return;
+  }
+}
+
+/** Where a new statement goes: the composite `into`, else the top level. */
+function blockSink(m: BlockModel, into: string | undefined): BlockModel["items"] {
+  const target = into
+    ? blockStatements(m.items).find((s) => s.kind === "composite" && s.key === into)
+    : undefined;
+  return target && target.kind === "composite" ? target.items : m.items;
+}
+
 // ---------------------------------------------------------------- gantt
 
 /**
@@ -1379,6 +1619,22 @@ export function docStats(doc: MeDoc): DocStats {
         edges: 0,
         extra: m.statements.filter((s) => s.kind === "raw").length,
       };
+    case "block": {
+      let nodes = 0;
+      let edges = 0;
+      let extra = 0;
+      const walk = (items: BlockModel["items"]): void => {
+        for (const s of items) {
+          if (s.kind === "chain") {
+            nodes += 1 + s.links.length;
+            edges += s.links.length;
+          } else if (s.kind === "composite") walk(s.items);
+          else if (s.kind === "raw") extra += 1;
+        }
+      };
+      walk(m.items);
+      return { nodes, edges, extra };
+    }
     case "text":
       return { nodes: 0, edges: 0, extra: 0 };
   }

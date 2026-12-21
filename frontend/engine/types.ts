@@ -476,6 +476,100 @@ export interface QuadrantModel {
   statements: QuadStatement[];
 }
 
+// ---------------------------------------------------------------- block
+
+/** A label as mermaid's block grammar reads it: a quoted string (the
+ *  quotes are grammar, not text - unlike a timeline's), optionally a
+ *  markdown string (`["`…`"]`). */
+export interface BlockLabel {
+  text: string;
+  md: boolean;
+}
+
+/** One mention of a block on a statement: `a`, `a["Label"]:2`, `a("L")`... */
+export interface BlockMention {
+  /** The id as written; a repeat of an id merges into its block. */
+  id: string;
+  /** The shape wrapper as written (`["` + `"]`, `((` + `))`, `<[` + `]>`
+   *  for a block arrow ...; empty: the bare id, which draws its own text).
+   *  Kept as written: the wrappers are mermaid's shape grammar. */
+  wrapOpen: string;
+  wrapClose: string;
+  label: BlockLabel | null;
+  /** `a:2`: the columns it takes (null: one). A span before a link is one
+   *  mermaid ignores - so it stays with the statement that wrote it. */
+  span: number | null;
+  /** A block arrow's directions as written (`down`, `x, down`); null: no
+   *  block arrow. */
+  dirs: string | null;
+}
+
+/**
+ * One statement of a block diagram. The order is the drawing: mermaid's
+ * lexer treats line breaks as blanks, so blocks fill the grid in
+ * DECLARATION order (wrapping at `columns n`; absent or `auto` = one row)
+ * and mermaid numbers its edge ids (`edge:<a>-><b>`, `@2` for repeats) by
+ * that order. A mention of a known id MERGES into its block (a later type
+ * or label wins) and takes no grid cell, so the statements are kept as
+ * written rather than resolved into blocks.
+ */
+export type BlockStmt =
+  /** `<chain>`: a first mention and the links after it (`a --> b --> c`
+   *  is one statement holding two edges). */
+  | {
+      kind: "chain";
+      key: string;
+      first: BlockMention;
+      links: Array<{
+        /** The edge's own key (its position in the document: e1, e2 ...). */
+        key: string;
+        /** The labelled edge's start link as written (`--`, `<--`, `==`).
+         *  null: the link is unlabelled. */
+        startLink: string | null;
+        label: BlockLabel | null;
+        /** The link as written: `-->`, `---`, `-.-`, `==>`, `--o`, `--x`,
+         *  `<-->` ... (each draws its own line and ends). */
+        link: string;
+        node: BlockMention;
+      }>;
+      srcLine: number;
+    }
+  /** `columns 3` / `columns auto`: the level's grid (the last one wins). */
+  | { kind: "columns"; count: string; srcLine: number }
+  /** `space` / `space:n`: empty cells of the grid. */
+  | { kind: "space"; key: string; span: number | null; srcLine: number }
+  /** `block:id["label"]:span ... end` (its items are the composite's);
+   *  a bare `block ... end` is anonymous (`named: false`) and writes back
+   *  as `block` - mermaid names it `id-<n>` in its model only. `closed` is
+   *  false where the source has no `end` (mermaid rejects such a document,
+   *  and the text is not rewritten around the error). */
+  | {
+      kind: "composite";
+      key: string;
+      named: boolean;
+      id: string;
+      span: number | null;
+      label: BlockLabel | null;
+      /** What follows the composite's header as written (a header may take
+       *  edges: `block:grp --> x`); null: nothing. */
+      headerTail: string | null;
+      closed: boolean;
+      items: BlockStmt[];
+      srcLine: number;
+    }
+  | { kind: "classDef"; name: string; styles: string; srcLine: number }
+  | { kind: "class"; ids: string[]; name: string; srcLine: number }
+  | { kind: "style"; ids: string[]; styles: string; srcLine: number }
+  /** A line the engine does not structure; kept verbatim, in place. */
+  | { kind: "raw"; text: string; srcLine: number };
+
+export interface BlockModel {
+  kind: "block";
+  /** The header as written (`block-beta` or `block`). */
+  header: string;
+  items: BlockStmt[];
+}
+
 // ---------------------------------------------------------------- gantt
 
 /**
@@ -594,6 +688,7 @@ export type DiagramModel =
   | QuadrantModel
   | TimelineModel
   | GanttModel
+  | BlockModel
   | TextModel;
 
 // ---------------------------------------------------------------- document
@@ -762,7 +857,14 @@ export type MeOp =
   | { op: "addTask"; label?: string; tags?: string; into?: string }
   /** A gantt task's own data (`: a1, 2026-01-01, 10d`), kept as mermaid
    *  reads it (null/empty: refused - a task is its `label : tags`). */
-  | { op: "setTaskTags"; key: string; tags: string | null };
+  | { op: "setTaskTags"; key: string; tags: string | null }
+  /** Append a block diagram block (`id["Label"]`), into the composite
+   *  `into` names when given. */
+  | { op: "addBlock"; label?: string; into?: string }
+  /** Append a block diagram edge (`from --> to`, labelled when given). */
+  | { op: "addBlockEdge"; from: string; to: string; label?: string | null; into?: string }
+  /** Append a block diagram composite (`block:id ... end`). */
+  | { op: "addComposite"; into?: string };
 
 // ---------------------------------------------------------------- stats
 

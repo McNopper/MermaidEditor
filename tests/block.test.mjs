@@ -1,0 +1,148 @@
+// Block diagrams: mermaid's lexer treats line breaks as blanks - blocks
+// fill the grid in declaration order and wrap at `columns n` (absent or
+// `auto` = one row), and a repeat of an id MERGES into its block. Every
+// document here round-trips stably and - through stock mermaid 13 - draws
+// identically, markup included; nothing in the corpus is left verbatim
+// except the documents that say so. The shape wrappers, link tokens and
+// quoted labels are mermaid's own grammar, kept as written.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import mermaid from "mermaid";
+import { compare, renderNormalized } from "./render.mjs";
+import { applyOp, parseDiagram, serializeDiagram, DIAGRAM_TYPES } from "../.gate/engine.mjs";
+
+mermaid.initialize({ startOnLoad: false, securityLevel: "strict", flowchart: { useMaxWidth: false } });
+
+const DOCS = {
+  template: DIAGRAM_TYPES.find((t) => t.type === "block").template,
+  "every shape": "block-beta\n    a[\"Sq\"]\n    b(\"Ro\")\n    c((\"Ci\"))\n    d[[\"Sub\"]]\n    e))\"Bang\"((\n    f)\"Cloud\"(\n    g(((\"Double\")))\n    h{{\"Hex\"}}\n    i{\"Dia\"}\n    j([\"Stad\"])\n    k[(\"Cyl\")]\n    l[/\"Lr\"/]\n    m[\\\"Ll\"\\]\n    n[/\"T\"\\]\n    o[\\\"IT\"/]\n    p-)\"Rli\"(-\n    q(-\"Ra\"-)\n    r<[\"Ba\"]>(down)\n    s:2\n    t[\"Span\"]:3",
+  "links and chains": "block-beta\n    a --> b\n    b --- c\n    c -.- d\n    d ==> e\n    e --o f\n    f --x g\n    g <--> h\n    a -- \"one\" --> b\n    b <-- \"two\" --> c\n    a --> b --> c",
+  "columns, spans and spaces": "block-beta\n    columns 3\n    a:2 b\n    space:2 c\n    space\n    d e\n    f",
+  "columns auto": "block-beta\n    columns auto\n    a b c",
+  composites: "block-beta\n    columns 4\n    block:grp[\"Group\"]:2\n        a b\n        block:inner\n            c\n        end\n    end\n    block\n        d\n    end\n    e\n    block:tail --> e\n        f\n    end",
+  "merges keep the statements": "block-beta\n    a[\"One\"]\n    b --> a((\"Two\"))\n    a\n    c --> a",
+  "classes and styles": "block-beta\n    class  a,b  big\n    classDef big fill:#f00,stroke:#00f\n    style  a  fill:#0f0\n    a b c",
+  "statements share lines": "block-beta\n    a b --> c d\n    columns 2\n    space:2 e",
+  "keywords that are ids": "block-beta\n    columns\n    class[\"C\"]\n    style(\"S\")\n    classDef[[\"Cd\"]]\n    accTitle{\"At\"}",
+};
+
+/** Documents mermaid rejects, or lines the engine keeps as written: still
+ *  stable, and the text is not rewritten around them. */
+const KEPT = {
+  "span before the label": "block-beta\n    a:2[\"L\"] b",
+  "an anonymous composite with an edge": "block-beta\n    block --> x\n    a\n    end",
+  "a reserved keyword line": "block-beta\n    linkStyle 0 stroke:#f00\n    a",
+  "an unclosed composite": "block-beta\n    block:grp\n        a",
+  "a comment on a statement": "block-beta\n    a[\"x\"] %% note",
+  "a stray end": "block-beta\n    a\n    end",
+  "columns with more after it": "block-beta\n    columns 2 extra\n    a",
+  "a class list with blanks around its commas": "block-beta\n    class a , b big\n    classDef big fill:#f00\n    a\n    b",
+};
+const slug = (s) => s.replace(/[^\w-]/g, "-");
+
+function stable(text) {
+  const p1 = parseDiagram(text);
+  assert.equal(p1.ok, true, `parse failed: ${p1.ok ? "" : p1.error.message}`);
+  const t1 = serializeDiagram(p1.doc);
+  const p2 = parseDiagram(t1);
+  assert.equal(p2.ok, true, `re-parse failed: ${p2.ok ? "" : p2.error.message}`);
+  assert.equal(serializeDiagram(p2.doc), t1, "round trip is stable");
+  return { doc: p1.doc, text: t1 };
+}
+
+/** Every raw statement of a model, composites' items included. */
+function rawsOf(items) {
+  return items.flatMap((s) =>
+    s.kind === "raw" ? [s] : s.kind === "composite" ? rawsOf(s.items) : [],
+  );
+}
+
+for (const [name, text] of Object.entries(DOCS)) {
+  test(`block round trip renders identically: ${name}`, async () => {
+    const { doc, text: ours } = stable(text);
+    // a line kept verbatim would pass this comparison without proving
+    // anything about the model: the corpus must be fully structured
+    assert.deepEqual(rawsOf(doc.model.items), [], `${name}: statements the engine did not structure`);
+    const a = await renderNormalized(`bl-${slug(name)}`, text);
+    const a2 = await renderNormalized(`bl2-${slug(name)}`, text);
+    const b = await renderNormalized(`blb-${slug(name)}`, ours);
+    const verdict = compare(a.svg, a2.svg, b.svg);
+    assert.equal(verdict, "identical", `${name}: the engine's text renders differently - ${verdict}`);
+    assert.deepEqual(b.warnings, a.warnings, `${name}: warning set changed`);
+  });
+}
+
+test("a block mermaid rejects, or a line kept as written, round-trips stably and verbatim", () => {
+  for (const [name, text] of Object.entries(KEPT)) {
+    const p1 = parseDiagram(text);
+    assert.equal(p1.ok, true, `${name} parses`);
+    const t1 = serializeDiagram(p1.doc);
+    const p2 = parseDiagram(t1);
+    assert.equal(p2.ok, true, `${name} re-parses`);
+    assert.equal(serializeDiagram(p2.doc), t1, `${name}: stable`);
+    assert.equal(t1, text.replace(/\n$/, ""), `${name}: the text was rewritten`);
+  }
+  const written = (name) => serializeDiagram(parseDiagram(KEPT[name]).doc);
+  // an unclosed composite gains no `end` around mermaid's error
+  assert.equal(written("an unclosed composite").match(/\bend\b/g), null, "no end was added");
+  // a comment on a statement stays with it (mermaid cuts it before lexing)
+  assert.ok(written("a comment on a statement").includes('a["x"] %% note'), "the comment stays");
+  const parsed = parseDiagram(KEPT["a comment on a statement"]).doc;
+  assert.deepEqual(parsed.model.items.map((s) => s.kind), ["raw"]);
+});
+
+test("the keys are positions in the document, and the order is the drawing", () => {
+  const doc = stable("block-beta\n    columns 2\n    a --> b -- \"x\" --> c\n    space:3\n    block:g\n        d\n    end").doc;
+  const m = doc.model;
+  assert.deepEqual(
+    m.items.map((s) => (s.kind === "chain" ? `ch:${s.key} ${s.first.id}` : s.kind === "space" ? `sp:${s.key}` : s.kind === "composite" ? `c:${s.key} ${s.id}` : s.kind)),
+    ["columns", "ch:ch1 a", "sp:sp1", "c:c1 g"],
+    "statements in document order",
+  );
+  const chain = m.items.find((s) => s.kind === "chain");
+  assert.deepEqual(chain.links.map((l) => `${l.key} ${l.node.id}`), ["e1 b", "e2 c"], "edges numbered along the chain");
+});
+
+test("block ops: add, rename and delete", () => {
+  const base = "block-beta\n    columns 2\n    a[\"A\"] --> b -- \"x\" --> c\n    block:g\n        d e\n    end\n    f";
+  const after = (...ops) => {
+    let doc = parseDiagram(base).doc;
+    for (const op of ops) doc = applyOp(doc, op);
+    const text = serializeDiagram(doc);
+    assert.equal(serializeDiagram(parseDiagram(text).doc), text, "stable");
+    return text;
+  };
+  // adds: a block, into a composite; a labelled edge; a composite
+  assert.ok(after({ op: "addBlock", label: "New" }).endsWith("    block1[\"New\"]"), "block added");
+  assert.ok(after({ op: "addBlock", label: "In", into: "c1" }).includes("        block1[\"In\"]"), "added into the composite");
+  assert.ok(after({ op: "addBlockEdge", from: "f", to: "a", label: "back" }).endsWith("    f -- \"back\" --> a"), "edge added");
+  assert.ok(after({ op: "addBlockEdge", from: "f", to: "a" }).endsWith("    f --> a"), "unlabelled edge added");
+  assert.ok(after({ op: "addComposite" }).endsWith("    block:group1\n    end"), "composite added");
+  // renames: a label is a quoted string, so a label that would need a
+  // quote is refused; a bare id grows the square wrapper
+  assert.ok(after({ op: "rename", key: "b", label: "Bee" }).includes("b[\"Bee\"]"), "block renamed");
+  assert.ok(after({ op: "rename", key: "e1", label: "goes" }).includes("a[\"A\"] -- \"goes\" --> b"), "edge renamed");
+  assert.ok(after({ op: "rename", key: "c1", label: "Group" }).includes("block:g[\"Group\"]"), "composite renamed");
+  assert.equal(after({ op: "rename", key: "b", label: "x\"y" }).includes("x\"y"), false, "a label with a quote is refused");
+  assert.equal(after({ op: "rename", key: "b", label: "  " }).includes("[\"Bee\"]"), false, "an emptied label is refused");
+  // deletes split the chain at the gap - never invent an edge
+  assert.equal(after({ op: "delete", key: "b" }), "block-beta\n    columns 2\n    a[\"A\"]\n    c\n    block:g\n        d\n        e\n    end\n    f", "the block goes with its edges");
+  assert.equal(after({ op: "delete", key: "e1" }), "block-beta\n    columns 2\n    a[\"A\"]\n    b -- \"x\" --> c\n    block:g\n        d\n        e\n    end\n    f", "the edge goes, its blocks stay");
+  assert.equal(after({ op: "delete", key: "e2" }), "block-beta\n    columns 2\n    a[\"A\"] --> b\n    c\n    block:g\n        d\n        e\n    end\n    f", "the labelled edge goes");
+  assert.equal(after({ op: "delete", key: "c1" }), "block-beta\n    columns 2\n    a[\"A\"] --> b -- \"x\" --> c\n    f", "the composite goes with its items");
+  assert.equal(after({ op: "delete", key: "nope" }), serializeDiagram(parseDiagram(base).doc), "an unknown key changes nothing");
+});
+
+test("an edited block draws like the document it became (through mermaid)", async () => {
+  let doc = parseDiagram("block-beta\n    a\n    b --> a\n").doc;
+  doc = applyOp(doc, { op: "addBlock", label: "See" });
+  doc = applyOp(doc, { op: "rename", key: "a", label: "First" });
+  doc = applyOp(doc, { op: "addBlockEdge", from: "b", to: "block1", label: "to" });
+  const text = serializeDiagram(doc);
+  const handWritten = "block-beta\n    a[\"First\"]\n    b --> a\n    block1[\"See\"]\n    b -- \"to\" --> block1";
+  assert.equal(text, handWritten);
+  const a = await renderNormalized("bl-edit-a", handWritten);
+  const b = await renderNormalized("bl-edit-b", text);
+  assert.equal(compare(a.svg, a.svg, b.svg), "identical");
+});
