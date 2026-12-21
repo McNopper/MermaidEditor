@@ -12,6 +12,18 @@ flowcharts can be styled from the properties panel.
 
 ### Added
 
+- **Single instance, and a file on the command line**
+  (`tauri-plugin-single-instance`, the first-party plugin):
+  `MermaidEditor.exe diagram.mmd` opens that file at start - a relative
+  path against the launching directory, anything that is not an existing
+  file ignored. Launching again, or double-clicking a diagram once the
+  owner ran the association script, raises the window that is already open
+  and opens the file there (through the unsaved-changes guard) instead of
+  starting a second editor. `tools\register-file-association.ps1` /
+  `unregister-file-association.ps1` register and remove the `.mmd` /
+  `.mermaid` handler for the current user - owner-run, `-WhatIf` shows
+  what they write; the app itself never touches the registry. Proven with
+  a real second process in `tools/ui-run.mjs launchtest`.
 - **Label-collision refinement**: an edge label keeps its route's midpoint
   when that is clear, and otherwise moves to the nearest clear point along
   its own route - off the nodes and off the labels placed before it; only
@@ -56,6 +68,14 @@ flowcharts can be styled from the properties panel.
 
 ### Fixed
 
+- **The UI test runner killed every `MermaidEditor.exe` by name** before
+  each phase - the editor the user has open included, against the repo's
+  own rule. It now stops only a stale instance it can prove is its own
+  (listening on the test port **and** running the gate executable) and
+  refuses to run if anything else holds that port. Test instances run under
+  their own identity (`MERMAID_EDITOR_INSTANCE`): separate single-instance
+  key and separate settings directory, so the battery cannot hand a file to
+  the user's editor, focus it or touch its settings.
 - **An added element can no longer land outside the view**: a flowchart
   node is pinned where it was dropped, but an element without a free
   position (a sequence participant or frame, a class, ...) is appended at

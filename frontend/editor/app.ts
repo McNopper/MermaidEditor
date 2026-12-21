@@ -1108,4 +1108,18 @@ export async function startApp(): Promise<void> {
   updateTitle();
   void updateToolbarState();
   $("st-state").textContent = "Ready — use New or Open";
+
+  // A file named on the command line (or double-clicked in Explorer once
+  // the owner registered the file association) opens at boot; a second
+  // launch hands its file to this window. Every path goes through one
+  // `take`: at the end of boot, when the shell signals a hand-over, and
+  // whenever the window gains focus - so a hand-over that arrives while
+  // the page is still booting is never lost, and never opened twice.
+  const takeLaunchFile = async (): Promise<void> => {
+    const path = await bridge.takeLaunchFile();
+    if (path) await guardUnsaved(() => openPath(path));
+  };
+  void takeLaunchFile();
+  void bridge.onOpenPath(() => void takeLaunchFile());
+  window.addEventListener("focus", () => void takeLaunchFile());
 }

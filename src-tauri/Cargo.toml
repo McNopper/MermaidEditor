@@ -21,6 +21,10 @@ tauri-plugin-dialog = "2"
 # Copy-out (SVG / Mermaid text / PNG): system clipboard written Rust-side
 # only - the JS package of the plugin is never imported by the frontend.
 tauri-plugin-clipboard-manager = "2"
+# Single instance (the established Tauri plugin, registered first): a second
+# launch raises the running window and hands over its file argument instead
+# of opening another editor. Rust-side only.
+tauri-plugin-single-instance = "2"
 # Established library for PNG export: decodes the page's base64 payload
 # before the binary file write.
 base64 = "0.23"

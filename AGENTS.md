@@ -30,7 +30,9 @@ exposes are experimental and may change in any release.
 - `frontend/bridge/` — the only module allowed to import `@tauri-apps/*`
   (enforced by ESLint).
 - `src-tauri/` — the only crate that talks to Tauri. Native dialogs, file IO,
-  settings, clipboard. No registry writes, no network.
+  settings, clipboard, single instance (the first-party
+  `tauri-plugin-single-instance`) with the launch-file hand-off. No registry
+  writes, no network (file associations are owner-run scripts in `tools/`).
 
 ## Conventions
 
@@ -46,6 +48,13 @@ exposes are experimental and may change in any release.
   spawned with `Start-Process -PassThru` in this session ·
   `ProcessName -eq 'MermaidEditor'` ·
   executable path ends with `src-tauri\target\release\MermaidEditor.exe`.
+  `tools/ui-run.mjs` complies: it stops only a stale instance it can prove
+  is its own (listening on the test port 9223 **and** running that gate
+  executable) and refuses to run if anything else holds the port. Its
+  instance runs under its own identity (`MERMAID_EDITOR_INSTANCE=uitest`:
+  separate single-instance key and settings directory), so the UI battery
+  is safe while the user's own editor is open — it can neither hand that
+  editor a file nor touch its settings. Never add a kill-by-name anywhere.
 - **Rust:** `cargo fmt` + `cargo clippy -- -D warnings` are law.
 - **TypeScript:** strict; `tsc --noEmit` and ESLint clean are part of the gate.
 - **Engine purity:** never import DOM or Tauri types into `frontend/engine/`.

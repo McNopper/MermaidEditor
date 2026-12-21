@@ -117,6 +117,15 @@ export const bridge = {
   onConfirmClose(handler: () => void): Promise<() => void> {
     return listen("me:confirm-close", () => handler());
   },
+  /** The file the shell was asked to open - the launch argument, or one a
+   *  second launch handed over. Taken once; null when nothing waits. */
+  takeLaunchFile(): Promise<string | null> {
+    return invoke<string | null>("take_launch_file");
+  },
+  /** A second launch handed a file to this (already running) window. */
+  onOpenPath(handler: (path: string) => void): Promise<() => void> {
+    return listen<string>("me:open-path", (event) => handler(event.payload));
+  },
   async watchDragDrop(handlers: DropHandlers): Promise<void> {
     await getCurrentWebview().onDragDropEvent((event) => {
       if (event.payload.type === "enter") {

@@ -17,6 +17,7 @@
 //   probe      canvas state dump (diagnostic)
 
 import { writeFileSync, readFileSync, readdirSync, mkdirSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -2819,6 +2820,70 @@ if (phase === "labeltest") {
   await screenshot("54-labels-committed.png");
 
   console.log("LABELTEST DONE");
+  process.exit(0);
+}
+
+if (phase === "launchtest") {
+  // A file named on the command line opens at boot, and a second launch
+  // hands its file to the running window instead of starting another
+  // editor (the first-party single-instance plugin). The runner starts the
+  // app with ME_UI_LAUNCH_FILE and restores the settings afterwards (the
+  // opened files land in the persisted Recent list).
+  const launched = process.env.ME_UI_LAUNCH_FILE ?? "";
+  assert(launched.length > 0, "N0: the runner started the app with a launch file");
+  const secondFile = join(dirname(launched), "launch-b.mmd");
+  const waitFor = async (probe, ms = 15000) => {
+    const until = Date.now() + ms;
+    while (Date.now() < until) {
+      try {
+        if (await probe()) return true;
+      } catch {
+        /* page not ready */
+      }
+      await sleep(250);
+    }
+    return false;
+  };
+
+  // N1: the file named on the command line is the open document. (The pane
+  // shows the engine's canonical serialization - nodes declared, then the
+  // edge - so the oracle is the content, not the file's bytes.)
+  const openedA = await waitFor(async () => {
+    const text = await textOf();
+    return text.startsWith("flowchart TD") && text.includes("From the command line") && text.includes("Opens at boot");
+  });
+  const text1 = JSON.stringify(await textOf());
+  assert(openedA === true, "N1: the file named on the command line is open", text1);
+  const state1 = await evalJs("(() => ({ nodes: window.__meSync.doc.model.nodes.length, title: document.title }))()");
+  assert(state1.nodes === 2, "N1: its diagram is rendered on the canvas", JSON.stringify(state1));
+  await screenshot("55-launch-file.png");
+
+  // N2: a second launch never becomes a second editor: it hands its file to
+  // this window and exits.
+  const exe = join(root, "src-tauri", "target", "release", "MermaidEditor.exe");
+  const second = spawn(exe, [secondFile], { stdio: "ignore" });
+  const secondExited = await new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), 15000);
+    second.once("exit", (code) => {
+      clearTimeout(timer);
+      resolve(code === 0);
+    });
+    second.once("error", () => {
+      clearTimeout(timer);
+      resolve(false);
+    });
+  });
+  assert(secondExited === true, "N2: the second launch handed over and exited");
+  const openedB = await waitFor(async () => {
+    const text = await textOf();
+    return text.startsWith("sequenceDiagram") && text.includes("App ->> Shell : Handed over");
+  });
+  assert(openedB === true, "N2: the running window opened the handed-over file", JSON.stringify(await textOf()));
+  const state2 = await evalJs("(() => ({ participants: window.__meSync.doc.model.participants.length }))()");
+  assert(state2.participants === 2, "N2: the handed-over diagram is rendered", JSON.stringify(state2));
+  await screenshot("56-launch-handover.png");
+
+  console.log("LAUNCHTEST DONE");
   process.exit(0);
 }
 

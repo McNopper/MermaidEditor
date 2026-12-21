@@ -93,6 +93,16 @@ around it. Open (Ctrl+O), Save (Ctrl+S), Save As (Ctrl+Shift+S), drag-and-drop,
 recent files, an unsaved-changes guard and dark/light/system skins are
 built in. Export copies Mermaid text or SVG and saves SVG/PNG.
 
+A file named on the command line opens at start
+(`MermaidEditor.exe diagram.mmd`), and the editor is **single-instance**:
+launching it again — or double-clicking a diagram — raises the window that
+is already open and opens the file there, instead of starting a second
+editor. To make Explorer do that for `.mmd` / `.mermaid`, run
+`tools\register-file-association.ps1` once yourself (current user only, no
+administrator rights; `-WhatIf` shows what it writes,
+`tools\unregister-file-association.ps1` undoes it) — the app itself never
+touches the registry. Associations for Linux and macOS are not scripted yet.
+
 ### Keyboard shortcuts
 
 | Keys | Action |
@@ -151,7 +161,10 @@ reports it). It exits non-zero unless every step exits 0. Full output lands
 in `gate-logs/`.
 
 Real-pointer UI tests run against the built executable (CDP-driven; they
-wipe the WebView cache and launch the app themselves):
+wipe the WebView cache and launch the app themselves — under a **separate
+instance identity and settings directory**, so they are safe to run while
+your own editor is open: they can neither hand it a file nor touch its
+settings):
 
 ```bash
 node tools/ui-run.mjs phase1     # boot, palette add/drag, panels, rename, delete
@@ -163,6 +176,7 @@ node tools/ui-run.mjs edittest   # unified undo, multi-select, align/distribute,
 node tools/ui-run.mjs frametest  # sequence frames: select, edit, grow, delete; messages and arrows
 node tools/ui-run.mjs styletest  # flowchart styling: node style, classes, class definitions
 node tools/ui-run.mjs labeltest  # edge labels stay readable when edges are re-routed
+$env:ME_UI_LAUNCH_FILE = "diagram.mmd"; node tools/ui-run.mjs launchtest  # a file named on the command line; a second launch hands over its file
 node tools/ui-run.mjs renderall  # all 45 fixtures render; the editor canvas matches the plain mermaid render
 ```
 

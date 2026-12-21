@@ -5,8 +5,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::fs;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
+use std::sync::Mutex;
 use tauri::{Emitter, Manager};
 
 const SETTINGS_FILE: &str = "editor-settings.json";
@@ -20,6 +22,67 @@ const CREDITS: &str = include_str!("../credits.txt");
 /// Mirrors the page's dirty flag so the shell can decide about close
 /// requests without round-tripping through the webview at close time.
 static DIRTY: AtomicBool = AtomicBool::new(false);
+
+/// A file the shell was asked to open before the page took it: the first
+/// launch's command-line argument, or one handed over by a second launch.
+/// The page takes it (`take_launch_file`) once it is up - and again whenever
+/// its window gains focus, so a hand-over that arrives during boot is never
+/// lost.
+static LAUNCH_FILE: Mutex<Option<String>> = Mutex::new(None);
+
+/// The file to open from a command line: the first argument that names an
+/// existing file - a relative one against `cwd` (the launching process's
+/// working directory, which a second launch hands over). Anything else - a
+/// flag, a file that is not there - is ignored: the shell never fails to
+/// start over its arguments.
+fn launch_file_from<I, S>(args: I, cwd: &std::path::Path) -> Option<PathBuf>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<std::ffi::OsStr>,
+{
+    args.into_iter()
+        .skip(1)
+        .map(|s| PathBuf::from(s.as_ref()))
+        .map(|p| if p.is_absolute() { p } else { cwd.join(p) })
+        .find(|p| p.is_file())
+}
+
+/// Queue a file for the page and tell it. The event reaches a page that is
+/// already up; one that is still booting picks the file up when it next
+/// takes it (at the end of boot, or on window focus).
+fn hand_over(app: &tauri::AppHandle, path: String) {
+    *LAUNCH_FILE.lock().unwrap() = Some(path.clone());
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.emit("me:open-path", path);
+    }
+}
+
+/// The page takes the file waiting for it, if any.
+#[tauri::command]
+fn take_launch_file() -> Option<String> {
+    LAUNCH_FILE.lock().unwrap().take()
+}
+
+/// Set by the UI test runner: with a key, this process is a separate
+/// instance - its own single-instance identity and its own settings
+/// directory - so a test run can neither hand a file to the editor the user
+/// has open nor touch its settings.
+const INSTANCE_KEY_ENV: &str = "MERMAID_EDITOR_INSTANCE";
+
+/// The bundle identifier for a keyed instance: the base identifier, a dot,
+/// and the key reduced to the characters a bundle identifier allows
+/// (`[A-Za-z0-9-]`). None for no key, an empty key or a key with nothing
+/// usable left - those mean "the ordinary instance".
+fn instance_identifier(base: &str, key: Option<&str>) -> Option<String> {
+    let key: String = key?
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .collect();
+    if key.is_empty() {
+        return None;
+    }
+    Some(format!("{base}.{key}"))
+}
 
 /// The About dialog's content: app line, author, bundled engine versions
 /// and every third-party component with its license expression.
@@ -141,7 +204,36 @@ fn set_window_title(app: tauri::AppHandle, title: String) {
 }
 
 fn main() {
+    // The file named on the command line waits for the page.
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    if let Some(path) = launch_file_from(std::env::args_os(), &cwd) {
+        *LAUNCH_FILE.lock().unwrap() = Some(path.display().to_string());
+    }
+    // A keyed instance gets its own identity before anything reads it (the
+    // single-instance plugin and the settings directory derive from the
+    // bundle identifier).
+    let mut context = tauri::generate_context!();
+    let keyed = instance_identifier(
+        &context.config().identifier,
+        std::env::var(INSTANCE_KEY_ENV).ok().as_deref(),
+    );
+    if let Some(identifier) = keyed {
+        context.config_mut().identifier = identifier;
+    }
     tauri::Builder::default()
+        // Must be the first plugin: a second launch never gets past it. It
+        // raises the running window and hands over its file argument (the
+        // instance key is the app's bundle identifier).
+        .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+            if let Some(path) = launch_file_from(argv, std::path::Path::new(&cwd)) {
+                hand_over(app, path.display().to_string());
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .on_window_event(|window, event| {
@@ -166,8 +258,75 @@ fn main() {
             set_window_title,
             set_dirty,
             request_close,
-            read_credits
+            read_credits,
+            take_launch_file
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running MermaidEditor");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{instance_identifier, launch_file_from};
+    use std::fs;
+    use std::path::Path;
+
+    #[test]
+    fn launch_file_is_the_first_argument_naming_an_existing_file() {
+        let dir =
+            std::env::temp_dir().join(format!("mermaid-editor-launch-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("diagram.mmd");
+        fs::write(&file, "flowchart TD\n").unwrap();
+        let args = [
+            "MermaidEditor.exe".to_string(),
+            "--flag".to_string(),
+            file.display().to_string(),
+            "not-there.mmd".to_string(),
+        ];
+        assert_eq!(launch_file_from(args, Path::new(".")), Some(file));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_relative_argument_names_a_file_in_the_launching_directory() {
+        let dir =
+            std::env::temp_dir().join(format!("mermaid-editor-launch-rel-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("diagram.mmd"), "flowchart TD\n").unwrap();
+        let args = ["MermaidEditor.exe".to_string(), "diagram.mmd".to_string()];
+        assert_eq!(launch_file_from(args, &dir), Some(dir.join("diagram.mmd")));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn no_argument_naming_a_file_means_no_launch_file() {
+        let args = [
+            "MermaidEditor.exe".to_string(),
+            "--flag".to_string(),
+            "not-there.mmd".to_string(),
+        ];
+        assert_eq!(launch_file_from(args, Path::new(".")), None);
+        assert_eq!(
+            launch_file_from(["MermaidEditor.exe".to_string()], Path::new(".")),
+            None
+        );
+    }
+
+    #[test]
+    fn a_keyed_instance_gets_its_own_identifier_and_nothing_else_does() {
+        let base = "com.mermaideditor.app";
+        assert_eq!(instance_identifier(base, None), None);
+        assert_eq!(instance_identifier(base, Some("")), None);
+        assert_eq!(instance_identifier(base, Some("  ")), None);
+        assert_eq!(
+            instance_identifier(base, Some("uitest")),
+            Some("com.mermaideditor.app.uitest".to_string())
+        );
+        // only the characters a bundle identifier allows survive the key
+        assert_eq!(
+            instance_identifier(base, Some("ui test/../x")),
+            Some("com.mermaideditor.app.uitestx".to_string())
+        );
+    }
 }

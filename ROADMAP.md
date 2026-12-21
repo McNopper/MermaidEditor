@@ -205,8 +205,20 @@ below is in the shipped build; unchecked lines are open.
       lucide for toolbar/palette glyphs, svg-pan-zoom and interact.js
       against the in-house pan/zoom and pointer drag (offline bundle size
       and the WebView2 pointer-event requirements decide)
-- [ ] Single-instance launch and OS file associations (owner-run registration
-      scripts, never by the running app)
+- [x] Single-instance launch (v0.1.7): the first-party
+      `tauri-plugin-single-instance`. A file named on the command line
+      opens at boot (a relative one against the launching directory); a
+      second launch raises the running window and hands over its file
+      instead of starting another editor (`launchtest`, real second
+      process). File associations stay owner-run and outside the app:
+      Windows scripts `tools\register-file-association.ps1` /
+      `unregister-file-association.ps1` (current user only, validated with
+      `-WhatIf`; the app never writes the registry). The UI battery runs
+      under its own instance identity (`MERMAID_EDITOR_INSTANCE`: separate
+      single-instance key and settings directory) and its runner no longer
+      kills by name
+- [ ] File associations for Linux and macOS (owner-run scripts; macOS
+      needs an app bundle, which the portable build is not)
 - [x] Packaging gate (v0.1.7): the executable's version resource is part
       of the gate (it had stayed at the first release's 0.1.0) - step 11
       checks one version across all five manifests and the built exe;
