@@ -5,10 +5,10 @@ All notable changes to MermaidEditor, newest first. Versions follow
 one-file build per platform, built by the verification gate (Tauri bundling
 is off by design - there is no installer).
 
-## [Unreleased]
+## [0.1.12] - 2026-12-21
 
-Multi-document tabs: several diagrams open side by side, each with its
-own state.
+Multi-document tabs and a CodeMirror 6 text pane with mermaid's own
+language service - the two open ROADMAP items.
 
 ### Added
 
