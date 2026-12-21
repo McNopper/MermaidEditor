@@ -5,7 +5,11 @@ All notable changes to MermaidEditor, newest first. Versions follow
 one-file build per platform, built by the verification gate (Tauri bundling
 is off by design - there is no installer).
 
-## [Unreleased]
+## [0.1.9] - 2026-12-21
+
+Class and state diagrams are styled from the panel like flowcharts, and
+the editor can be made the handler for `.mmd` / `.mermaid` files on Linux
+and macOS too (owner-run scripts, as on Windows).
 
 ### Added
 
