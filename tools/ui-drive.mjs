@@ -2747,6 +2747,22 @@ if (phase === "styletest") {
   assert((await clickVisible("#cd-close")) !== null, "S8: Close is clickable");
   assert(await evalJs("document.getElementById('me-props').hidden"), "S8: Close hides the class list");
 
+  // S9: a link's own style (`linkStyle`), written with the link's number in
+  // mermaid's order and drawn on that link.
+  assert(await clickEdgeByAst("e:A>B"), "S9: the link A -> B is selected");
+  assert((await evalJs("!!document.getElementById('p-edgestyle')")), "S9: the panel offers a link style");
+  await setField("#p-edgestyle", "stroke:#ff00ff,stroke-width:4px");
+  text = await textOf();
+  assert(/\nlinkStyle 0 stroke:#ff00ff,stroke-width:4px/.test(text), "S9: the linkStyle statement is written with the link's number", text);
+  const linkStroke = () =>
+    evalJs("(document.querySelector('#me-canvas svg g.edge[data-ast=\"e:A>B\"] > path')?.getAttribute('stroke') ?? null)");
+  assert((await linkStroke()) === "#ff00ff", "S9: the link is drawn with it", String(await linkStroke()));
+  assert(await evalJs("document.getElementById('me-canvas-error').hidden"), "S9: still renders");
+  await screenshot("57-link-style.png");
+  await setField("#p-edgestyle", "");
+  assert(!(await textOf()).includes("linkStyle"), "S9: an emptied style removes the statement");
+  assert((await linkStroke()) !== "#ff00ff", "S9: and the link is drawn plainly again");
+
   console.log("STYLETEST DONE");
   process.exit(0);
 }

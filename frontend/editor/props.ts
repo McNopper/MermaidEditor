@@ -265,6 +265,8 @@ export class PropsPanel {
             edge.head,
           ) +
           this.select("p-line", "Line", FC_LINES, edge.line) +
+          `<span class="pf wide"><label for="p-edgestyle">Style</label>` +
+          `<input id="p-edgestyle" class="mono" value="${escapeAttr(edge.styleText ?? "")}" placeholder="stroke:#f66,stroke-width:2px" spellcheck="false" /></span>` +
           deleteBtn
         );
       }
@@ -474,6 +476,11 @@ export class PropsPanel {
     const styleEl = document.getElementById("p-style") as HTMLInputElement | null;
     styleEl?.addEventListener("change", () => {
       this.handlers.onOp({ op: "setNodeStyle", id: sel.key, styleText: styleEl.value });
+    });
+    // A link's own `linkStyle` statement, written with the link's number.
+    const linkStyleEl = document.getElementById("p-edgestyle") as HTMLInputElement | null;
+    linkStyleEl?.addEventListener("change", () => {
+      this.handlers.onOp({ op: "setLinkStyle", key: sel.key, styleText: linkStyleEl.value });
     });
     if (m.kind === "flowchart" && sel.kind === "node") {
       this.el.querySelectorAll<HTMLButtonElement>(".cls-toggle").forEach((btn) => {

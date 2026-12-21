@@ -229,8 +229,18 @@ function applyFlowchart(
         headStartSym: op.headStart ? op.headStartSym ?? "o" : null,
         line: op.line ?? "solid",
         invisible: op.invisible ?? false,
+        styleText: null,
         srcLine: 0,
       });
+      return;
+    }
+    case "setLinkStyle": {
+      const edge = m.edges.find((x) => x.id === op.key);
+      if (edge) {
+        const text = op.styleText?.trim() ?? "";
+        // a `linkStyle <n>` with nothing after the number is invalid mermaid
+        edge.styleText = text.length > 0 ? text : null;
+      }
       return;
     }
     case "setEdgeStyle": {

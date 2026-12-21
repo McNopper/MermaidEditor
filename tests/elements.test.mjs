@@ -85,7 +85,11 @@ test("flowchart fixture uses every shape, link style, arrowhead and styling elem
     m.edges.some((e) => e.from === "rect" && e.to === "openlink" && e.head === "open" && !e.invisible),
     "the open link on the `:::` line is modelled",
   );
-  assert.ok(m.extras.some((l) => l.trim().startsWith("linkStyle")), "linkStyle kept verbatim");
+  assert.ok(m.extras.some((l) => l.trim().startsWith("linkStyle")) === false, "no linkStyle line is left verbatim");
+  // `linkStyle` is structured: the fixture's `linkStyle 0 ...` is the first
+  // edge's own style (its number counts mermaid's links = the edge order)
+  assert.equal(m.edges[0]?.styleText, "stroke:#f66,stroke-width:2px", "linkStyle structured on its edge");
+  assert.equal(m.edges.filter((e) => e.styleText).length, 1, "exactly the styled edge carries a style");
   assert.ok(m.groups.some((g) => m.edges.some((e) => e.from === g.id || e.to === g.id)), "edge to a subgraph used");
   assert.equal(m.nodes.some((n) => m.groups.some((g) => g.id === n.id)), false, "a subgraph id never becomes a node");
 });

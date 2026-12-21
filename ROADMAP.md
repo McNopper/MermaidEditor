@@ -217,10 +217,10 @@ below is in the shipped build; unchecked lines are open.
       the field; proven through stock mermaid and `styletest`. Open: the
       same for class/state diagrams (their `classDef`/`style` are verbatim
       lines today) and for edges (`linkStyle`, `style` on an edge id)
-- [ ] Styling panel for class and state diagrams and for edges. For
-      edges the groundwork is done: `linkStyle <n>` counts links in
-      mermaid's numbering, and the link-form gate keeps the engine's edge
-      order equal to it, so `linkStyle` can be structured per edge
+- [ ] Styling panel for class and state diagrams. Edges are done (v0.1.8):
+      a link's own `linkStyle` from the properties panel, structured per
+      edge and written with the edge's number in mermaid's link order - the
+      numbering the link-form gate keeps true
 - [ ] Multi-document tabs
 
 ## v0.4 — polish

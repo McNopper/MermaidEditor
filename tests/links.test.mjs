@@ -18,6 +18,18 @@ import { compare, renderNormalized } from "./render.mjs";
 
 mermaid.initialize({ startOnLoad: false, securityLevel: "strict", flowchart: { useMaxWidth: false } });
 
+/** Parse, serialize, re-parse, re-serialize: both serializations must be
+ *  equal (the stability every engine test relies on). Returns the doc. */
+function stable(text) {
+  const p1 = parseDiagram(text);
+  assert.equal(p1.ok, true, `parse failed: ${p1.ok ? "" : p1.error.message}`);
+  const t1 = serializeDiagram(p1.doc);
+  const p2 = parseDiagram(t1);
+  assert.equal(p2.ok, true);
+  assert.equal(serializeDiagram(p2.doc), t1, "round trip is stable");
+  return p1.doc;
+}
+
 const EDGE_RE = /<g class="edge flowchart-link[^"]*"[^>]*data-ast="e:([^"]+)"[^>]*>/g;
 /** The drawn links' `from>to` in DOM order (= mermaid's link numbering). */
 const drawnAsts = (svg) =>
@@ -253,7 +265,90 @@ for (const [body, edges] of SUBGRAPHS) {
   });
 }
 
+test("linkStyle reaches the drawn link it names - before and after the round trip (through real mermaid)", async () => {
+  // Three links; styles on the second, through a list on two, and a default.
+  const original =
+    "flowchart TD\n    A --> B\n    B --> C\n    A --> C\n" +
+    "    linkStyle 1 stroke:#f66,stroke-width:4px\n    linkStyle 0,2 color:blue\n    linkStyle default stroke:#333\n";
+  const doc = parseDiagram(original).doc;
+  const out = serializeDiagram(doc);
+  const colorOf = (svg) =>
+    [...svg.matchAll(/<g class="edge flowchart-link[^"]*"[^>]*data-ast="e:([^"]+)"[^>]*>[\s\S]*?<\/g>/g)].map((g) =>
+      (/stroke="([^"]+)"/.exec(g[0])?.[1] ?? /stroke:([^;"]+)/.exec(g[0])?.[1] ?? "?").toLowerCase(),
+    );
+  const a = await mermaid.render("ls_rt_original", original);
+  const b = await mermaid.render("ls_rt_roundtrip", out);
+  assert.deepEqual(colorOf(b.svg), colorOf(a.svg), "the same links carry the same colours");
+  // setting a link's style from the panel lands on that link
+  const second = doc.model.edges[1].id;
+  const styled = applyOp(doc, { op: "setLinkStyle", key: second, styleText: "stroke:#0a0b0c" });
+  const c = await mermaid.render("ls_rt_op", serializeDiagram(styled));
+  const colours = colorOf(c.svg);
+  assert.ok(colours[1] === "#0a0b0c", `the second link is restyled: ${JSON.stringify(colours)}`);
+  // the round trip still draws like the original document
+  const parity = compare(
+    (await renderNormalized("ls_rt_p1", original)).svg,
+    (await renderNormalized("ls_rt_p2", original)).svg,
+    (await renderNormalized("ls_rt_p3", out)).svg,
+  );
+  assert.equal(parity, "identical");
+});
+
 // ------------------------------------------------------------ regression
+
+test("linkStyle is structured per edge, in mermaid's numbering", () => {
+  const base = "flowchart TD\n    A --> B\n    B --> C\n    A --> C\n";
+  // one number, a list, default; the last statement for a link wins
+  const doc = stable(
+    base + "    linkStyle 1 stroke:#f66,stroke-width:2px\n    linkStyle 0,2 color:blue\n    linkStyle default stroke:#333\n    linkStyle 2 color:red\n",
+  );
+  const m = doc.model;
+  assert.equal(m.defaultLinkStyle, "stroke:#333");
+  assert.deepEqual(
+    m.edges.map((e) => e.styleText),
+    ["color:blue", "stroke:#f66,stroke-width:2px", "color:red"],
+  );
+  assert.equal(m.extras.length, 0, "nothing verbatim");
+  const text = serializeDiagram(doc);
+  assert.ok(text.includes("\nlinkStyle default stroke:#333\nlinkStyle 0 color:blue\nlinkStyle 1 stroke:#f66,stroke-width:2px\nlinkStyle 2 color:red"), text);
+  // the number follows the edge: deleting the first edge renumbers the rest
+  const first = m.edges[0].id;
+  const after = applyOp(doc, { op: "delete", key: first }).model;
+  assert.deepEqual(
+    after.edges.map((e) => e.styleText),
+    ["stroke:#f66,stroke-width:2px", "color:red"],
+  );
+  const renumbered = serializeDiagram(parseDiagram(serializeDiagram(applyOp(doc, { op: "delete", key: first }))).doc);
+  assert.ok(renumbered.includes("\nlinkStyle 0 stroke:#f66,stroke-width:2px\nlinkStyle 1 color:red"), renumbered);
+  // the op sets and clears a link's own style
+  let d = applyOp(doc, { op: "setLinkStyle", key: m.edges[1].id, styleText: "stroke:#0f0" });
+  assert.equal(d.model.edges[1].styleText, "stroke:#0f0");
+  d = applyOp(d, { op: "setLinkStyle", key: m.edges[1].id, styleText: "   " });
+  assert.equal(d.model.edges[1].styleText, null, "an emptied style removes the statement");
+  assert.equal(serializeDiagram(d).includes("linkStyle 1"), false, "and its statement with it");
+  // a number beyond the last link styles nothing (mermaid ignores it too)
+  const beyond = stable(base + "    linkStyle 9 stroke:#f66\n").model;
+  assert.deepEqual(beyond.edges.map((e) => e.styleText), [null, null, null]);
+});
+
+test("linkStyle stays verbatim when a verbatim line might be a link mermaid counts", () => {
+  // the labelled link with a start head is not modelled: mermaid counts it
+  // as link 0, so `linkStyle 1` would otherwise land on the wrong edge
+  const text = "flowchart TD\n    A o-- Yes --> B\n    B --> C\n    linkStyle 1 stroke:#f66\n";
+  const p1 = parseDiagram(text);
+  assert.equal(p1.ok, true);
+  assert.equal(p1.doc.model.edges.length, 1, "only the plain link is modelled");
+  assert.ok(
+    p1.doc.model.extras.some((l) => l.trim() === "linkStyle 1 stroke:#f66"),
+    "the statement stays as written",
+  );
+  assert.equal(p1.doc.model.edges[0].styleText, null, "and is not resolved onto an edge");
+  const t1 = serializeDiagram(p1.doc);
+  assert.equal(serializeDiagram(parseDiagram(t1).doc), t1, "stable");
+  // a comment mentioning dashes is no link: the statement is resolved
+  const commented = parseDiagram("flowchart TD\n    %% A ---> B is not written here\n    A --> B\n    linkStyle 0 stroke:#f66\n").doc;
+  assert.equal(commented.model.edges[0].styleText, "stroke:#f66");
+});
 
 test("regression: the documents that used to be corrupted", () => {
   // `A --- B` came back as the invalid `A -- B`

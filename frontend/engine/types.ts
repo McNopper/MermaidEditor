@@ -103,6 +103,10 @@ export interface FcEdge {
   /** Ranks the link spans (`----->` is longer than `-->`); 1 when absent. */
   minLen?: number;
   invisible: boolean;
+  /** The link's own `linkStyle <n> <styles>` statement (null: none). It is
+   *  written with the edge's number in mermaid's link order, so it follows
+   *  the edge through deletes and reorders. */
+  styleText: string | null;
   srcLine: number;
 }
 
@@ -127,7 +131,11 @@ export interface FlowchartModel {
   edges: FcEdge[];
   groups: FcGroup[];
   classDefs: FcDef[];
-  /** Verbatim lines we do not structure (click, linkStyle, ...). */
+  /** `linkStyle default <styles>` (null: none). */
+  defaultLinkStyle: string | null;
+  /** Verbatim lines we do not structure (click, ...). `linkStyle` lines
+   *  land here only when the document has a verbatim line that might be a
+   *  link - then their numbers cannot be trusted. */
   extras: string[];
 }
 
@@ -457,6 +465,8 @@ export type MeOp =
       invisible?: boolean;
     }
   | { op: "setEdgeStyle"; key: string; head?: FcHead; line?: FcLine }
+  /** A flowchart edge's own `linkStyle` statement (null/empty: remove it). */
+  | { op: "setLinkStyle"; key: string; styleText: string | null }
   | { op: "setShape"; key: string; shape: FcShape }
   | { op: "setArrow"; key: string; arrow: SeqArrow }
   /** Sequence message activation shortcut (null: none). */

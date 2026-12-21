@@ -5,6 +5,25 @@ All notable changes to MermaidEditor, newest first. Versions follow
 one-file build per platform, built by the verification gate (Tauri bundling
 is off by design - there is no installer).
 
+## [Unreleased]
+
+### Added
+
+- **Link styles from the properties panel**: a flowchart edge's properties
+  gained **Style**, its own `linkStyle` statement (`stroke:#f66,
+  stroke-width:2px`), drawn on that link in the canvas and the output.
+  `linkStyle` is structured per edge now: the parser resolves
+  `linkStyle <n>` and `linkStyle <n>,<m>` onto the edges and
+  `linkStyle default` onto the diagram, and the serializer writes each
+  statement with its edge's number - so a style follows its link through
+  deletes and reorders instead of silently moving to another one. The
+  numbers count mermaid's links, which is the engine's edge order (the
+  link-form gate proves it for every form); when a document still has a
+  verbatim line that might be a link mermaid counts, the statements are
+  left as written rather than resolved onto the wrong edges. Proven
+  through stock mermaid (the link named is the link recoloured, before
+  and after the round trip and after an edit) and in `styletest`.
+
 ## [0.1.7] - 2026-12-21
 
 Releases build themselves, the executable finally knows its own version,

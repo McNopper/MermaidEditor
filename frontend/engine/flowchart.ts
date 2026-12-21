@@ -219,6 +219,13 @@ const LINK_TOKENS: string[] = [
 const LINK_RE = new RegExp(LINK_TOKENS.map((t) => escapeRe(t)).join("|"), "g");
 
 /**
+ * A verbatim line that mermaid might count as a link (it contains a run of
+ * dashes or equals, a dotted-link start or the invisible link). Loose on
+ * purpose: a false alarm only keeps `linkStyle` statements as written.
+ */
+const MIGHT_BE_A_LINK_RE = /(-{2,}|={2,}|-\.|~{3})/;
+
+/**
  * Longer links (`----->`, `=====`, `-...->`) add ranks between the nodes.
  * Each extra dash/equals/dot is one more rank; the canonical token carries
  * the style, the count rides on the edge as `minLen`. A link is "long" one
@@ -427,6 +434,11 @@ export function parseFlowchart(
   const groups: FcGroup[] = [];
   const classDefs: FcDef[] = [];
   const extras: string[] = [];
+  let defaultLinkStyle: string | null = null;
+  // `linkStyle <numbers | default> <styles>`: resolved onto the edges once
+  // the document is parsed - its numbers count mermaid's links, which is
+  // the engine's edge order as long as every link is modelled.
+  const linkStyles: { raw: string; indexes: number[] | "default"; style: string }[] = [];
   let direction = "TD";
   let edgeCounter = 0;
   let sgCounter = 0;
@@ -456,6 +468,7 @@ export function parseFlowchart(
       headStartSym: props.headStart ? props.headStartSym : null,
       line: props.line,
       invisible: props.invisible,
+      styleText: null,
       minLen,
       srcLine: n,
     });
@@ -581,6 +594,20 @@ export function parseFlowchart(
       continue;
     }
 
+    const linkStyleMatch = /^linkStyle\s+(default|[\d\s,]+?)\s+(.+)$/.exec(t);
+    if (linkStyleMatch) {
+      const target = (linkStyleMatch[1] ?? "").trim();
+      linkStyles.push({
+        raw,
+        indexes:
+          target === "default"
+            ? "default"
+            : target.split(",").map((s) => parseInt(s.trim(), 10)).filter((x) => Number.isFinite(x)),
+        style: (linkStyleMatch[2] ?? "").trim(),
+      });
+      continue;
+    }
+
     // Inline-label edge forms: `B -- Yes --> C[Do it]`, `A-. text .->B`,
     // `A== text ==>B`, and the same with an open link (`B -- Yes --- C`,
     // `A-. text .- B`, `A== text === B`). They run on the length-shortened
@@ -692,6 +719,23 @@ export function parseFlowchart(
     extras.push(raw);
   }
 
+  // `linkStyle 3 ...` styles the fourth link in mermaid's numbering, which
+  // is the engine's edge order (tests/links.test.mjs) as long as every
+  // link of the document is modelled. A verbatim line that might be a
+  // link would shift that count, so then the statements stay as written
+  // (comments are ignored by mermaid and cannot shift anything).
+  if (extras.some((l) => !l.trimStart().startsWith("%%") && MIGHT_BE_A_LINK_RE.test(l))) {
+    for (const ls of linkStyles) extras.push(ls.raw);
+  } else {
+    for (const ls of linkStyles) {
+      if (ls.indexes === "default") defaultLinkStyle = ls.style;
+      else for (const i of ls.indexes) {
+        const edge = edges[i];
+        if (edge) edge.styleText = ls.style;
+      }
+    }
+  }
+
   return {
     direction,
     model: {
@@ -701,6 +745,7 @@ export function parseFlowchart(
       edges,
       groups,
       classDefs,
+      defaultLinkStyle,
       extras,
     },
   };
@@ -948,6 +993,12 @@ export function serializeFlowchart(m: FlowchartModel): string[] {
   for (const node of [...m.nodes].sort((a, b) => a.id.localeCompare(b.id))) {
     if (node.styleText) out.push(`style ${node.id} ${node.styleText}`);
   }
+  // Link styles last: each statement names its link by mermaid's number,
+  // which is the edge's position above.
+  if (m.defaultLinkStyle) out.push(`linkStyle default ${m.defaultLinkStyle}`);
+  m.edges.forEach((edge, i) => {
+    if (edge.styleText) out.push(`linkStyle ${i} ${edge.styleText}`);
+  });
   for (const extra of m.extras) out.push(extra);
   return out;
 }
