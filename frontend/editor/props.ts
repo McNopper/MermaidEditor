@@ -2,11 +2,21 @@
 // becomes one op through the sync controller, so the mermaid text and the
 // canvas regenerate together.
 
-import type { ErAttr, ErCard, MeDoc, MeOp } from "../engine/types";
+import type { ErAttr, ErCard, MeDoc, MeOp, QuadStyles, QuadrantModel } from "../engine/types";
 import type { FcHead, FcNode, FcShape, FlowchartModel, SeqArrow } from "../engine/types";
 import type { Selection } from "./canvas";
 import { FC_SHAPE_INFO, NAMED_SHAPES, namedShape } from "../engine/shapes";
-import { allItems, SEQ_ARROWS, classDefNameFor, headAllowedForLine } from "../engine";
+import {
+  allItems,
+  SEQ_ARROWS,
+  classDefNameFor,
+  headAllowedForLine,
+  quadAxisEnd,
+  quadAxisStart,
+  quadPointByKey,
+  quadQuadrant,
+  quadTitle,
+} from "../engine";
 
 export interface PropsHandlers {
   onOp: (op: MeOp) => void;
@@ -75,8 +85,9 @@ function findMmNode(root: MmLike, key: string): MmLike | null {
 export class PropsPanel {
   private el: HTMLElement;
   private handlers: PropsHandlers;
-  /** True while the diagram's class definitions are shown (they belong to
-   *  the diagram, not to a selection); the next selection ends it. */
+  /** True while the diagram's own form is shown (a flowchart's class
+   *  definitions, a quadrant chart's labels and axes - they belong to the
+   *  diagram, not to a selection); the next selection ends it. */
   private stylesMode = false;
 
   constructor(handlers: PropsHandlers) {
@@ -86,7 +97,7 @@ export class PropsPanel {
 
   show(doc: MeDoc, sel: Selection | null): void {
     if (!sel) {
-      if (this.stylesMode && doc.model.kind === "flowchart") {
+      if (this.stylesMode && (doc.model.kind === "flowchart" || doc.model.kind === "quadrant")) {
         this.showStyles(doc);
         return;
       }
@@ -105,23 +116,32 @@ export class PropsPanel {
     this.wire(doc, sel);
   }
 
-  /** The diagram's class definitions (`classDef`): list, rename, restyle,
-   *  add, delete. Shown through the Diagram menu; stays up across
-   *  re-renders until something is selected or it is closed. */
+  /** The diagram's own form, shown through the Diagram menu: a flowchart's
+   *  class definitions (list, rename, restyle, add, delete) or a quadrant
+   *  chart's labels and axes. Stays up across re-renders until something
+   *  is selected or it is closed. */
   showStyles(doc: MeDoc): void {
-    if (doc.model.kind !== "flowchart") {
-      this.stylesMode = false;
-      this.el.hidden = true;
+    const m = doc.model;
+    if (m.kind === "flowchart") {
+      this.stylesMode = true;
+      this.el.hidden = false;
+      this.el.innerHTML = this.buildStyles(m);
+      this.wireStyles(m);
       return;
     }
-    this.stylesMode = true;
-    this.el.hidden = false;
-    this.el.innerHTML = this.buildStyles(doc.model);
-    this.wireStyles(doc.model);
+    if (m.kind === "quadrant") {
+      this.stylesMode = true;
+      this.el.hidden = false;
+      this.el.innerHTML = this.buildChart(m);
+      this.wireChart(m);
+      return;
+    }
+    this.stylesMode = false;
+    this.el.hidden = true;
   }
 
-  private field(id: string, label: string, value: string): string {
-    return `<span class="pf"><label for="${id}">${label}</label><input id="${id}" value="${escapeAttr(value)}" /></span>`;
+  private field(id: string, label: string, value: string, placeholder = ""): string {
+    return `<span class="pf"><label for="${id}">${label}</label><input id="${id}" value="${escapeAttr(value)}"${placeholder ? ` placeholder="${escapeAttr(placeholder)}"` : ""} /></span>`;
   }
 
   /** A select; an option's third element disables it (with the fourth as
@@ -432,7 +452,109 @@ export class PropsPanel {
       }
       return null;
     }
+
+    if (m.kind === "quadrant") return this.buildQuadrant(m, sel, deleteBtn);
     return null;
+  }
+
+  /**
+   * A quadrant chart selection: a point (its label, its chart coordinates
+   * and its styles), or one of the chart's labels - the title, a quadrant
+   * label, an axis (both of its labels; Delete removes the axis).
+   */
+  private buildQuadrant(m: QuadrantModel, sel: Selection, deleteBtn: string): string | null {
+    const heading = (title: string): string => `<h3>${escapeHtml(title)}</h3>`;
+    const point = quadPointByKey(m, sel.key);
+    if (point) {
+      const num = (v: number | null): string => (v === null ? "" : String(v));
+      return (
+        heading("Point") +
+        this.field("p-label", "Label", point.label.text) +
+        `<span class="pf"><label>Position</label><span class="xy">` +
+          `<input id="p-px" type="number" step="0.01" min="0" max="1" value="${point.x}" aria-label="x (0 to 1, rightwards)" />` +
+          `<input id="p-py" type="number" step="0.01" min="0" max="1" value="${point.y}" aria-label="y (0 to 1, upwards)" />` +
+          `</span></span>` +
+        this.field("p-pcolor", "Color", point.styles.color ?? "", "#ff0000") +
+        this.field("p-pradius", "Radius", num(point.styles.radius), "5") +
+        this.field("p-pstroke", "Stroke color", point.styles.strokeColor ?? "", "#000000") +
+        this.field("p-pwidth", "Stroke width (px)", num(point.styles.strokeWidth), "2") +
+        deleteBtn
+      );
+    }
+    if (sel.key === "title") {
+      return heading("Title") + this.field("p-label", "Title", quadTitle(m)?.text ?? "") + deleteBtn;
+    }
+    const quadrant = /^q([1-4])$/.exec(sel.key);
+    if (quadrant) {
+      const label = quadQuadrant(m, Number(quadrant[1]) as 1 | 2 | 3 | 4)?.label.text ?? "";
+      return heading(`Quadrant ${quadrant[1]}`) + this.field("p-label", "Label", label) + deleteBtn;
+    }
+    const axisKey = /^(x|y)(\/end)?$/.exec(sel.key);
+    if (!axisKey) return null;
+    const axis = axisKey[1] === "x" ? "x" : "y";
+    return (
+      heading(axis === "x" ? "X axis" : "Y axis") +
+      this.field("p-axis-start", "Start label", quadAxisStart(m, axis)?.start.text ?? "") +
+      this.field("p-axis-end", "End label", quadAxisEnd(m, axis)?.end?.text ?? "") +
+      `<button id="p-delete-axis" class="danger">Delete axis</button>`
+    );
+  }
+
+  /**
+   * A quadrant chart's own text: its title, both axes and the four quadrant
+   * labels (mermaid places quadrant 1 top right, 2 top left, 3 bottom
+   * left, 4 bottom right). An empty field adds what is missing.
+   */
+  private buildChart(m: QuadrantModel): string {
+    const axisStart = (axis: "x" | "y"): string => quadAxisStart(m, axis)?.start.text ?? "";
+    const axisEnd = (axis: "x" | "y"): string => quadAxisEnd(m, axis)?.end?.text ?? "";
+    // `x-axis --> High` is not mermaid: an end label needs its start first
+    const endField = (axis: "x" | "y", label: string): string => {
+      const hasStart = quadAxisStart(m, axis) !== null;
+      return `<span class="pf"><label for="qc-${axis}-end">${label}</label>` +
+        `<input id="qc-${axis}-end" value="${escapeAttr(axisEnd(axis))}"${hasStart ? "" : ' disabled title="Needs a start label first"'} /></span>`;
+    };
+    const quadrant = (n: 1 | 2 | 3 | 4): string => quadQuadrant(m, n)?.label.text ?? "";
+    return (
+      `<h3>Chart</h3>` +
+      `<span class="pf wide"><label for="qc-title">Title</label><input id="qc-title" value="${escapeAttr(quadTitle(m)?.text ?? "")}" /></span>` +
+      this.field("qc-x", "X axis: start", axisStart("x")) +
+      endField("x", "X axis: end") +
+      this.field("qc-y", "Y axis: start", axisStart("y")) +
+      endField("y", "Y axis: end") +
+      this.field("qc-q1", "Quadrant 1 (top right)", quadrant(1)) +
+      this.field("qc-q2", "Quadrant 2 (top left)", quadrant(2)) +
+      this.field("qc-q3", "Quadrant 3 (bottom left)", quadrant(3)) +
+      this.field("qc-q4", "Quadrant 4 (bottom right)", quadrant(4)) +
+      `<span class="pf wide cd-actions"><button id="qc-close">Close</button></span>`
+    );
+  }
+
+  private wireChart(m: QuadrantModel): void {
+    const op = this.handlers.onOp;
+    // A typed text renames (or adds) the statement; an emptied field removes
+    // the one that is there - as Delete does for the same label on the canvas.
+    const edit = (id: string, key: string, exists: () => boolean): void => {
+      const input = document.getElementById(id) as HTMLInputElement | null;
+      input?.addEventListener("change", () => {
+        const text = (input.value ?? "").trim();
+        if (text.length > 0) op({ op: "rename", key, label: text });
+        else if (exists()) op({ op: "delete", key });
+      });
+    };
+    edit("qc-title", "title", () => quadTitle(m) !== null);
+    edit("qc-x", "x", () => quadAxisStart(m, "x") !== null);
+    edit("qc-x-end", "x/end", () => quadAxisEnd(m, "x") !== null);
+    edit("qc-y", "y", () => quadAxisStart(m, "y") !== null);
+    edit("qc-y-end", "y/end", () => quadAxisEnd(m, "y") !== null);
+    for (const n of [1, 2, 3, 4] as const) {
+      edit(`qc-q${n}`, `q${n}`, () => quadQuadrant(m, n) !== null);
+    }
+    document.getElementById("qc-close")?.addEventListener("click", () => {
+      this.stylesMode = false;
+      this.el.hidden = true;
+      this.el.innerHTML = "";
+    });
   }
 
   private wire(doc: MeDoc, sel: Selection): void {
@@ -604,6 +726,62 @@ export class PropsPanel {
         this.handlers.onOp({ op: "setSliceValue", key: sel.key, value: v });
       }
     });
+
+    // A quadrant chart point: its position (chart coordinates, 0…1) and
+    // its styles. The engine drops a value mermaid would reject, and the
+    // panel - rebuilt from the model - then shows the field empty.
+    if (m.kind === "quadrant") {
+      const pxEl = document.getElementById("p-px") as HTMLInputElement | null;
+      const pyEl = document.getElementById("p-py") as HTMLInputElement | null;
+      const applyPoint = (): void => {
+        if (!pxEl || !pyEl) return;
+        const x = Number(pxEl.value);
+        const y = Number(pyEl.value);
+        if (Number.isFinite(x) && Number.isFinite(y)) {
+          this.handlers.onOp({ op: "movePoint", key: sel.key, x, y });
+        }
+      };
+      pxEl?.addEventListener("change", applyPoint);
+      pyEl?.addEventListener("change", applyPoint);
+
+      const inputOf = (id: string): HTMLInputElement | null =>
+        document.getElementById(id) as HTMLInputElement | null;
+      const [color, radius, strokeColor, strokeWidth] = [
+        inputOf("p-pcolor"),
+        inputOf("p-pradius"),
+        inputOf("p-pstroke"),
+        inputOf("p-pwidth"),
+      ];
+      const applyPointStyle = (): void => {
+        if (!color || !radius || !strokeColor || !strokeWidth) return;
+        const styles: QuadStyles = {
+          radius: radius.value.trim().length > 0 ? Number(radius.value) : null,
+          color: color.value.trim() || null,
+          strokeColor: strokeColor.value.trim() || null,
+          strokeWidth: strokeWidth.value.trim().length > 0 ? Number(strokeWidth.value) : null,
+        };
+        this.handlers.onOp({ op: "setPointStyle", key: sel.key, styles });
+      };
+      for (const input of [color, radius, strokeColor, strokeWidth]) {
+        input?.addEventListener("change", applyPointStyle);
+      }
+
+      // an axis: its start and end labels, and the axis as a whole
+      const axis = /^(x|y)/.exec(sel.key)?.[1] === "y" ? "y" : "x";
+      const axisStartEl = inputOf("p-axis-start");
+      axisStartEl?.addEventListener("change", () => {
+        const text = (axisStartEl.value ?? "").trim();
+        if (text.length > 0) this.handlers.onOp({ op: "rename", key: axis, label: text });
+      });
+      const axisEndEl = inputOf("p-axis-end");
+      axisEndEl?.addEventListener("change", () => {
+        const text = (axisEndEl.value ?? "").trim();
+        if (text.length > 0) this.handlers.onOp({ op: "rename", key: `${axis}/end`, label: text });
+      });
+      document.getElementById("p-delete-axis")?.addEventListener("click", () => {
+        this.handlers.onOp({ op: "delete", key: axis });
+      });
+    }
 
     deleteBtn?.addEventListener("click", () => {
       this.handlers.onOp({ op: "delete", key: sel.key });

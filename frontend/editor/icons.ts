@@ -14,6 +14,7 @@ import mermaid from "mermaid";
 import {
   Box,
   ChartPie,
+  ChartScatter,
   ChevronDown,
   ChevronRight,
   Frame,
@@ -59,6 +60,7 @@ export const CHIP_ICONS = {
   entity: Sheet,
   mindmap: ChevronRight,
   slice: ChartPie,
+  point: ChartScatter,
 } as const;
 export const CHEVRON = { open: ChevronDown, closed: ChevronRight } as const;
 

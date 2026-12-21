@@ -23,6 +23,24 @@ is off by design - there is no installer).
   left as written rather than resolved onto the wrong edges. Proven
   through stock mermaid (the link named is the link recoloured, before
   and after the round trip and after an edit) and in `styletest`.
+- **Quadrant charts edit visually**: the family moved from live preview to
+  visual editing. Drag a point and the drag writes the chart's own
+  coordinates (`Task A: [0.5, 0.85]`) - three decimals, never outside 0…1,
+  spelled the only way mermaid's lexer accepts - so nothing editor-specific
+  enters the file; add a point from the palette where it is dropped
+  (points that share a name are told apart); edit a point's label, position
+  and styles (`radius`, `color`, `stroke-color`, `stroke-width`; a value
+  mermaid rejects is never written), and the title, both axes and the four
+  quadrant labels in the properties panel, by double-click, or in the new
+  **Diagram ▸ Labels and axes** form. The model is mermaid's statement list
+  in document order - the order is part of the drawing: the first-declared
+  point is on top, the title's id is its statement ordinal; a repeated
+  `title`, `quadrant-N` or axis statement yields to the last one, as in
+  mermaid. `tests/quadrant.test.mjs` proves through stock mermaid that 25
+  documents draw identically after the round trip, markup and warning set
+  included, with nothing left verbatim, and that the drag's coordinate
+  math equals mermaid's own layout; `quadtest` drives it with real pointer
+  input (79 checks).
 
 ## [0.1.7] - 2026-12-21
 

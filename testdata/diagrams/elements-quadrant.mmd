@@ -1,0 +1,26 @@
+quadrantChart
+    %% Every quadrant chart element the editor offers, under its mermaid v13 name
+    %% Statements: title, accTitle, accDescr, x-axis, y-axis, quadrant-1..4,
+    %% classDef, points (with :::class and with styles)
+    title Reach and engagement
+    accTitle: Accessibility title
+    accDescr: Accessibility description
+    accDescr {
+        A description in
+        several lines
+    }
+    %% A repeated statement: the last one is the one that draws
+    x-axis Superseded -->
+    x-axis Low reach --> High reach
+    y-axis Low engagement
+    quadrant-1 Plan
+    quadrant-2 "Promote: quoted"
+    quadrant-3 "`**Re-evaluate**`"
+    quadrant-4 Delegate
+    classDef big radius: 10, color: #ff0000
+    Task A: [0.3, 0.6]
+    "Task B: quoted": [0.8, 0.2]
+    "`**Task C**`": [0.5, 0.5]
+    Task D:::big: [0.2, 0.8]
+    Task E: [0.7, 0.7] radius: 6, color: 00ff00, stroke-color: #00f, stroke-width: 3px
+    Task F: [0.4, 0.4] radius: 4

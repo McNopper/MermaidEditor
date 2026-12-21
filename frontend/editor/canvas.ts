@@ -17,6 +17,15 @@ import {
   type DetourRoute,
 } from "../engine/routing";
 import { allItems } from "../engine/ops";
+import {
+  chartPointOf,
+  clampCoord,
+  quadAxisEnd,
+  quadAxisStart,
+  quadPointByKey,
+  quadQuadrant,
+  quadTitle,
+} from "../engine";
 import { mapEntities } from "./adapters";
 import {
   applyDetour,
@@ -68,6 +77,9 @@ interface NodeGeom {
   bbox: { x: number; y: number; w: number; h: number };
   /** Box in the CONTENT coordinate space (mermaid edge paths' space). */
   contentBox: { x: number; y: number; w: number; h: number };
+  /** The element's own centre in svg-root user space where that is not the
+   *  box centre: a quadrant chart point's dot (its label hangs below it). */
+  anchor: Pt | null;
 }
 
 interface Geom {
@@ -101,8 +113,9 @@ function modelEdgeEnds(doc: MeDoc): Map<string, { from: string | null; to: strin
 }
 
 /** Families whose elements can be dragged. Sequence participants move
- *  horizontally only (their lifelines define the message columns). */
-const DRAG_FAMILIES = new Set(["flowchart", "class", "state", "er", "mindmap", "sequence"]);
+ *  horizontally only (their lifelines define the message columns); a
+ *  quadrant chart point moves to the chart coordinates it is dropped at. */
+const DRAG_FAMILIES = new Set(["flowchart", "class", "state", "er", "mindmap", "sequence", "quadrant"]);
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const HIT_STROKE = 14;
@@ -342,8 +355,10 @@ export class Canvas {
     const nodes = new Map<string, NodeGeom>();
     const edges = new Map<string, EdgeFacts>();
     this.groupMap = mapping.groups;
-    this.frameBoxes = mapping.frameBoxes;
+    this.groupHitBoxes = mapping.groupHitBoxes;
+    this.plotBox = mapping.plotBox;
     this.seqFacts = doc.model.kind === "sequence" ? collectSequenceFacts(doc, svg) : null;
+    const isQuadrant = doc.model.kind === "quadrant";
 
     for (const [key, el] of mapping.nodes) {
       let wrap: SVGGElement | null = null;
@@ -391,6 +406,19 @@ export class Canvas {
       } catch {
         /* keep contentBox */
       }
+      // A quadrant point is moved by its dot: the centre of its circle.
+      let anchor: Pt | null = null;
+      if (isQuadrant) {
+        const dot = el.querySelector("circle");
+        if (dot) {
+          try {
+            const d = rootRect(dot, svg);
+            anchor = { x: d.x + d.w / 2, y: d.y + d.h / 2 };
+          } catch {
+            /* fall back to the box centre */
+          }
+        }
+      }
       nodes.set(key, {
         key,
         el,
@@ -398,6 +426,7 @@ export class Canvas {
         baseDelta,
         bbox: visualBox,
         contentBox,
+        anchor,
       });
     }
 
@@ -672,11 +701,11 @@ export class Canvas {
     for (const key of this.geom_groups()) {
       const el = this.geom_groups_get(key);
       if (!el) continue;
-      // A sequence frame's hit area is its label box; a subgraph's is its
-      // drawn rect (root user units).
-      const frameBox = this.frameBoxes.get(key);
-      if (frameBox) {
-        addHit("group", key, frameBox);
+      // A sequence frame's hit area is its label box; a quadrant chart
+      // label's is its text; a subgraph's is its drawn rect (root user units).
+      const hitBox = this.groupHitBoxes.get(key);
+      if (hitBox) {
+        addHit("group", key, hitBox);
         continue;
       }
       const rect = el.querySelector(":scope > rect");
@@ -738,8 +767,11 @@ export class Canvas {
   }
 
   private groupMap: Map<string, SVGGElement> | null = null;
-  /** Sequence frames' label boxes (root user units) by frame key. */
-  private frameBoxes: Map<string, { x: number; y: number; w: number; h: number }> = new Map();
+  /** Hit boxes of the groups that are hit by a part of themselves (sequence
+   *  frames, quadrant chart labels), in root user units, by group key. */
+  private groupHitBoxes: Map<string, Box> = new Map();
+  /** A quadrant chart's plot square in root user units (null elsewhere). */
+  private plotBox: Box | null = null;
   private userW = 800;
   private userH = 600;
 
@@ -933,9 +965,9 @@ export class Canvas {
       }
     } else if (!box && sel.kind === "group") {
       const el = this.groupMap?.get(sel.key);
-      // A sequence frame outlines as a whole (its label box is only the
-      // hit area); a subgraph outlines its drawn rect.
-      if (el && this.frameBoxes.has(sel.key)) box = rootRect(el, this.geom.svg);
+      // A sequence frame outlines as a whole and a quadrant as a whole (a
+      // label's hit box is only its text); a subgraph outlines its rect.
+      if (el && this.groupHitBoxes.has(sel.key)) box = rootRect(el, this.geom.svg);
       else {
         const r = el?.querySelector(":scope > rect");
         if (el && r instanceof SVGRectElement) box = rootRect(r, this.geom.svg);
@@ -981,11 +1013,12 @@ export class Canvas {
 
   /** The pin op moving a node by (dx, dy) user units: official pins for
    *  flowchart, comment pins elsewhere; sequence participants only move
-   *  horizontally. */
+   *  horizontally. A quadrant chart point has no free position (its
+   *  coordinates are its data, written by a drag): no pin op for it. */
   private pinOpFor(key: string, dx: number, dy: number): MeOp | null {
     const doc = this.doc;
     const n = this.geom?.nodes.get(key);
-    if (!doc || !n) return null;
+    if (!doc || !n || doc.model.kind === "quadrant") return null;
     if (doc.model.kind === "sequence") dy = 0;
     let base: Pt = { x: n.bbox.x, y: n.bbox.y };
     if (doc.model.kind === "flowchart") {
@@ -1224,7 +1257,8 @@ export class Canvas {
    * Drag one element or every member of a subgraph and re-route their
    * incident edges live. Commit on release (one undo step): official pins
    * for flowchart nodes, comment pins everywhere else. Sequence
-   * participants move horizontally only.
+   * participants move horizontally only. A quadrant chart point is moved
+   * by its dot and commits the chart coordinates the dot was dropped at.
    */
   private beginDrag(keys: string[], ev: PointerEvent, groupId: string | null): void {
     const doc = this.doc;
@@ -1316,6 +1350,18 @@ export class Canvas {
         for (const key of d.keys) {
           const base = d.basePins.get(key);
           if (!base) continue;
+          if (kind === "quadrant") {
+            // the dot's centre, moved by the drag, read back as chart
+            // coordinates (0…1, y upwards) inside the plot square
+            const n = geom.nodes.get(key);
+            const from = n?.anchor ?? { x: base.x + (n?.bbox.w ?? 0) / 2, y: base.y + (n?.bbox.h ?? 0) / 2 };
+            const plot = this.plotBox;
+            if (n && plot) {
+              const at = chartPointOf({ x: from.x + dx, y: from.y + dy }, plot);
+              ops.push({ op: "movePoint", key, x: clampCoord(at.x), y: clampCoord(at.y) });
+            }
+            continue;
+          }
           const pin = { x: Math.round(base.x + dx), y: Math.round(base.y + dy) };
           ops.push(
             kind === "flowchart"
@@ -1410,6 +1456,9 @@ export class Canvas {
     } else if (hit.kind === "edge") {
       const label = this.labelOfEdge(hit.key);
       if (label !== null) this.beginInlineEdit(hit.key, label, ev);
+    } else if (hit.kind === "group") {
+      const label = this.labelOfGroup(hit.key);
+      if (label !== null) this.beginInlineEdit(hit.key, label, ev);
     }
   }
 
@@ -1431,9 +1480,37 @@ export class Canvas {
         return findMmNode(m.root as MmLike, key)?.text ?? null;
       case "pie":
         return m.slices.find((s) => s.key === key)?.label ?? null;
+      case "quadrant":
+        return quadPointByKey(m, key)?.label.text ?? null;
       default:
         return null;
     }
+  }
+
+  /** The text a double-click edits on a group: the labels of a quadrant
+   *  chart (its title, quadrant and axis labels). A sequence frame's
+   *  condition is edited through its properties, not inline. */
+  private labelOfGroup(key: string): string | null {
+    const m = this.doc?.model;
+    if (!m || m.kind !== "quadrant") return null;
+    if (key === "title") return quadTitle(m)?.text ?? null;
+    const quadrant = /^q([1-4])$/.exec(key);
+    if (quadrant) return quadQuadrant(m, Number(quadrant[1]) as 1 | 2 | 3 | 4)?.label.text ?? null;
+    const axisKey = /^(x|y)(\/end)?$/.exec(key);
+    if (!axisKey) return null;
+    const axis = axisKey[1] === "x" ? "x" : "y";
+    return axisKey[2] ? (quadAxisEnd(m, axis)?.end?.text ?? null) : (quadAxisStart(m, axis)?.start.text ?? null);
+  }
+
+  /**
+   * The chart coordinates (0…1, clamped) of a point of the svg root's user
+   * space in a quadrant chart - where a palette chip was dropped. Null in
+   * every other family (nothing there is positioned by a drop).
+   */
+  chartPointFromSvg(pt: Pt): Pt | null {
+    if (this.doc?.model.kind !== "quadrant" || !this.plotBox) return null;
+    const at = chartPointOf(pt, this.plotBox);
+    return { x: clampCoord(at.x), y: clampCoord(at.y) };
   }
 
   private labelOfEdge(key: string): string | null {

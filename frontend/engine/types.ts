@@ -374,6 +374,81 @@ export interface PieModel {
   slices: PieSlice[];
 }
 
+// ---------------------------------------------------------------- quadrant
+
+/** A quadrant chart label as mermaid's own DB keeps it: trimmed, quotes
+ *  left out. A markdown string (written `"`…`"`) stays one. */
+export interface QuadLabel {
+  text: string;
+  md: boolean;
+}
+
+/** A point's or a class's styles, as mermaid validates them: `radius` (a
+ *  whole number), `color` / `stroke-color` (a hex colour, `ff0000` keeps
+ *  its missing `#`), `stroke-width` (`3px`). null: not set. */
+export interface QuadStyles {
+  radius: number | null;
+  color: string | null;
+  strokeColor: string | null;
+  strokeWidth: number | null;
+}
+
+/** `x-axis <start> [--> [<end>]]`; a start label is required. `arrow` is
+ *  true for `x-axis Low -->` (no end label): mermaid then draws the start
+ *  label with a `⟶` appended. */
+export interface QuadAxisStatement {
+  kind: "axis";
+  axis: "x" | "y";
+  start: QuadLabel;
+  end: QuadLabel | null;
+  arrow: boolean;
+  srcLine: number;
+}
+
+export interface QuadPointStatement {
+  kind: "point";
+  /** Position-derived stable key: p1, p2, ... in document order. */
+  key: string;
+  /** A point's name is its label: what is drawn beside the dot. */
+  label: QuadLabel;
+  /** Chart coordinates, 0…1 (x to the right, y upwards). */
+  x: number;
+  y: number;
+  /** The class after `:::`; an unknown class is ignored by mermaid. */
+  className: string | null;
+  styles: QuadStyles;
+  srcLine: number;
+}
+
+/**
+ * One statement of a quadrant chart. Statements keep their document order:
+ * mermaid draws the first-declared point on top, and the title's `data-ast`
+ * id is its statement ordinal - reordering them changes the drawing's
+ * markup. A repeated `title`, `quadrant-N` or axis statement is kept too;
+ * the last one is the one that draws (`quadTitle`, `quadQuadrant`,
+ * `quadAxisStart`).
+ */
+export type QuadStatement =
+  /** `title <text>`: the rest of the line, trimmed, quotes included (mermaid
+   *  draws a quoted title with its quotes). */
+  | { kind: "title"; text: string; srcLine: number }
+  | { kind: "accTitle"; text: string; srcLine: number }
+  /** `accDescr: <text>`; a multi-line `accDescr { … }` is its text with
+   *  line breaks, written back in that form. */
+  | { kind: "accDescr"; text: string; srcLine: number }
+  | QuadAxisStatement
+  | { kind: "quadrant"; n: 1 | 2 | 3 | 4; label: QuadLabel; srcLine: number }
+  | QuadPointStatement
+  | { kind: "classDef"; name: string; styles: QuadStyles; srcLine: number }
+  /** A line the engine does not structure; kept verbatim, in place. */
+  | { kind: "raw"; text: string; srcLine: number };
+
+export interface QuadrantModel {
+  kind: "quadrant";
+  /** Every statement in document order (see QuadStatement). */
+  statements: QuadStatement[];
+}
+
 // ---------------------------------------------------------------- fallback
 
 export interface TextModel {
@@ -389,6 +464,7 @@ export type DiagramModel =
   | ErModel
   | MindmapModel
   | PieModel
+  | QuadrantModel
   | TextModel;
 
 // ---------------------------------------------------------------- document
@@ -535,7 +611,14 @@ export type MeOp =
   | { op: "setAttrs"; key: string; attrs: ErAttr[] }
   | { op: "addChild"; parent: string | null; text?: string }
   | { op: "addSlice"; label?: string; value?: number }
-  | { op: "setSliceValue"; key: string; value: number };
+  | { op: "setSliceValue"; key: string; value: number }
+  /** A quadrant chart point at chart coordinates 0…1 (the centre of the
+   *  chart when none are given). */
+  | { op: "addPoint"; label?: string; x?: number; y?: number }
+  /** Move a quadrant chart point to chart coordinates (clamped to 0…1). */
+  | { op: "movePoint"; key: string; x: number; y: number }
+  /** A quadrant chart point's inline styles; the class it carries is kept. */
+  | { op: "setPointStyle"; key: string; styles: QuadStyles };
 
 // ---------------------------------------------------------------- stats
 

@@ -26,6 +26,10 @@ export interface PaletteHandlers {
   /** Execute ops for a dropped/clicked chip as one batch. */
   onDropElement: (ops: MeOp[], pt: Pt) => void;
   svgPointFromClient: (x: number, y: number) => Pt;
+  /** A point of the svg's user space as chart coordinates (0…1) where a
+   *  family positions its elements that way (quadrant charts); null
+   *  elsewhere. */
+  chartPointFromSvg: (pt: Pt) => Pt | null;
 }
 
 /** What a chip shows on its left: mermaid's own drawing of a shape, or a
@@ -43,8 +47,9 @@ interface ChipDef {
   label: string;
   /** Tooltip: official name with its semantic meaning. */
   title?: string;
-  /** Builds the ops for a drop (or palette click). */
-  build: (pt: Pt, doc: MeDoc | null) => MeOp[];
+  /** Builds the ops for a drop (or palette click). `toChart` reads the drop
+   *  point as chart coordinates where the family positions by them. */
+  build: (pt: Pt, doc: MeDoc | null, toChart: (pt: Pt) => Pt | null) => MeOp[];
 }
 
 interface CategoryDef {
@@ -214,6 +219,26 @@ function categoriesFor(kind: string): CategoryDef[] {
           ],
         },
       ];
+    case "quadrant":
+      return [
+        {
+          label: "Elements",
+          chips: [
+            {
+              kind: "point",
+              glyph: CHIP_ICONS.point,
+              label: "Point",
+              title: "a point where it is dropped",
+              // dropped in the plot: its chart coordinates; dropped outside
+              // it or clicked: clamped to the chart's edge / its centre
+              build: (pt, _doc, toChart) => {
+                const at = toChart(pt) ?? { x: 0.5, y: 0.5 };
+                return [{ op: "addPoint", label: "Point", x: at.x, y: at.y }];
+              },
+            },
+          ],
+        },
+      ];
     default:
       return [];
   }
@@ -321,7 +346,7 @@ export class Palette {
         this.el.getBoundingClientRect().right + 120,
         this.el.getBoundingClientRect().top + 140,
       );
-      this.handlers.onDropElement(chip.build(rect, this.doc), rect);
+      this.handlers.onDropElement(chip.build(rect, this.doc, (pt) => this.handlers.chartPointFromSvg(pt)), rect);
     });
     body.appendChild(btn);
   }
@@ -352,6 +377,6 @@ export function installCanvasDrop(
     if (!inside(ev.clientX, ev.clientY)) return;
     lastDropAt = Date.now();
     const pt = handlers.svgPointFromClient(ev.clientX, ev.clientY);
-    handlers.onDropElement(chip.build(pt, getDoc()), pt);
+    handlers.onDropElement(chip.build(pt, getDoc(), (p) => handlers.chartPointFromSvg(p)), pt);
   });
 }

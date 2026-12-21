@@ -4,6 +4,16 @@
 
 import { isPlainId, nextId } from "./text";
 import { headAllowedForLine } from "./flowchart";
+import {
+  clampCoord,
+  quadAxisEnd,
+  quadAxisStart,
+  quadPointByKey,
+  quadPoints,
+  quadQuadrant,
+  quadTitle,
+  validQuadStyles,
+} from "./quadrant";
 import type {
   ClassModel,
   ClsRelKind,
@@ -14,6 +24,9 @@ import type {
   MeOp,
   MindmapModel,
   PieModel,
+  QuadLabel,
+  QuadStatement,
+  QuadrantModel,
   SeqFrame,
   SeqFrameKind,
   SeqItem,
@@ -121,6 +134,9 @@ export function applyOp(doc: MeDoc, op: MeOp): MeDoc {
       break;
     case "pie":
       applyPie(d.model, op);
+      break;
+    case "quadrant":
+      applyQuadrant(d.model, op);
       break;
     case "text":
       break;
@@ -836,6 +852,133 @@ function applyPie(m: PieModel, op: MeOp): void {
   }
 }
 
+// ---------------------------------------------------------------- quadrant
+
+function plainLabel(text: string): QuadLabel {
+  return { text, md: false };
+}
+
+/** A renamed label keeps its form: a markdown string stays one. */
+function relabel(previous: QuadLabel, text: string): QuadLabel {
+  return { text, md: previous.md };
+}
+
+/**
+ * Quadrant chart ops. The statements keep their order (see QuadStatement);
+ * an edit touches the statement that draws - the last `title`, the last
+ * `quadrant-N`, the last statement of an axis - and what it adds goes last.
+ * A coordinate is made valid and rounded the way the text is written (see
+ * clampCoord), so the model never holds a position the text cannot say.
+ */
+function applyQuadrant(m: QuadrantModel, op: MeOp): void {
+  switch (op.op) {
+    case "addPoint": {
+      m.statements.push({
+        kind: "point",
+        key: nextId(new Set(quadPoints(m).map((p) => p.key)), "p"),
+        label: plainLabel(op.label?.trim() || "Point"),
+        x: clampCoord(op.x ?? 0.5),
+        y: clampCoord(op.y ?? 0.5),
+        className: null,
+        styles: { radius: null, color: null, strokeColor: null, strokeWidth: null },
+        srcLine: 0,
+      });
+      return;
+    }
+    case "movePoint": {
+      const point = quadPointByKey(m, op.key);
+      if (point) {
+        point.x = clampCoord(op.x);
+        point.y = clampCoord(op.y);
+      }
+      return;
+    }
+    case "setPointStyle": {
+      const point = quadPointByKey(m, op.key);
+      // a value mermaid does not accept is dropped, never written
+      if (point) point.styles = validQuadStyles(op.styles);
+      return;
+    }
+    case "rename": {
+      const text = op.label.trim();
+      // A point is named by its label: an empty one is no name (mermaid
+      // rejects `"": [x, y]`), so an emptied rename changes nothing.
+      const point = quadPointByKey(m, op.key);
+      if (point) {
+        if (text.length > 0) point.label = relabel(point.label, text);
+        return;
+      }
+      if (op.key === "title") {
+        const title = quadTitle(m);
+        if (title) title.text = text;
+        else m.statements.push({ kind: "title", text, srcLine: 0 });
+        return;
+      }
+      const quadrant = /^q([1-4])$/.exec(op.key);
+      if (quadrant) {
+        const n = Number(quadrant[1]) as 1 | 2 | 3 | 4;
+        const current = quadQuadrant(m, n);
+        if (current) {
+          if (text.length > 0) current.label = relabel(current.label, text);
+        } else if (text.length > 0) {
+          m.statements.push({ kind: "quadrant", n, label: plainLabel(text), srcLine: 0 });
+        }
+        return;
+      }
+      const axisKey = /^(x|y)(\/end)?$/.exec(op.key);
+      if (!axisKey || text.length === 0) return;
+      const axis = axisKey[1] === "x" ? "x" : "y";
+      if (axisKey[2]) {
+        // the end label that draws belongs to the statement that last wrote
+        // one; without any, to the axis's last statement. A start label
+        // comes first: `x-axis --> High` is not mermaid.
+        const withEnd = quadAxisEnd(m, axis) ?? quadAxisStart(m, axis);
+        if (!withEnd) return;
+        withEnd.end = withEnd.end ? relabel(withEnd.end, text) : plainLabel(text);
+        withEnd.arrow = false;
+        return;
+      }
+      const start = quadAxisStart(m, axis);
+      if (start) start.start = relabel(start.start, text);
+      else {
+        m.statements.push({ kind: "axis", axis, start: plainLabel(text), end: null, arrow: false, srcLine: 0 });
+      }
+      return;
+    }
+    case "delete": {
+      const axisKey = /^(x|y)(\/end)?$/.exec(op.key);
+      let doomed: QuadStatement | null = quadPointByKey(m, op.key);
+      if (!doomed && op.key === "title") doomed = quadTitle(m);
+      if (!doomed && quadrantOf(op.key)) doomed = quadQuadrant(m, quadrantOf(op.key) as 1 | 2 | 3 | 4);
+      if (axisKey) {
+        const axis = axisKey[1] === "x" ? "x" : "y";
+        if (axisKey[2]) {
+          // the end label goes, the axis stays (`x-axis Low --> High` -> `x-axis Low`)
+          const withEnd = quadAxisEnd(m, axis);
+          if (withEnd) {
+            withEnd.end = null;
+            withEnd.arrow = false;
+          }
+          return;
+        }
+        doomed = quadAxisStart(m, axis);
+      }
+      if (!doomed) return;
+      const at = m.statements.lastIndexOf(doomed);
+      if (at >= 0) m.statements.splice(at, 1);
+      return;
+    }
+    default:
+      return;
+  }
+}
+
+/** The quadrant number of a `q1`…`q4` selection key, else null. */
+function quadrantOf(key: string): 1 | 2 | 3 | 4 | null {
+  const m = /^q([1-4])$/.exec(key);
+  return m ? (Number(m[1]) as 1 | 2 | 3 | 4) : null;
+}
+
 // ---------------------------------------------------------------- stats
 
 export function docStats(doc: MeDoc): DocStats {
@@ -861,6 +1004,12 @@ export function docStats(doc: MeDoc): DocStats {
       return { nodes: countDescendants(m.root), edges: 0, extra: 0 };
     case "pie":
       return { nodes: m.slices.length, edges: 0, extra: 0 };
+    case "quadrant":
+      return {
+        nodes: quadPoints(m).length,
+        edges: 0,
+        extra: m.statements.filter((s) => s.kind === "raw").length,
+      };
     case "text":
       return { nodes: 0, edges: 0, extra: 0 };
   }

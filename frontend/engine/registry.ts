@@ -181,7 +181,7 @@ export const DIAGRAM_TYPES: DiagramMeta[] = [
   {
     type: "quadrant",
     label: "Quadrant Chart",
-    tier: "preview",
+    tier: "visual",
     template: T(`quadrantChart
     title Priorities
     x-axis Low --> High

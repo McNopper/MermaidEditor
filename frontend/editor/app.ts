@@ -8,7 +8,7 @@ import {
   saveSettings,
 } from "../bridge/bridge";
 import type { AppSettings, MenuItemSpec } from "../contract/messages";import { DIAGRAM_TYPES, templateFor, findMermaidFence, docStats, FC_SHAPE_INFO, NAMED_SHAPES, PALETTE_NAMED_SHORTS, namedShape } from "../engine";
-import type { DiagramType } from "../engine/types";
+import type { DiagramType, Pt } from "../engine/types";
 import { applySkin, effectiveDark, ensureMermaid, type Skin } from "./themes";
 import { Sync } from "./sync";
 import { Palette, installCanvasDrop } from "./palette";
@@ -452,6 +452,9 @@ export async function startApp(): Promise<void> {
         });
       } else if (kind === "pie") {
         menuItem(box, "Add slice", () => sync.canvasOp({ op: "addSlice", label: "Slice", value: 10 }));
+      } else if (kind === "quadrant") {
+        menuItem(box, "Add point", () => sync.canvasOp({ op: "addPoint", label: "Point" }), "chart centre");
+        menuItem(box, "Labels and axes…", () => sync.showStyles());
       } else {
         const head = document.createElement("div");
         head.className = "menu-head";
@@ -586,6 +589,13 @@ export async function startApp(): Promise<void> {
         break;
       case "pie":
         base = [item("Add slice", () => sync.canvasOp({ op: "addSlice", label: "Slice", value: 10 }))];
+        break;
+      case "quadrant":
+        base = [
+          item("Add point", () => sync.canvasOp({ op: "addPoint", label: "Point" })),
+          // the chart's own text: title, both axes, the four quadrant labels
+          item("Labels and axes…", () => sync.showStyles()),
+        ];
         break;
       default:
         base = [item("This diagram family edits in the text pane", undefined, false)];
@@ -789,6 +799,7 @@ export async function startApp(): Promise<void> {
     },
     svgPointFromClient: (x: number, y: number) =>
       sync.canvas.svgPointFromClient(x, y),
+    chartPointFromSvg: (pt: Pt) => sync.canvas.chartPointFromSvg(pt),
   };
   const palette = new Palette("me-palette", paletteHandlers);
   installCanvasDrop($("me-canvas-scroll"), paletteHandlers, () => sync.doc);

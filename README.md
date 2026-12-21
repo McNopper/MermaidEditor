@@ -22,8 +22,8 @@ an element on the canvas highlights its source line in the text.
 
 ### Visual editing (tier "visual")
 
-Flowchart, sequence, class, state, ER, mindmap and pie diagrams have a
-structured model behind the canvas:
+Flowchart, sequence, class, state, ER, mindmap, pie and quadrant diagrams
+have a structured model behind the canvas:
 
 - **Add** nodes/elements from a palette (shapes for flowcharts, participants
   and frames — Loop, Alt, Par, Opt, Break, Critical, Rect — for sequence,
@@ -66,6 +66,15 @@ structured model behind the canvas:
   messages and notes are clickable (parallel messages map one-to-one) and
   frames (loop/alt/…) select on their label box — edit the condition, add
   messages or notes into a frame, delete a frame with its contents
+- **Quadrant charts**: drag a point to where its data says it is — the
+  drag writes the chart's own coordinates (`Task A: [0.5, 0.85]`, three
+  decimals, never outside 0…1), so nothing editor-specific enters the
+  file; a point is added from the palette where it is dropped (points that
+  share a name are told apart); a point's label, position and styles
+  (`radius`, `color`, `stroke-color`, `stroke-width` — a value mermaid
+  rejects is never written), the title, both axis labels and the four
+  quadrant labels edit in the properties panel, by double-click, or in one
+  **Diagram ▸ Labels and axes** form
 - **Rename** by double-click; **delete** with the Del key (deleting a node
   removes its edges)
 - A properties panel edits labels, shapes, arrowheads (the whole **mermaid
@@ -81,7 +90,7 @@ structured model behind the canvas:
 ### Everything else (tier "preview")
 
 All remaining mermaid 13 diagram families — agentflow, C4, architecture,
-block, kanban, timeline, gantt, gitGraph, quadrant, journey, radar, sankey,
+block, kanban, timeline, gantt, gitGraph, journey, radar, sankey,
 xychart, treemap, packet, requirement, zenuml, usecase, cynefin and
 anything unrecognized — render live from the text and stay editable there.
 The New-diagram menu ships a render-tested template for each.
@@ -143,19 +152,23 @@ npm run gate       # the verification gate (see below)
 ```
 
 The gate runs, in order: frontend build (which also regenerates the About
-credits) · `tsc --noEmit` · ESLint · the headless engine test suite (474
+credits) · `tsc --noEmit` · ESLint · the headless engine test suite (514
 tests: parse/serialize round-trips for every diagram family, visual ops,
 path surgery, edge routing and pin-layout math, comment pins, **render
 smoke tests** for every template, fixture and shape through mermaid 13 in
 Node, the **render-parity gate** — stock mermaid's drawing of the original
-text and of the engine's round-trip text must be identical for all 45
+text and of the engine's round-trip text must be identical for all 46
 fixtures and every template, the **link-form gate** — every link form
 mermaid documents (all 40 start/end combinations, the length table,
 labels, chains, `&` groups, classes on link ends) is modelled, numbered
-and drawn identically, the **arrow contract** — every arrow form the
-engine can write renders — and the **element-coverage gate** — every
-diagram type and every element the editor offers is exercised by a
-fixture) · `cargo
+and drawn identically, the **quadrant-chart gate** — every statement of the
+grammar round-trips in document order and draws identically, markup
+included (the title's id is its statement ordinal, the first-declared
+point is on top), nothing the corpus contains is left verbatim, and the
+coordinate math a drag relies on equals mermaid's own layout, the **arrow
+contract** — every arrow form the engine can write renders — and the
+**element-coverage gate** — every diagram type and every element the
+editor offers is exercised by a fixture) · `cargo
 fmt --check` · `cargo clippy -D warnings` · **`cargo deny check licenses
 bans sources`** (the `deny.toml` policy) · `cargo build --release` ·
 `cargo test` · the **About-credits freshness check** (regenerates
@@ -181,8 +194,9 @@ node tools/ui-run.mjs frametest  # sequence frames: select, edit, grow, delete; 
 node tools/ui-run.mjs styletest  # flowchart styling: node style, classes, class definitions
 node tools/ui-run.mjs labeltest  # edge labels stay readable when edges are re-routed
 node tools/ui-run.mjs linktest   # every link form survives the editor: open, labelled, combined links
+node tools/ui-run.mjs quadtest   # quadrant charts: a point dragged to its coordinates, labels, styles, palette drop, the chart form
 $env:ME_UI_LAUNCH_FILE = "diagram.mmd"; node tools/ui-run.mjs launchtest  # a file named on the command line; a second launch hands over its file
-node tools/ui-run.mjs renderall  # all 45 fixtures render; the editor canvas matches the plain mermaid render
+node tools/ui-run.mjs renderall  # all 46 fixtures render; the editor canvas matches the plain mermaid render
 ```
 
 Individual commands: `npm test` (engine), `npm run lint`, `npm run

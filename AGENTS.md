@@ -87,13 +87,21 @@ exposes are experimental and may change in any release.
   fell behind it (23 of 40 combinations raw, two corrupted, and no fixture
   noticed). A new link form goes into the rule and the gate's table - never
   only into a fixture.
+- **Verbatim is not structured.** A line the engine keeps as written passes
+  render parity without proving anything about the model: the first
+  quadrant parser read every axis statement as raw, and the gate stayed
+  green until a test demanded that nothing in the corpus is left verbatim.
+  A family's tests assert exactly that (a deliberately raw document says so
+  by name), and where mermaid's drawing depends on statement order - a
+  z-order, an id that is a statement ordinal - the model keeps that order
+  instead of normalizing it.
 - Workflow/tracking is `ROADMAP.md` alone.
 
 ## The verification gate
 
 `npm run gate` — steps: frontend build (also regenerates the About credits) ·
-typecheck · ESLint · engine tests (incl. render parity, the link-form gate
-and element coverage) · `cargo fmt --check` ·
+typecheck · ESLint · engine tests (incl. render parity, the link-form gate,
+the quadrant-chart gate and element coverage) · `cargo fmt --check` ·
 `cargo clippy -D warnings` · `cargo deny check licenses bans sources`
 (the `deny.toml` policy) · `cargo build --release` · `cargo test` ·
 About-credits freshness · package metadata (one version in `package.json`,

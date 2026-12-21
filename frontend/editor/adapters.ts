@@ -4,8 +4,10 @@
 // construct. Pure DOM reading - no mutation here.
 
 import { parseAstId } from "../engine/astmap";
-import { allItems } from "../engine";
-import type { MeDoc, SeqFrame } from "../engine/types";
+import { allItems, quadAxisEnd, quadAxisStart, quadPoints, quadQuadrant, quadTitle } from "../engine";
+import { unionBox } from "../engine/routing";
+import type { Box } from "../engine/routing";
+import type { MeDoc, QuadrantModel, SeqFrame } from "../engine/types";
 import { rootRect } from "./edges";
 
 export interface EdgeElements {
@@ -17,9 +19,14 @@ export interface EntityMap {
   nodes: Map<string, SVGGElement>;
   edges: Map<string, EdgeElements>;
   groups: Map<string, SVGGElement>;
-  /** Hit/selection boxes of sequence frames (their label box) in svg-root
-   *  user units, keyed by frame key. */
-  frameBoxes: Map<string, { x: number; y: number; w: number; h: number }>;
+  /** Hit/selection boxes of groups whose hit area is not a drawn rect, in
+   *  svg-root user units, keyed by group key: sequence frames (their label
+   *  box, so the messages inside stay clickable) and quadrant chart labels
+   *  (their text, so the plot stays free for panning and for its points). */
+  groupHitBoxes: Map<string, Box>;
+  /** A quadrant chart's plot square (the four quadrant rects) in svg-root
+   *  user units; null for every other family. */
+  plotBox: Box | null;
   /** Document order of the mapped edge keys (labels zip against it). */
   edgeOrder: string[];
 }
@@ -90,7 +97,8 @@ export function mapEntities(doc: MeDoc, svg: SVGSVGElement): EntityMap {
     nodes: new Map(),
     edges: new Map(),
     groups: new Map(),
-    frameBoxes: new Map(),
+    groupHitBoxes: new Map(),
+    plotBox: null,
     edgeOrder: [],
   };
   const tagged = svg.querySelectorAll("[data-ast]");
@@ -115,6 +123,11 @@ export function mapEntities(doc: MeDoc, svg: SVGSVGElement): EntityMap {
     }
   } else if (doc.model.kind === "class" || doc.model.kind === "state" || doc.model.kind === "er") {
     for (const r of doc.model.rels) queueEdge(`${r.from}>${r.to}`, r.key);
+  } else if (doc.model.kind === "quadrant") {
+    // Points are tagged `pt:<name>`; the renderer lists the LAST-declared
+    // first (the first declared is drawn on top), so each name's points -
+    // duplicates of a name share one token - queue in reverse order.
+    for (const p of [...quadPoints(doc.model)].reverse()) queueEdge(`pt:${p.label.text}`, p.key);
   }
 
   for (const el of tagged) {
@@ -200,6 +213,12 @@ export function mapEntities(doc: MeDoc, svg: SVGSVGElement): EntityMap {
       } else if (ast.kind === "e") {
         mapRoutedEdge(el, ast.name, edgeQueues, edgeMatches);
       }
+    } else if (doc.model.kind === "quadrant") {
+      // The token sits on the point's own group (dot and label); one DOM
+      // occurrence per model point of that name, consumed in order.
+      if (ast.kind !== "pt" || !isG(el)) continue;
+      const key = edgeQueues.get(`pt:${ast.name}`)?.shift();
+      if (key && !map.nodes.has(key)) map.nodes.set(key, el as SVGGElement);
     }
   }
 
@@ -253,7 +272,7 @@ export function mapEntities(doc: MeDoc, svg: SVGSVGElement): EntityMap {
         map.groups.set(frame.key, el);
         const labelBox = el.querySelector("polygon.labelBox");
         try {
-          map.frameBoxes.set(frame.key, rootRect(labelBox ?? el, svg));
+          map.groupHitBoxes.set(frame.key, rootRect(labelBox ?? el, svg));
         } catch {
           /* no measurable box */
         }
@@ -305,6 +324,8 @@ export function mapEntities(doc: MeDoc, svg: SVGSVGElement): EntityMap {
         if (host && isG(host)) map.nodes.set(e.id, host as SVGGElement);
       }
     }
+  } else if (doc.model.kind === "quadrant") {
+    mapQuadrantLabels(doc.model, svg, map);
   }
 
   // Edge labels: match by data-id where mermaid provides one, else zip the
@@ -356,4 +377,49 @@ function mapRoutedEdge(
   if (!id || out.has(id)) return;
   const path = el.querySelector(":scope > path:not(.marker)");
   if (path) out.set(id, { path: path as SVGPathElement, label: null });
+}
+
+/**
+ * The labels of a quadrant chart as selectable groups, hit by their drawn
+ * text: the title, the four quadrant labels, and each axis label (an axis
+ * end label has its own key, `<axis>/end`, as in mermaid's own id). Only
+ * the statement that draws is mapped (the last `title`, the last
+ * `quadrant-N`). Also reads the plot square the four quadrant rects tile:
+ * a point's chart coordinates are measured against it. mermaid tags points
+ * by `data-ast` and everything else here by `data-id`.
+ */
+function mapQuadrantLabels(m: QuadrantModel, svg: SVGSVGElement, map: EntityMap): void {
+  const add = (key: string, el: Element | null, hit: Element | null): void => {
+    if (!el || !isG(el) || !hit) return;
+    try {
+      const box = rootRect(hit, svg);
+      if (box.w <= 0 || box.h <= 0) return;
+      map.groups.set(key, el as SVGGElement);
+      map.groupHitBoxes.set(key, box);
+    } catch {
+      /* not measurable */
+    }
+  };
+  const byId = (id: string): Element | null => svg.querySelector(`[data-id="${id}"]`);
+  const textIn = (el: Element | null): Element | null => el?.querySelector("text") ?? null;
+  // the title and the axis labels are text-only groups: their own box is
+  // the text's. A quadrant's group also holds its rect: only the label's
+  // text is hit, so the plot stays free for panning and for its points.
+  if (quadTitle(m)) add("title", byId("title"), byId("title"));
+  for (const n of [1, 2, 3, 4] as const) {
+    const group = byId(`quadrant-${n}`);
+    if (quadQuadrant(m, n)) add(`q${n}`, group, textIn(group));
+  }
+  for (const axis of ["x", "y"] as const) {
+    if (quadAxisStart(m, axis)) add(axis, byId(`${axis}-axis-start`), byId(`${axis}-axis-start`));
+    if (quadAxisEnd(m, axis)) add(`${axis}/end`, byId(`${axis}-axis-end`), byId(`${axis}-axis-end`));
+  }
+  const rects = [...svg.querySelectorAll('g.quadrant[data-id^="quadrant-"] > rect')] as SVGRectElement[];
+  if (rects.length !== 4) return;
+  try {
+    const first = rootRect(rects[0] as SVGRectElement, svg);
+    map.plotBox = rects.slice(1).reduce((acc, r) => unionBox(acc, rootRect(r, svg)), first);
+  } catch {
+    /* no measurable plot */
+  }
 }

@@ -4,7 +4,18 @@
 // other; focus never changes hands (the non-driving pane is updated in
 // place, never given focus).
 
-import { parseDiagram, serializeDiagram, applyOp, docStats, allItems } from "../engine";
+import {
+  parseDiagram,
+  serializeDiagram,
+  applyOp,
+  docStats,
+  allItems,
+  quadAxisEnd,
+  quadAxisStart,
+  quadPointByKey,
+  quadQuadrant,
+  quadTitle,
+} from "../engine";
 import type { MeDoc, MeOp } from "../engine/types";
 import { TextPane } from "./textpane";
 import { Canvas, type Selection } from "./canvas";
@@ -335,7 +346,8 @@ export class Sync {
     this.updateTextHighlight();
   }
 
-  /** Show the diagram's class definitions in the properties panel. */
+  /** Show the diagram's own form in the properties panel: the class
+   *  definitions of a flowchart, or a quadrant chart's labels and axes. */
   showStyles(): void {
     this.canvas.setSelection(null);
     this.selectionChanged(null);
@@ -390,6 +402,19 @@ function srcLineOf(doc: MeDoc, sel: Selection): number | null {
       return findMmLine(m.root as MmSrcLine, sel.key);
     case "pie":
       return m.slices.find((s) => s.key === sel.key)?.srcLine ?? null;
+    case "quadrant": {
+      // points are nodes; the title, the quadrant labels and the axis labels
+      // (an end label: `<axis>/end`) are groups
+      const point = quadPointByKey(m, sel.key);
+      if (point) return point.srcLine;
+      const quadrant = /^q([1-4])$/.exec(sel.key);
+      if (quadrant) return quadQuadrant(m, Number(quadrant[1]) as 1 | 2 | 3 | 4)?.srcLine ?? null;
+      if (sel.key === "title") return quadTitle(m)?.srcLine ?? null;
+      const axisKey = /^(x|y)(\/end)?$/.exec(sel.key);
+      if (!axisKey) return null;
+      const axis = axisKey[1] === "x" ? "x" : "y";
+      return (axisKey[2] ? quadAxisEnd(m, axis)?.srcLine : quadAxisStart(m, axis)?.srcLine) ?? null;
+    }
     default:
       return null;
   }
@@ -434,6 +459,18 @@ function keyAtLine(doc: MeDoc, line: number): Selection | null {
         if ("kind" in item) return { kind: "group", key: item.key };
         return { kind: "node", key: item.key };
       }
+      return null;
+    }
+    case "quadrant": {
+      const st = m.statements.find((s) => s.srcLine === line && s.kind !== "raw");
+      if (!st) return null;
+      // only the statement that draws is on the canvas (the last of its kind)
+      if (st.kind === "point") return { kind: "node", key: st.key };
+      if (st.kind === "title") return quadTitle(m) === st ? { kind: "group", key: "title" } : null;
+      if (st.kind === "quadrant") {
+        return quadQuadrant(m, st.n) === st ? { kind: "group", key: `q${st.n}` } : null;
+      }
+      if (st.kind === "axis") return { kind: "group", key: `${st.axis}${st.end ? "/end" : ""}` };
       return null;
     }
     default:

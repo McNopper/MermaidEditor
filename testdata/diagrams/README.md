@@ -8,7 +8,7 @@ Every file here is validated by headless rendering through mermaid 13.0.0
 (`mermaid.initialize({ startOnLoad: false })` + `mermaid.render(id, text)` in
 Node) on every gate run — `tests/fixtures.test.mjs` renders each file, checks
 it detects as a known type and round-trips stably through the engine. **All
-45 files (36 families + 2 embedded documents + 7 element fixtures) render
+46 files (36 families + 2 embedded documents + 8 element fixtures) render
 OK.** Where a keyword has a `-beta` and a bare variant, the variant that
 renders under 13.0.0 is used (bare `treeView`/`venn`/`wardley`/`railroad-ebnf`
 are canonical in v13; `-beta` forms remain aliases).
@@ -37,12 +37,17 @@ syntax under its official names:
 | `elements-er.mmd` | Entity Relationship Diagram | cardinality on both sides, identifying and non-identifying line, attribute type, PK/FK/UK, attribute comment, label |
 | `elements-mindmap.mmd` | Mindmap | the seven v13 shapes (default, square, rounded, circle, cloud, bang, hexagon), nested branch |
 | `elements-pie.mmd` | Pie Chart | `showData`, `title`, slices |
+| `elements-quadrant.mmd` | Quadrant Chart | `title`, `accTitle`, `accDescr` (one line and a `{ … }` block), `x-axis`/`y-axis` (with an end label, without, arrow without an end), `quadrant-1`…`quadrant-4` (plain, quoted, markdown), point (plain, quoted, markdown), `:::class`, point styles `radius`/`color`/`stroke-color`/`stroke-width`, `classDef` |
 
 mermaid 13.0.0 details these fixtures pinned down (the engine matches them):
 composite states close with `}`; ER "one or more" on the right is `|{`
 (`|}` is rejected); multi-word ER labels must be quoted; a `:::` class
 attaches to a class's `class` line in class diagrams and to an edge's
-source id in flowcharts.
+source id in flowcharts. In a quadrant chart a coordinate is `1`, `0` or
+`0.` and digits (`1.0` and `.5` are errors), an axis needs its start label
+(`x-axis --> High` is an error), a repeated `title`/`quadrant-N`/axis
+statement yields to the last one, and a point outside 0…1 is left out with
+a warning.
 
 ## Files
 
@@ -87,7 +92,7 @@ source id in flowcharts.
 
 ## Known failures
 
-None - all 45 files render with mermaid 13.0.0 as committed.
+None - all 46 files render with mermaid 13.0.0 as committed.
 
 ## Maintenance
 

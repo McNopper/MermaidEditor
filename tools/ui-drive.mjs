@@ -3035,5 +3035,387 @@ if (phase === "linktest") {
   process.exit(0);
 }
 
+if (phase === "quadtest") {
+  // Quadrant charts edit visually. A point is dragged to where its data
+  // says - the drag writes the chart's own coordinates - and every label
+  // of the chart (a point's, the title, an axis's, a quadrant's) is edited
+  // from the properties panel, inline, or in the chart's own form.
+  let booted = false;
+  for (let i = 0; i < 40; i++) {
+    booted = await evalJs(
+      "!!document.querySelector('#me-canvas svg') && document.readyState === 'complete'",
+    );
+    if (booted) break;
+    await sleep(250);
+  }
+  assert(booted, "boot: canvas rendered");
+  const clean = () => evalJs("document.getElementById('me-canvas-error').hidden");
+  const setField = async (selector, value) => {
+    await evalJs(`(() => {
+      const e = document.querySelector(${JSON.stringify(selector)});
+      if (!e) throw new Error("no field " + ${JSON.stringify(selector)});
+      e.value = ${JSON.stringify(value)};
+      e.dispatchEvent(new Event("change", { bubbles: true }));
+      return "set";
+    })()`);
+    await settle();
+    await sleep(450);
+  };
+  const fieldValue = (selector) => evalJs(`document.querySelector(${JSON.stringify(selector)})?.value ?? null`);
+  const hitKeys = () =>
+    evalJs(
+      "[...(window.__meCanvas?.hitInfo ?? new Map()).values()].map((i) => i.kind + ':' + i.key).sort()",
+    );
+  /** Screen centre of a mapped element's hit rect (a point, or a label). */
+  const hitCenter = (kind, key) =>
+    evalJs(`(() => {
+      const entry = [...(window.__meCanvas?.hitInfo ?? new Map()).entries()]
+        .find(([, i]) => i.kind === ${JSON.stringify(kind)} && i.key === ${JSON.stringify(key)});
+      if (!entry) return null;
+      const r = entry[0].getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    })()`);
+  const clickHit = async (kind, key) => {
+    const pos = await hitCenter(kind, key);
+    if (!pos) return false;
+    await clickAt(pos.x, pos.y);
+    await settle();
+    await sleep(250);
+    return true;
+  };
+  const dblClickHit = async (kind, key) => {
+    const pos = await hitCenter(kind, key);
+    if (!pos) return false;
+    for (const clickCount of [1, 2]) {
+      for (const type of ["mousePressed", "mouseReleased"]) {
+        await send("Input.dispatchMouseEvent", { type, x: pos.x, y: pos.y, button: "left", clickCount });
+      }
+    }
+    await sleep(350);
+    return true;
+  };
+  const escape = async () => {
+    for (const type of ["keyDown", "keyUp"]) {
+      await send("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    }
+    await sleep(200);
+  };
+  /** The coordinates written for a point, read from the text pane: the last
+   *  line of that point's name (a name is written plain, quoted or as a
+   *  markdown string `"`…`"`, and points may share a name). */
+  const coordsOf = async (name) => {
+    const text = await textOf();
+    const bare = (s) => s.replace(/["`]/g, "");
+    const lines = text.split("\n").filter((l) => {
+      const head = /^\s*(.*?): \[([\d.]+), ([\d.]+)\]/.exec(l);
+      return head !== null && bare(head[1]) === bare(name);
+    });
+    if (lines.length === 0) return null;
+    const m = /\[([\d.]+), ([\d.]+)\]/.exec(lines[lines.length - 1]);
+    return { x: Number(m[1]), y: Number(m[2]) };
+  };
+  /** A point's dots on the canvas (several when points share a name), in
+   *  DOM order: screen centre and fill. Points of one name are tagged
+   *  `pt:<name>`, `pt:<name>@2`, ... (the engine reads the name without
+   *  the counter). */
+  const dotsOf = (name) =>
+    evalJs(`[...document.querySelectorAll('#me-canvas svg g.data-point')]
+      .filter((el) => (el.getAttribute('data-ast') ?? '').replace(/[@#]\\d+$/, '') === ${JSON.stringify(`pt:${name}`)})
+      .map((g) => {
+        const c = g.querySelector('circle');
+        const r = c.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2, fill: c.getAttribute('fill'), ast: g.getAttribute('data-ast') };
+      })`);
+  const dotOf = async (name) => (await dotsOf(name))[0] ?? null;
+  /** The plot square in screen px. */
+  const plotScreen = () =>
+    evalJs(`(() => {
+      const b = window.__meCanvas.plotBox;
+      const ctm = document.querySelector('#me-canvas svg').getScreenCTM();
+      return b ? { w: b.w * ctm.a, h: b.h * ctm.d } : null;
+    })()`);
+  /** What a drop at a screen point means in chart coordinates. */
+  const chartAt = (x, y) =>
+    evalJs(`window.__meCanvas.chartPointFromSvg(window.__meCanvas.svgPointFromClient(${x}, ${y}))`);
+  const panelText = () => evalJs("document.getElementById('me-props').innerText.replace(/\\s+/g, ' ')");
+
+  // Q1: a visual family now
+  assert(await newDiagramViaMenu("Quadrant Chart"), "new quadrant chart via menu");
+  await sleep(500);
+  assert(
+    (await evalJs("document.getElementById('st-tier').textContent")) === "visual editing",
+    "Q1: a quadrant chart opens as a visual-editing family",
+  );
+  assert(
+    (await evalJs("[...document.querySelectorAll('.pal-chip .pal-label')].map((e) => e.textContent).join(',')")) === "Point",
+    "Q1: the palette offers a Point",
+  );
+  // the template every new chart starts from: both points and every label
+  // (the turned y-axis labels included) are selectable targets
+  await clickElement("#tb-fit");
+  await settle();
+  await sleep(300);
+  const templateKeys = await hitKeys();
+  assert(
+    templateKeys.join(",") === "group:q1,group:q2,group:q3,group:q4,group:title,group:x,group:x/end,group:y,group:y/end,node:p1,node:p2",
+    "Q1: in the template, both points and every label are selectable",
+    templateKeys.join(","),
+  );
+  assert(await clickHit("group", "y/end"), "Q1: a turned y-axis label is selectable");
+  assert((await fieldValue("#p-axis-start")) === "Low" && (await fieldValue("#p-axis-end")) === "High", "Q1: the panel shows the y axis", await panelText());
+
+  // Q2: a document typed in the text pane
+  await evalJs(`(() => {
+    const ta = document.getElementById("me-text");
+    ta.focus();
+    ta.value = ${JSON.stringify([
+      "quadrantChart",
+      "    title Priorities",
+      "    x-axis Low --> High",
+      "    quadrant-1 Plan",
+      "    Task A: [0.3, 0.6]",
+      "    Task B: [0.8, 0.2]",
+      "",
+    ].join("\n"))};
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    window.__meSync.textPane.flush();
+    return "typed";
+  })()`);
+  await settle();
+  await sleep(900);
+  await clickElement("#tb-fit");
+  await settle();
+  await sleep(400);
+  const error = await evalJs("(() => { const e = document.getElementById('me-canvas-error'); return e.hidden ? null : e.textContent.slice(0, 140); })()");
+  assert(error === null, "Q2: the document renders in the canvas", String(error));
+  const typed = await textOf();
+  assert(typed.split("\n").slice(0, 6).join("\n") === ["quadrantChart", "    title Priorities", "    x-axis Low --> High", "    quadrant-1 Plan", "    Task A: [0.3, 0.6]", "    Task B: [0.8, 0.2]"].join("\n"), "Q2: the text reads as typed", JSON.stringify(typed));
+  assert((await evalJs("document.getElementById('st-counts').textContent")).startsWith("2 nodes"), "Q2: the status bar counts the points");
+
+  // Q3: every element mermaid draws with an address is mapped
+  const keys = await hitKeys();
+  assert(keys.join(",") === "group:q1,group:title,group:x,group:x/end,node:p1,node:p2", "Q3: the points and every label are selectable targets", keys.join(","));
+  const plot = await plotScreen();
+  assert(plot !== null && plot.w > 100 && plot.h > 100, "Q3: the plot square is measured", JSON.stringify(plot));
+
+  // Q4: a point's properties
+  assert(await clickHit("node", "p1"), "Q4: a point is selectable");
+  assert((await fieldValue("#p-label")) === "Task A" && (await fieldValue("#p-px")) === "0.3" && (await fieldValue("#p-py")) === "0.6", "Q4: the panel shows its label and chart coordinates", await panelText());
+  assert((await evalJs("(() => { const e = document.getElementById('p-px'); return !!e && !e.disabled && e.type === 'number'; })()")) === true, "Q4: the position is editable");
+
+  // Q5: a drag writes where the point was dropped (x rightwards, y upwards)
+  const dot0 = await dotOf("Task A");
+  const before = await coordsOf("Task A");
+  const dx = plot.w * 0.2;
+  const dy = -plot.h * 0.25;
+  const expected = await chartAt(dot0.x + dx, dot0.y + dy);
+  await dragNode("p1", dx, dy);
+  const after = await coordsOf("Task A");
+  assert(after !== null && Math.abs(after.x - expected.x) < 0.002 && Math.abs(after.y - expected.y) < 0.002, "Q5: the drag writes the chart coordinates of the drop", JSON.stringify({ before, expected, after }));
+  assert(after.x > before.x && after.y > before.y, "Q5: dragged right and up, both coordinates grow (y is upwards)", JSON.stringify({ before, after }));
+  const dot1 = await dotOf("Task A");
+  assert(Math.abs(dot1.x - (dot0.x + dx)) < 2 && Math.abs(dot1.y - (dot0.y + dy)) < 2, "Q5: the dot lands where it was dropped", JSON.stringify({ dot0, dot1, dx, dy }));
+  assert(await clean(), "Q5: still renders");
+  assert(!(await textOf()).includes("me-pin"), "Q5: no editor pin - the position is mermaid's own text");
+  await screenshot("58-quadrant-drag.png");
+
+  // Q6: a point cannot leave the chart
+  await dragNode("p1", plot.w, plot.h);
+  const corner = await coordsOf("Task A");
+  assert(corner !== null && corner.x === 1 && corner.y === 0, "Q6: dragged past the plot, the point stops at its corner", JSON.stringify(corner));
+  assert(await clean(), "Q6: still renders");
+
+  // Q7: one undo step brings it back
+  await clickElement("#tb-undo");
+  await settle();
+  await sleep(400);
+  assert(JSON.stringify(await coordsOf("Task A")) === JSON.stringify(after), "Q7: undo restores the position", JSON.stringify(await coordsOf("Task A")));
+
+  // Q8: renaming from the panel
+  assert(await clickHit("node", "p1"), "Q8: the point is selected again");
+  await setField("#p-label", "Renamed");
+  let text = await textOf();
+  assert(/^\s{4}Renamed: \[/m.test(text) && !text.includes("Task A"), "Q8: a point's label is its name in the text", JSON.stringify(text));
+
+  // Q9: the chart's labels are selectable by their text and editable
+  assert(await clickHit("group", "title"), "Q9: the title is selectable");
+  // (the panel's headings are upper-cased by CSS; innerText reflects that)
+  assert((await panelText()).toLowerCase().startsWith("title title") && (await fieldValue("#p-label")) === "Priorities", "Q9: the panel shows the title", await panelText());
+  await setField("#p-label", "Renamed title");
+  assert(/^\s{4}title Renamed title$/m.test(await textOf()), "Q9: the title is written", JSON.stringify(await textOf()));
+  assert(await clickHit("group", "q1"), "Q9: a quadrant label is selectable");
+  assert((await panelText()).toLowerCase().startsWith("quadrant 1 label"), "Q9: the panel names the quadrant", await panelText());
+  await setField("#p-label", "Do first");
+  assert(/^\s{4}quadrant-1 Do first$/m.test(await textOf()), "Q9: the quadrant label is written", JSON.stringify(await textOf()));
+  assert(await clickHit("group", "x/end"), "Q9: an axis end label is selectable");
+  assert((await fieldValue("#p-axis-start")) === "Low" && (await fieldValue("#p-axis-end")) === "High", "Q9: the panel shows both labels of the axis", await panelText());
+  await setField("#p-axis-end", "Top");
+  assert(/^\s{4}x-axis Low --> Top$/m.test(await textOf()), "Q9: the end label is written, the start kept", JSON.stringify(await textOf()));
+
+  // Q10: a label renames inline (double-click), as a node does
+  assert(await dblClickHit("group", "q1"), "Q10: double-click on a quadrant label");
+  assert((await evalJs("!document.getElementById('me-inline-edit').hidden && document.getElementById('me-inline-edit').value")) === "Do first", "Q10: the inline editor opens on the label", String(await evalJs("document.getElementById('me-inline-edit').value")));
+  await escape();
+  assert((await evalJs("document.getElementById('me-inline-edit').hidden")) === true, "Q10: Escape closes it unchanged");
+
+  // Q11: point styles - only what mermaid accepts reaches the text
+  assert(await clickHit("node", "p1"), "Q11: the point is selected");
+  await setField("#p-pcolor", "#ff0000");
+  assert((await textOf()).includes(" color: #ff0000"), "Q11: a colour is written", JSON.stringify(await textOf()));
+  assert((await dotOf("Renamed")).fill === "#ff0000", "Q11: and drawn on the dot", String((await dotOf("Renamed")).fill));
+  await setField("#p-pradius", "9");
+  assert((await textOf()).includes("radius: 9, color: #ff0000"), "Q11: the radius is written in a fixed order", JSON.stringify(await textOf()));
+  await setField("#p-pcolor", "red");
+  text = await textOf();
+  assert(!text.includes("red") && text.includes("radius: 9"), "Q11: a value mermaid rejects is never written", JSON.stringify(text));
+  assert((await fieldValue("#p-pcolor")) === "", "Q11: the field shows it was dropped", String(await fieldValue("#p-pcolor")));
+  assert(await clean(), "Q11: still renders");
+  await screenshot("59-quadrant-styles.png");
+
+  // Q12: delete
+  assert(await clickHit("node", "p2"), "Q12: the other point is selected");
+  await deleteSelected();
+  text = await textOf();
+  assert(!text.includes("Task B") && text.includes("Renamed: ["), "Q12: deleting a point removes its line only", JSON.stringify(text));
+  assert(await clean(), "Q12: still renders");
+  assert(await clickHit("group", "q1"), "Q12: the quadrant label is selected");
+  await deleteSelected();
+  assert(!(await textOf()).includes("quadrant-1"), "Q12: deleting a quadrant label removes it");
+
+  // Q13: the palette - a click adds a point, a drop adds it where it lands
+  await clickElement(".pal-chip");
+  await settle();
+  await sleep(500);
+  const clicked = await coordsOf("Point");
+  assert(clicked !== null && clicked.x >= 0 && clicked.x <= 1 && clicked.y >= 0 && clicked.y <= 1, "Q13: clicking the chip adds a point inside the chart", JSON.stringify(clicked));
+  const plot2 = await plotScreen();
+  const origin = await evalJs(`(() => {
+    const b = window.__meCanvas.plotBox;
+    const ctm = document.querySelector('#me-canvas svg').getScreenCTM();
+    return { x: ctm.a * b.x + ctm.e, y: ctm.d * (b.y + b.h) + ctm.f };
+  })()`);
+  const dropX = origin.x + plot2.w * 0.75;
+  const dropY = origin.y - plot2.h * 0.8;
+  const dropWant = await chartAt(dropX, dropY);
+  await dragChip(0, dropX, dropY);
+  const dropped = await coordsOf("Point");
+  assert(Math.abs(dropped.x - dropWant.x) < 0.002 && Math.abs(dropped.y - dropWant.y) < 0.002, "Q13: a point dropped on the plot takes the drop's coordinates", JSON.stringify({ dropWant, dropped }));
+  assert((await textOf()).match(/^\s*Point: \[/gm).length === 2, "Q13: two points named Point, both kept");
+  // the renderer lists the last-declared point first (tagged `pt:Point@2`):
+  // the dropped one, drawn at the drop
+  const dots = await dotsOf("Point");
+  const drawn = { x: dots[0]?.x, y: dots[0]?.y };
+  assert(dots.length === 2 && Math.abs(drawn.x - dropX) < 3 && Math.abs(drawn.y - dropY) < 3, "Q13: its dot is drawn at the drop", JSON.stringify({ drawn, dots, dropX, dropY }));
+  assert(await clean(), "Q13: still renders");
+
+  // Q13b: two points of one name are told apart - dragging one moves it alone
+  const mapped = await canvasNodeIds();
+  assert([...mapped].sort().join(",") === "p1,p2,p3", "Q13b: all three points are mapped, the same-named ones separately", mapped.join(","));
+  const firstBefore = await coordsOf("Renamed");
+  const pointLines = async () => (await textOf()).split("\n").filter((l) => /^\s*Point: \[/.test(l));
+  const linesBefore = await pointLines();
+  await dragNode("p2", plot2.w * -0.15, 0);
+  const linesAfter = await pointLines();
+  assert(linesAfter.length === 2 && linesAfter[1] === linesBefore[1] && linesAfter[0] !== linesBefore[0], "Q13b: dragging the first Point moves that point only", JSON.stringify({ linesBefore, linesAfter }));
+  assert(JSON.stringify(await coordsOf("Renamed")) === JSON.stringify(firstBefore), "Q13b: the other point is untouched");
+  await clickElement("#tb-undo");
+  await settle();
+  await sleep(400);
+
+  // Q14: the chart's own form (the Add popover runs the Diagram menu's action)
+  await clickElement("#tb-addnode");
+  await sleep(250);
+  const opened = await evalJs(`(() => {
+    const btn = [...document.querySelectorAll('#me-menu-layer .me-menu button')].find((b) => b.textContent.trim() === "Labels and axes…");
+    if (!btn) return false;
+    btn.click();
+    return true;
+  })()`);
+  await settle();
+  await sleep(500);
+  assert(opened === true, "Q14: the chart form is offered");
+  assert((await panelText()).toLowerCase().startsWith("chart title") && (await fieldValue("#qc-title")) === "Renamed title", "Q14: the form shows the chart's text", await panelText());
+  assert((await evalJs("document.getElementById('qc-y-end').disabled")) === true, "Q14: no end label before the axis has a start");
+  await setField("#qc-y", "Bottom");
+  assert(/^\s{4}y-axis Bottom$/m.test(await textOf()), "Q14: a new axis is written", JSON.stringify(await textOf()));
+  assert((await evalJs("document.getElementById('qc-y-end').disabled")) === false, "Q14: its end label can be written now");
+  await setField("#qc-y-end", "Top");
+  await setField("#qc-q3", "Skip");
+  text = await textOf();
+  assert(/^\s{4}y-axis Bottom --> Top$/m.test(text) && /^\s{4}quadrant-3 Skip$/m.test(text), "Q14: the axis and the quadrant label are written", JSON.stringify(text));
+  await screenshot("60-quadrant-form.png");
+  await setField("#qc-q3", "");
+  await setField("#qc-title", "");
+  text = await textOf();
+  assert(!text.includes("quadrant-3") && !text.includes("    title "), "Q14: an emptied field removes its statement", JSON.stringify(text));
+  assert(await clean(), "Q14: still renders");
+  await evalJs("document.getElementById('qc-close').click()");
+  await sleep(250);
+  assert((await evalJs("document.getElementById('me-props').hidden")) === true, "Q14: Close hides the form");
+
+  // Q15: the rendered output agrees with the canvas
+  const counts = await evalJs(`(() => ({
+    canvas: document.querySelectorAll('#me-canvas svg g.data-point').length,
+    output: document.querySelectorAll('#me-output svg g.data-point').length,
+    points: window.__meSync.doc.model.statements.filter((s) => s.kind === "point").length,
+  }))()`);
+  assert(counts.canvas === counts.output && counts.output === counts.points && counts.points === 3, "Q15: canvas, output and model draw the same three points", JSON.stringify(counts));
+
+  // Q16: markdown labels. A quadrant's label is hit by its text, never by
+  // its whole quadrant (the plot stays free to pan); a y-axis label by its
+  // turned text; a markdown-named point drags like any other; a rename
+  // keeps a label's form.
+  await evalJs(`(() => {
+    const ta = document.getElementById("me-text");
+    ta.focus();
+    ta.value = ${JSON.stringify([
+      "quadrantChart",
+      "    quadrant-2 \"`**Bold label`\"",
+      "    y-axis \"`**Bottom**`\" --> Top",
+      "    \"`**Bold point`\": [0.3, 0.6]",
+      "",
+    ].join("\n"))};
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    window.__meSync.textPane.flush();
+    return "typed";
+  })()`);
+  await settle();
+  await sleep(900);
+  await clickElement("#tb-fit");
+  await settle();
+  await sleep(400);
+  assert(await clean(), "Q16: a document with markdown labels renders");
+  const mdKeys = await hitKeys();
+  assert(mdKeys.join(",") === "group:q2,group:y,group:y/end,node:p1", "Q16: every markdown label and the point are mapped", mdKeys.join(","));
+  const mdBoxes = await evalJs(`(() => {
+    const entry = [...window.__meCanvas.hitInfo.entries()].find(([, i]) => i.kind === "group" && i.key === "q2");
+    const quadrant = document.querySelector('#me-canvas svg g.quadrant[data-id="quadrant-2"] > rect');
+    const h = entry[0].getBoundingClientRect();
+    const q = quadrant.getBoundingClientRect();
+    const y = [...window.__meCanvas.hitInfo.entries()].find(([, i]) => i.kind === "group" && i.key === "y")[0].getBoundingClientRect();
+    return { hit: { w: h.width, h: h.height }, quadrant: { w: q.width, h: q.height }, yHit: { w: y.width, h: y.height } };
+  })()`);
+  assert(mdBoxes.hit.h < mdBoxes.quadrant.h / 2 && mdBoxes.hit.w < mdBoxes.quadrant.w / 2, "Q16: a quadrant label is hit by its text, not by its quadrant", JSON.stringify(mdBoxes));
+  assert(mdBoxes.yHit.h > mdBoxes.yHit.w * 1.5, "Q16: a y-axis label is hit by its turned (vertical) text", JSON.stringify(mdBoxes.yHit));
+  assert(await clickHit("group", "y"), "Q16: the y-axis start label is selectable");
+  assert((await fieldValue("#p-axis-start")) === "**Bottom**", "Q16: the panel shows the label's text without the quotes", await panelText());
+  assert(await clickHit("group", "q2"), "Q16: the markdown quadrant label is selectable");
+  await setField("#p-label", "**Louder label**");
+  text = await textOf();
+  assert(text.includes("quadrant-2 \"`**Louder label**`\""), "Q16: renaming keeps it a markdown string", JSON.stringify(text));
+  const plot3 = await plotScreen();
+  const mdName = "**Bold point";
+  const mdBefore = await coordsOf(mdName);
+  assert(mdBefore !== null, "Q16: the markdown-named point is read", JSON.stringify(await textOf()));
+  await dragNode("p1", plot3.w * 0.1, plot3.h * 0.1);
+  const mdAfter = await coordsOf(mdName);
+  assert(mdAfter !== null && (mdAfter.x !== mdBefore.x || mdAfter.y !== mdBefore.y), "Q16: it drags", JSON.stringify({ mdBefore, mdAfter }));
+  assert(/^\s*"`\*\*Bold point`": \[/m.test(await textOf()), "Q16: and keeps its markdown name", JSON.stringify(await textOf()));
+  assert(await clean(), "Q16: still renders");
+
+  console.log("QUADTEST DONE");
+  process.exit(0);
+}
+
 console.log(`unknown phase: ${phase}`);
 process.exit(5);

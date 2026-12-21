@@ -17,6 +17,7 @@ import {
   NAMED_SHAPES,
   allItems,
   SEQ_ARROWS,
+  quadLabelText,
 } from "../.gate/engine.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -199,4 +200,34 @@ test("mindmap fixture uses every mermaid v13 shape; pie fixture uses every pie e
   assert.ok(pie.title, "pie title used");
   assert.equal(pie.showData, true, "pie showData used");
   assert.ok(pie.slices.length >= 3, "pie slices used");
+});
+
+test("quadrant fixture uses every statement: title, accessibility text, both axes, four quadrants, styled and classed points", () => {
+  const m = model("elements-quadrant.mmd").model;
+  const kinds = new Set(m.statements.map((s) => s.kind));
+  for (const k of ["title", "accTitle", "accDescr", "axis", "quadrant", "point", "classDef"]) {
+    assert.ok(kinds.has(k), `quadrant statement used: ${k}`);
+  }
+  assert.equal(m.statements.some((s) => s.kind === "raw"), false, "every statement is structured");
+  assert.ok(m.statements.some((s) => s.kind === "accDescr" && s.text.includes("\n")), "a multi-line description used");
+  const axes = m.statements.filter((s) => s.kind === "axis");
+  assert.ok(axes.some((a) => a.axis === "x" && a.end), "x-axis with an end label used");
+  assert.ok(axes.some((a) => a.axis === "y" && !a.end && !a.arrow), "y-axis with a start label only used");
+  assert.ok(axes.some((a) => a.arrow), "an axis arrow without an end label used");
+  assert.deepEqual(
+    m.statements.filter((s) => s.kind === "quadrant").map((q) => q.n).sort(),
+    [1, 2, 3, 4],
+    "all four quadrant labels used",
+  );
+  const points = m.statements.filter((s) => s.kind === "point");
+  assert.ok(
+    points.some((p) => !p.label.md && p.className === null && Object.values(p.styles).every((v) => v === null)),
+    "a plain point used",
+  );
+  assert.ok(points.some((p) => !p.label.md && quadLabelText(p.label).startsWith('"')), "a quoted label used");
+  assert.ok(points.some((p) => p.label.md), "a markdown label used");
+  assert.ok(points.some((p) => p.className), "a classed point (`:::`) used");
+  const styled = points.find((p) => p.styles.radius !== null);
+  assert.ok(styled && styled.styles.color !== null && styled.styles.strokeColor !== null && styled.styles.strokeWidth !== null, "every point style used: radius, color, stroke-color, stroke-width");
+  assert.ok(m.statements.some((s) => s.kind === "classDef" && s.styles.radius !== null), "classDef used");
 });

@@ -8,6 +8,7 @@ import { parseFlowchart, serializeFlowchart, headAllowedForLine } from "./flowch
 import { parseGeneric, serializeGeneric } from "./generic";
 import { parseMindmap, serializeMindmap } from "./mindmap";
 import { parsePie, serializePie } from "./pie";
+import { parseQuadrant, serializeQuadrant } from "./quadrant";
 import { parseSequence, serializeSequence } from "./sequence";
 import { parseStateDiagram, serializeStateDiagram } from "./statediagram";
 import { splitLines, maskComments } from "./text";
@@ -49,6 +50,22 @@ export {
 export type { ShapeInfo, NamedShapeInfo } from "./shapes";
 export { seqBranchKeyword, SEQ_ARROWS, SEQ_ARROW_FORMS, seqArrowToken } from "./sequence";
 export { allItems } from "./ops";
+export {
+  quadPoints,
+  quadPointByKey,
+  quadTitle,
+  quadQuadrant,
+  quadAxisStart,
+  quadAxisEnd,
+  quadLabelText,
+  formatCoord,
+  clampCoord,
+  chartPointOf,
+  svgPointOf,
+  validQuadStyles,
+  QUAD_LABEL_KEYS,
+} from "./quadrant";
+export type { QuadLabelKey } from "./quadrant";
 export { findMermaidFence } from "./mdfence";
 export { parseAstId, baseAstId, astNode, astEdge, astGroup } from "./astmap";
 export { splitLines } from "./text";
@@ -195,6 +212,15 @@ export function parseDiagram(text: string): ParseResult {
         model = r.model;
         break;
       }
+      case "quadrant": {
+        const r = parseQuadrant(body);
+        if ("error" in r) return { ok: false, error: r.error };
+        model = r.model;
+        // A statement kept verbatim limits nothing here (points, labels and
+        // positions are structured), but it counts as unparsed text.
+        degraded = r.model.statements.some((s) => s.kind === "raw");
+        break;
+      }
       default: {
         model = parseGeneric(body).model;
         break;
@@ -267,6 +293,9 @@ export function pinCommentLine(pin: PinComment): string {
       break;
     case "pie":
       out.push(...serializePie(doc.model));
+      break;
+    case "quadrant":
+      out.push(...serializeQuadrant(doc.model));
       break;
     case "text":
       out.push(...serializeGeneric(doc.model));

@@ -201,8 +201,30 @@ below is in the shipped build; unchecked lines are open.
       box); sizes come from the label text. Resizing would mean drawing
       something mermaid does not, which breaks render parity. Revisit only
       if a mermaid release adds a node size
-- [ ] Structured models for more families (timeline, gantt basics, quadrant,
-      block) with palette ops
+- [x] Quadrant charts (v0.1.8): a structured model that is mermaid's
+      statement list, in document order - the order is part of the drawing
+      (the first-declared point is on top, the title's `data-ast` id is its
+      statement ordinal); a repeated `title`, `quadrant-N` or axis
+      statement yields to the last one, as in mermaid. A drag writes the
+      chart's own coordinates (no editor pin), clamped to 0…1 and spelled
+      the only way mermaid's lexer accepts; points are hit by `data-ast`,
+      same-named ones told apart, the labels by `data-id`, hit by their
+      text so the plot stays free to pan; point styles are validated by the
+      engine (mermaid rejects the whole diagram over `color: red`);
+      Diagram ▸ Labels and axes edits the chart's text. `classDef`s and a
+      point's `:::class` are kept and written back unchanged, but not yet
+      edited from the panel. Proven through
+      stock mermaid (`tests/quadrant.test.mjs`: 25 documents draw
+      identically, markup and warning set included, with nothing left
+      verbatim; the coordinate math equals mermaid's own layout) and with
+      real pointer input (`quadtest`, 79 checks)
+- [ ] Structured models for more families (timeline, gantt basics, block)
+      with palette ops. Block diagrams are the closest to a flowchart
+      (labelled blocks, arrows, composites; the renderer tags both
+      `block:<id>` and `edge:<a>-><b>`), but they place everything on an
+      author-controlled grid (`columns`, column spans, `space`) and label
+      edges only in quotes (`A-- "x" -->B`): a grid model with cell moves,
+      not pins
 - [x] Sequence frames (loop/alt/par/opt/break/critical/rect) as
       structured, editable items (v0.1.6): palette chips, label-box
       selection, condition editing, messages/notes added into frames,
@@ -214,13 +236,12 @@ below is in the shipped build; unchecked lines are open.
       classes in the properties panel; Diagram ▸ Styles and classes lists
       the `classDef`s (add, rename with members following, restyle,
       delete) - names kept safe for mermaid's lexer, refused edits restore
-      the field; proven through stock mermaid and `styletest`. Open: the
-      same for class/state diagrams (their `classDef`/`style` are verbatim
-      lines today) and for edges (`linkStyle`, `style` on an edge id)
-- [ ] Styling panel for class and state diagrams. Edges are done (v0.1.8):
-      a link's own `linkStyle` from the properties panel, structured per
-      edge and written with the edge's number in mermaid's link order - the
-      numbering the link-form gate keeps true
+      the field; proven through stock mermaid and `styletest`. Edges
+      followed (v0.1.8): a link's own `linkStyle` from the properties
+      panel, structured per edge and written with the edge's number in
+      mermaid's link order - the numbering the link-form gate keeps true
+- [ ] Styling panel for class and state diagrams (their `classDef`/`style`
+      are verbatim lines today)
 - [ ] Multi-document tabs
 
 ## v0.4 — polish
