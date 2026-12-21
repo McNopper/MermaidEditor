@@ -161,10 +161,19 @@ export function gTaskTagId(task: GanttTask): string | null {
   return id !== undefined && id.length > 0 ? id : null;
 }
 
-/** The id the renderer tags the task's bar with (`t:<id>`). */
+/** The id the renderer tags the task's bar with (`t:<id>`). A repeated id
+ *  gets mermaid's counter: `x`, `x@2`, `x@3` in statement order. */
 export function gTaskAstId(m: GanttModel, task: GanttTask): string {
   const explicit = gTaskTagId(task);
-  if (explicit !== null) return explicit;
+  if (explicit !== null) {
+    let repeats = 0;
+    for (const t of gTasks(m)) {
+      if (gTaskTagId(t) !== explicit) continue;
+      repeats += 1;
+      if (t === task) return repeats === 1 ? explicit : `${explicit}@${repeats}`;
+    }
+    return explicit;
+  }
   let n = 0;
   for (const t of gTasks(m)) {
     if (gTaskTagId(t) === null) n += 1;

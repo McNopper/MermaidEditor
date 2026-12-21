@@ -759,7 +759,10 @@ export type MeOp =
   | { op: "addSection"; name?: string }
   /** Append a gantt task (`<label> : <tags>`), into the section `into`
    *  names when given. */
-  | { op: "addTask"; label?: string; tags?: string; into?: string };
+  | { op: "addTask"; label?: string; tags?: string; into?: string }
+  /** A gantt task's own data (`: a1, 2026-01-01, 10d`), kept as mermaid
+   *  reads it (null/empty: refused - a task is its `label : tags`). */
+  | { op: "setTaskTags"; key: string; tags: string | null };
 
 // ---------------------------------------------------------------- stats
 

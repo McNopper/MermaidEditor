@@ -22,8 +22,8 @@ an element on the canvas highlights its source line in the text.
 
 ### Visual editing (tier "visual")
 
-Flowchart, sequence, class, state, ER, mindmap, pie, quadrant and timeline
-diagrams have a structured model behind the canvas:
+Flowchart, sequence, class, state, ER, mindmap, pie, quadrant, timeline and
+gantt diagrams have a structured model behind the canvas:
 
 - **Add** nodes/elements from a palette (shapes for flowcharts, participants
   and frames — Loop, Alt, Par, Opt, Break, Critical, Rect — for sequence,
@@ -75,11 +75,12 @@ diagrams have a structured model behind the canvas:
   rejects is never written), the title, both axis labels and the four
   quadrant labels edit in the properties panel, by double-click, or in one
   **Diagram ▸ Labels and axes** form
-- **Timelines**: a time period, its events, the section names and the
-  title are selectable and editable (palette: Period, Event, Section), each
-  written back in its own form (`2004 : A : B`, `section One`, `title T`);
-  a label the grammar cannot express (`A : B` — the statement splits on
-  ` : `) is refused rather than corrupted
+- **Timelines and gantt charts**: a time period, its events, the section
+  names and the title of a timeline - and a task (its label and mermaid's
+  own task data), the section names and the title of a gantt chart - are
+  selectable and editable (palette chips per family), each written back in
+  its own form; a label the grammar cannot express is refused rather than
+  corrupted (a timeline's ` : ` split, a gantt task label's colon)
 - **Rename** by double-click; **delete** with the Del key (deleting a node
   removes its edges)
 - A properties panel edits labels, shapes, arrowheads (the whole **mermaid
@@ -96,7 +97,7 @@ diagrams have a structured model behind the canvas:
 ### Everything else (tier "preview")
 
 All remaining mermaid 13 diagram families — agentflow, C4, architecture,
-block, kanban, gantt, gitGraph, journey, radar, sankey,
+block, kanban, gitGraph, journey, radar, sankey,
 xychart, treemap, packet, requirement, zenuml, usecase, cynefin and
 anything unrecognized — render live from the text and stay editable there.
 The New-diagram menu ships a render-tested template for each.
@@ -168,7 +169,7 @@ npm run gate       # the verification gate (see below)
 ```
 
 The gate runs, in order: frontend build (which also regenerates the About
-credits) · `tsc --noEmit` · ESLint · the headless engine test suite (541
+credits) · `tsc --noEmit` · ESLint · the headless engine test suite (560
 tests: parse/serialize round-trips for every diagram family, visual ops,
 path surgery, edge routing and pin-layout math, comment pins, **render
 smoke tests** for every template, fixture and shape through mermaid 13 in
@@ -212,8 +213,9 @@ node tools/ui-run.mjs labeltest  # edge labels stay readable when edges are re-r
 node tools/ui-run.mjs linktest   # every link form survives the editor: open, labelled, combined links
 node tools/ui-run.mjs quadtest   # quadrant charts: a point dragged to its coordinates, labels, styles, palette drop, the chart form
 node tools/ui-run.mjs timelinetest  # timelines: periods, events, sections and the title edited in their own forms
+node tools/ui-run.mjs gantttest  # gantt: tasks with mermaid's own task data, sections and the title
 $env:ME_UI_LAUNCH_FILE = "diagram.mmd"; node tools/ui-run.mjs launchtest  # a file named on the command line; a second launch hands over its file
-node tools/ui-run.mjs renderall  # all 47 fixtures render; the editor canvas matches the plain mermaid render
+node tools/ui-run.mjs renderall  # all 48 fixtures render; the editor canvas matches the plain mermaid render
 ```
 
 Individual commands: `npm test` (engine), `npm run lint`, `npm run

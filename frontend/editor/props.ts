@@ -10,6 +10,8 @@ import {
   allItems,
   SEQ_ARROWS,
   classDefNameForModel,
+  gTaskByKey,
+  gTitle,
   headAllowedForLine,
   quadAxisEnd,
   quadAxisStart,
@@ -492,6 +494,33 @@ export class PropsPanel {
       }
       return null;
     }
+
+    if (m.kind === "gantt") {
+      const heading = (title: string): string => `<h3>${escapeHtml(title)}</h3>`;
+      if (sel.key === "title") {
+        return heading("Title") + this.field("p-label", "Title", gTitle(m)?.text ?? "") + deleteBtn;
+      }
+      const task = gTaskByKey(m, sel.key);
+      if (task) {
+        return (
+          heading("Task") +
+          this.field("p-label", "Label", task.label) +
+          this.field("p-tags", "Task data", task.tags, "a1, 2026-01-01, 10d") +
+          `<i class="hint">mermaid's own task data: an id, a start (<code>2026-01-01</code>, <code>after a1</code>) and a length (<code>10d</code>, <code>until 2026-02-01</code>); <code>milestone</code>, <code>done</code>, <code>crit</code> and <code>active</code> go among them</i>` +
+          deleteBtn
+        );
+      }
+      const section = m.statements.find((s) => s.kind === "section" && s.key === sel.key);
+      if (section && section.kind === "section") {
+        return (
+          heading("Section") +
+          this.field("p-label", "Name", section.name) +
+          `<button id="p-addtask">Add task</button>` +
+          deleteBtn
+        );
+      }
+      return null;
+    }
     return null;
   }
 
@@ -834,6 +863,17 @@ export class PropsPanel {
     });
     document.getElementById("p-addperiod")?.addEventListener("click", () => {
       this.handlers.onOp({ op: "addPeriod", label: "Period", event: "Event", into: sel.key });
+    });
+    // A gantt chart grows through its panel too: a task into the section.
+    document.getElementById("p-addtask")?.addEventListener("click", () => {
+      this.handlers.onOp({ op: "addTask", label: "Task", tags: "1d", into: sel.key });
+    });
+    // A gantt task's data is mermaid's own: kept as written; an emptied
+    // one is refused (a task is its `label : tags`).
+    const tagsEl = document.getElementById("p-tags") as HTMLInputElement | null;
+    tagsEl?.addEventListener("change", () => {
+      const tags = (tagsEl.value ?? "").trim();
+      if (tags.length > 0) this.handlers.onOp({ op: "setTaskTags", key: sel.key, tags });
     });
 
     deleteBtn?.addEventListener("click", () => {

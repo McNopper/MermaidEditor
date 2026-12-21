@@ -10,6 +10,8 @@ import {
   applyOp,
   docStats,
   allItems,
+  gTaskByKey,
+  gTitle,
   quadAxisEnd,
   quadAxisStart,
   quadPointByKey,
@@ -416,6 +418,13 @@ function srcLineOf(doc: MeDoc, sel: Selection): number | null {
       }
       return null;
     }
+    case "gantt": {
+      if (sel.key === "title") return gTitle(m)?.srcLine ?? null;
+      const task = gTaskByKey(m, sel.key);
+      if (task) return task.srcLine;
+      const section = m.statements.find((s) => s.kind === "section" && s.key === sel.key);
+      return section ? section.srcLine : null;
+    }
     case "quadrant": {
       // points are nodes; the title, the quadrant labels and the axis labels
       // (an end label: `<axis>/end`) are groups
@@ -498,6 +507,14 @@ function keyAtLine(doc: MeDoc, line: number): Selection | null {
           if (event) return { kind: "node", key: event.key };
         }
       }
+      return null;
+    }
+    case "gantt": {
+      const st = m.statements.find((s) => s.srcLine === line && s.kind !== "raw");
+      if (!st) return null;
+      if (st.kind === "task") return { kind: "node", key: st.key };
+      if (st.kind === "section") return { kind: "group", key: st.key };
+      if (st.kind === "title") return { kind: "group", key: "title" };
       return null;
     }
     default:

@@ -8,7 +8,7 @@ Every file here is validated by headless rendering through mermaid 13.0.0
 (`mermaid.initialize({ startOnLoad: false })` + `mermaid.render(id, text)` in
 Node) on every gate run — `tests/fixtures.test.mjs` renders each file, checks
 it detects as a known type and round-trips stably through the engine. **All
-47 files (36 families + 2 embedded documents + 9 element fixtures) render
+48 files (36 families + 2 embedded documents + 10 element fixtures) render
 OK.** Where a keyword has a `-beta` and a bare variant, the variant that
 renders under 13.0.0 is used (bare `treeView`/`venn`/`wardley`/`railroad-ebnf`
 are canonical in v13; `-beta` forms remain aliases).
@@ -39,6 +39,7 @@ syntax under its official names:
 | `elements-pie.mmd` | Pie Chart | `showData`, `title`, slices |
 | `elements-quadrant.mmd` | Quadrant Chart | `title`, `accTitle`, `accDescr` (one line and a `{ … }` block), `x-axis`/`y-axis` (with an end label, without, arrow without an end), `quadrant-1`…`quadrant-4` (plain, quoted, markdown), point (plain, quoted, markdown), `:::class`, point styles `radius`/`color`/`stroke-color`/`stroke-width`, `classDef` |
 | `elements-timeline.mmd` | Timeline | `title`, `accTitle`, `accDescr`, a period outside and inside `section`s, several events on a period (the ` : ` split), continuation events, a period without events, an event with a colon, labels as written (`v1.2`, `Q1'24`) |
+| `elements-gantt.mmd` | Gantt | `title`, `dateFormat`/`axisFormat`/`excludes`/`todayMarker`/`tickInterval`, a task outside and inside `section`s, every task-data form (id, `after`, length only, `until`, `milestone`, `done`/`crit`/`active`), labels as written (`"Quoted task"`, `Build v1.2 (x)`) |
 
 mermaid 13.0.0 details these fixtures pinned down (the engine matches them):
 composite states close with `}`; ER "one or more" on the right is `|{`
@@ -97,7 +98,7 @@ outside 0…1 is left out with a warning.
 
 ## Known failures
 
-None - all 47 files render with mermaid 13.0.0 as committed.
+None - all 48 files render with mermaid 13.0.0 as committed.
 
 ## Maintenance
 

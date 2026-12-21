@@ -145,7 +145,7 @@ export const DIAGRAM_TYPES: DiagramMeta[] = [
   {
     type: "gantt",
     label: "Gantt",
-    tier: "preview",
+    tier: "visual",
     template: T(`gantt
     title Project plan
     dateFormat YYYY-MM-DD

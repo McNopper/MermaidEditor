@@ -278,6 +278,28 @@ function categoriesFor(kind: string): CategoryDef[] {
           ],
         },
       ];
+    case "gantt":
+      return [
+        {
+          label: "Elements",
+          chips: [
+            {
+              kind: "task",
+              glyph: CHIP_ICONS.period,
+              label: "Task",
+              title: "a task bar, with mermaid's own task data",
+              build: () => [{ op: "addTask", label: "Task" }],
+            },
+            {
+              kind: "section",
+              glyph: CHIP_ICONS.section,
+              label: "Section",
+              title: "a section, and the tasks under it",
+              build: () => [{ op: "addSection", name: "Section" }],
+            },
+          ],
+        },
+      ];
     default:
       return [];
   }

@@ -13,15 +13,22 @@ gate can no longer pass a drawing that differs.
 
 ### Added
 
-- **Gantt charts get a structured model** (the editor layer follows): the
-  statements keep mermaid's order - it numbers the task bars (`task0`,
-  `task1`) and the id-less tasks' ids by it - with the task data
-  (`: a1, 2026-01-01, 10d`, `after a1, 1w`, `milestone, m1, ...`) kept as
-  written. What mermaid splits in ways this engine cannot reproduce (`;`
-  keeps the separator in the next statement's label) stays verbatim.
+- **Gantt charts edit visually**: the family moved from live preview to
+  visual editing. A task (its label and mermaid's own task data - an id, a
+  start, a length, `milestone`, the `done`/`crit`/`active` statuses, kept
+  as written), the section names and the title are selectable and
+  editable; the palette adds tasks and sections where the grammar reads
+  them back. The statements keep mermaid's order - it numbers the task
+  bars (`task0`, `task1`) and the id-less tasks' ids by it - and the
+  canvas maps each bar by the id the tags give (`t:<id>`), never by
+  position (the bars are drawn date-sorted). A task label may never hold a
+  colon (the first one splits the statement), so a rename refuses one;
+  what mermaid splits in ways this engine cannot reproduce (`;` keeps the
+  separator in the next statement's label) stays verbatim.
   `tests/gantt.test.mjs` proves through stock mermaid that the corpus
   draws identically after the round trip and that what mermaid rejects or
-  warns about is kept as written.
+  warns about is kept as written; `elements-gantt.mmd` covers every
+  element; `gantttest` drives it with real pointer input (24 checks).
 
 - **Timelines edit visually**: the family moved from live preview to visual
   editing. A time period, its events, the section names and the title are

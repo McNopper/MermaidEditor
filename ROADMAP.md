@@ -228,12 +228,13 @@ below is in the shipped build; unchecked lines are open.
       with real pointer input (`timelinetest`, 29 checks). A probe of the
       comparison helper caught its exact branch as dead code - see the
       "a gate that cannot fail is not a gate" note in AGENTS.md
-- [ ] Gantt basics: the engine is done (v0.1.11) - a structured model that
-      is mermaid's statement order (its `task<N>` numbering is the drawing),
-      task data kept as written, what mermaid splits unusually (`;`) kept
-      verbatim, `tests/gantt.test.mjs` (13 checks) - the editor layer
-      (palette, canvas mapping by `t:<id>`, panels) and the visual tier
-      follow
+- [x] Gantt basics (v0.1.11): the statements keep mermaid's order (its
+      `task<N>` numbering is the drawing), task data kept as written, what
+      mermaid splits unusually (`;`) kept verbatim (`tests/gantt.test.mjs`,
+      13 checks), and the editor layer with it - palette Task/Section
+      chips, canvas mapping by the `t:<id>` tags the tags give (never by
+      position: the bars are drawn date-sorted), task/section/title
+      panels, `elements-gantt.mmd`, and `gantttest` (24 checks)
 - [ ] Structured models for more families (block) with
       palette ops. Block diagrams are the closest to a flowchart
       (labelled blocks, arrows, composites; the renderer tags both

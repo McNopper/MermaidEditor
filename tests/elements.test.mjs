@@ -17,6 +17,7 @@ import {
   NAMED_SHAPES,
   allItems,
   SEQ_ARROWS,
+  gTaskTagId,
   quadLabelText,
 } from "../.gate/engine.mjs";
 
@@ -222,6 +223,34 @@ test("timeline fixture uses every element: title, sections, periods and their ev
   assert.equal(periods.some((p) => p.events.some((e) => e.text.includes(":"))), true, "an event with a colon used");
   assert.equal(periods.some((p) => p.period === "v1.2"), true, "a period label as written used");
   assert.equal(m.items.some((i) => i.kind === "raw"), false, "every statement is structured");
+});
+
+test("gantt fixture uses every element: title, the settings, sections and every task-data form", () => {
+  const m = model("elements-gantt.mmd").model;
+  const kinds = new Set(m.statements.map((s) => s.kind));
+  assert.ok(kinds.has("title") && kinds.has("setting") && kinds.has("section") && kinds.has("task"), "every statement used");
+  const settings = m.statements.filter((s) => s.kind === "setting").map((s) => s.text.split(/\s+/)[0]);
+  for (const kw of ["dateFormat", "axisFormat", "excludes", "todayMarker", "tickInterval"]) {
+    assert.ok(settings.includes(kw), `setting used: ${kw}`);
+  }
+  const tasks = m.statements.filter((s) => s.kind === "task");
+  const firstSection = m.statements.findIndex((s) => s.kind === "section");
+  assert.equal(
+    m.statements.some((s, i) => s.kind === "task" && i < firstSection),
+    true,
+    "a task outside every section used",
+  );
+  assert.ok(tasks.some((t) => gTaskTagId(t) !== null), "a task with its own id used");
+  assert.ok(tasks.some((t) => t.tags.startsWith("after ")), "a start after another task used");
+  assert.ok(tasks.some((t) => /^\d+[dwmy]$/i.test(t.tags)), "a length-only task used");
+  assert.ok(tasks.some((t) => t.tags.includes("until ")), "an end date used");
+  assert.ok(tasks.some((t) => t.tags.startsWith("milestone")), "a milestone used");
+  for (const status of ["done", "crit", "active"]) {
+    assert.ok(tasks.some((t) => t.tags.startsWith(`${status},`)), `status used: ${status}`);
+  }
+  assert.ok(tasks.some((t) => t.label === '"Quoted task"'), "a quoted label used");
+  assert.ok(tasks.some((t) => t.label === "Build v1.2 (x)"), "a label as written used");
+  assert.equal(m.statements.some((s) => s.kind === "raw"), false, "every statement is structured");
 });
 
 test("mindmap fixture uses every mermaid v13 shape; pie fixture uses every pie element", () => {

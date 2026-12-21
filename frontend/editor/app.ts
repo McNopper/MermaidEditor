@@ -474,6 +474,10 @@ export async function startApp(): Promise<void> {
         });
         menuItem(box, "Add section", () => sync.canvasOp({ op: "addSection", name: "Section" }));
         menuItem(box, "Add title", () => sync.canvasOp({ op: "rename", key: "title", label: "Timeline" }));
+      } else if (kind === "gantt") {
+        menuItem(box, "Add task", () => sync.canvasOp({ op: "addTask", label: "Task" }));
+        menuItem(box, "Add section", () => sync.canvasOp({ op: "addSection", name: "Section" }));
+        menuItem(box, "Add title", () => sync.canvasOp({ op: "rename", key: "title", label: "Plan" }));
       } else {
         const head = document.createElement("div");
         head.className = "menu-head";
@@ -623,6 +627,13 @@ export async function startApp(): Promise<void> {
           item("Add period", () => sync.canvasOp({ op: "addPeriod", label: "Period", event: "Event" })),
           item("Add section", () => sync.canvasOp({ op: "addSection", name: "Section" })),
           item("Add title", () => sync.canvasOp({ op: "rename", key: "title", label: "Timeline" })),
+        ];
+        break;
+      case "gantt":
+        base = [
+          item("Add task", () => sync.canvasOp({ op: "addTask", label: "Task" })),
+          item("Add section", () => sync.canvasOp({ op: "addSection", name: "Section" })),
+          item("Add title", () => sync.canvasOp({ op: "rename", key: "title", label: "Plan" })),
         ];
         break;
       default:

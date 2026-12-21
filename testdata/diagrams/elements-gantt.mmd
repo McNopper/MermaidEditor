@@ -1,0 +1,22 @@
+gantt
+    %% Every gantt element the editor offers, under its mermaid v13 name
+    %% Statements: title, the settings, section, and tasks with mermaid's
+    %% own task data (id, start, length - and the milestone/status forms)
+    title Project plan
+    dateFormat YYYY-MM-DD
+    axisFormat %d %b
+    excludes weekends
+    todayMarker off
+    tickInterval 1week
+    Before any section :a1, 2026-01-01, 5d
+    section Phase 1
+    Research :after a1, 1w
+    "Quoted task" :b1, 2026-01-12, 3d
+    Build v1.2 (x) :2026-01-15, until 2026-01-20
+    Finish :1d
+    Launch :milestone, m1, after a1, 0d
+    Done work :done, d1, 2026-01-02, 2d
+    Critical :crit, c1, after d1, 2d
+    Active :active, v1, after c1, 2d
+    section Phase 2
+    Ship :after v1, 3d

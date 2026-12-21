@@ -20,6 +20,7 @@ import { allItems } from "../engine/ops";
 import {
   chartPointOf,
   clampCoord,
+  gTaskByKey,
   quadAxisEnd,
   quadAxisStart,
   quadPointByKey,
@@ -356,6 +357,7 @@ export class Canvas {
     const edges = new Map<string, EdgeFacts>();
     this.groupMap = mapping.groups;
     this.groupHitBoxes = mapping.groupHitBoxes;
+    this.nodeHitBoxes = mapping.nodeHitBoxes;
     this.plotBox = mapping.plotBox;
     this.seqFacts = doc.model.kind === "sequence" ? collectSequenceFacts(doc, svg) : null;
     const isQuadrant = doc.model.kind === "quadrant";
@@ -714,9 +716,10 @@ export class Canvas {
       addHit("group", key, box);
     }
     for (const node of this.geom.nodes.values()) {
-      // node.bbox is the VISIBLE box (pin transform included) — never add
-      // baseDelta on top.
-      addHit("node", node.key, node.bbox);
+      // node.bbox is the VISIBLE box (pin transform included) - never add
+      // baseDelta on top. A node whose hit area is its bar and its label
+      // (a gantt task) brings its own.
+      addHit("node", node.key, this.nodeHitBoxes.get(node.key) ?? node.bbox);
     }
     // Edge hits: wide transparent strokes cloned from the rendered paths,
     // appended INTO the same container as the path (same coordinate space).
@@ -770,6 +773,9 @@ export class Canvas {
   /** Hit boxes of the groups that are hit by a part of themselves (sequence
    *  frames, quadrant chart labels), in root user units, by group key. */
   private groupHitBoxes: Map<string, Box> = new Map();
+  /** Hit boxes of nodes that are not their element's own box (a gantt
+   *  task: its bar and its label), in root user units, by node key. */
+  private nodeHitBoxes: Map<string, Box> = new Map();
   /** A quadrant chart's plot square in root user units (null elsewhere). */
   private plotBox: Box | null = null;
   private userW = 800;
@@ -1494,6 +1500,8 @@ export class Canvas {
         }
         return null;
       }
+      case "gantt":
+        return gTaskByKey(m, key)?.label ?? null;
       default:
         return null;
     }
@@ -1509,6 +1517,11 @@ export class Canvas {
     if (m.kind === "timeline") {
       if (key === "title") return m.title;
       const section = m.items.find((i) => i.kind === "section" && i.key === key);
+      return section && section.kind === "section" ? section.name : null;
+    }
+    if (m.kind === "gantt") {
+      if (key === "title") return m.statements.find((s) => s.kind === "title")?.text ?? null;
+      const section = m.statements.find((s) => s.kind === "section" && s.key === key);
       return section && section.kind === "section" ? section.name : null;
     }
     if (m.kind !== "quadrant") return null;

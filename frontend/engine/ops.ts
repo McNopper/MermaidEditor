@@ -1179,6 +1179,12 @@ function applyGantt(m: GanttModel, op: MeOp): void {
       }
       return;
     }
+    case "setTaskTags": {
+      const task = gTaskByKey(m, op.key);
+      const tags = op.tags?.trim() ?? "";
+      if (task && tags.length > 0) task.tags = tags;
+      return;
+    }
     default:
       return;
   }

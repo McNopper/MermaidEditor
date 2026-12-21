@@ -4,10 +4,19 @@
 // construct. Pure DOM reading - no mutation here.
 
 import { parseAstId } from "../engine/astmap";
-import { allItems, quadAxisEnd, quadAxisStart, quadPoints, quadQuadrant, quadTitle } from "../engine";
+import {
+  allItems,
+  gTasks,
+  gTaskAstId,
+  quadAxisEnd,
+  quadAxisStart,
+  quadPoints,
+  quadQuadrant,
+  quadTitle,
+} from "../engine";
 import { unionBox } from "../engine/routing";
 import type { Box } from "../engine/routing";
-import type { MeDoc, QuadrantModel, SeqFrame, TlPeriod, TimelineModel } from "../engine/types";
+import type { GanttModel, MeDoc, QuadrantModel, SeqFrame, TlPeriod, TimelineModel } from "../engine/types";
 import { rootRect } from "./edges";
 
 export interface EdgeElements {
@@ -24,6 +33,9 @@ export interface EntityMap {
    *  box, so the messages inside stay clickable) and quadrant chart labels
    *  (their text, so the plot stays free for panning and for its points). */
   groupHitBoxes: Map<string, Box>;
+  /** Hit boxes of nodes whose hit area is not their element's own box, in
+   *  svg-root user units: a gantt task's bar and its label together. */
+  nodeHitBoxes: Map<string, Box>;
   /** A quadrant chart's plot square (the four quadrant rects) in svg-root
    *  user units; null for every other family. */
   plotBox: Box | null;
@@ -98,6 +110,7 @@ export function mapEntities(doc: MeDoc, svg: SVGSVGElement): EntityMap {
     edges: new Map(),
     groups: new Map(),
     groupHitBoxes: new Map(),
+    nodeHitBoxes: new Map(),
     plotBox: null,
     edgeOrder: [],
   };
@@ -140,6 +153,14 @@ export function mapEntities(doc: MeDoc, svg: SVGSVGElement): EntityMap {
     let sections = 0;
     for (const item of doc.model.items) {
       if (item.kind === "section") queueEdge(`sec:${++sections}`, item.key);
+    }
+  } else if (doc.model.kind === "gantt") {
+    // Tasks are tagged `t:<id>` (the id the tags give, else mermaid's own
+    // `task<N>`) and sections `s:<name>`; the bars are drawn date-sorted,
+    // so the match is by the expected tag, never by position.
+    for (const task of gTasks(doc.model)) queueEdge(`gt:${gTaskAstId(doc.model, task)}`, task.key);
+    for (const s of doc.model.statements) {
+      if (s.kind === "section") queueEdge(`gs:${s.name}`, s.key);
     }
   }
 
@@ -241,6 +262,29 @@ export function mapEntities(doc: MeDoc, svg: SVGSVGElement): EntityMap {
         map.nodes.set(key, el as SVGGElement);
       } else if (key && ast.kind === "sec" && isG(el) && !map.groups.has(key)) {
         map.groups.set(key, el as SVGGElement);
+      }
+    } else if (doc.model.kind === "gantt") {
+      // `t:<id>` on the task's bar rect (its label text shares the id),
+      // `s:<name>` on the section's title text.
+      const queue = edgeQueues.get(`gt:${ast.name}`);
+      const key = queue?.shift();
+      if (ast.kind === "t" && key && !map.nodes.has(key)) {
+        const boxEl = el.querySelector("rect") ?? el;
+        const text = [...svg.querySelectorAll("text.taskText")].find(
+          (t) => t.getAttribute("data-id") === ast.name,
+        );
+        try {
+          const union = unionBox(rootRect(boxEl, svg), rootRect(text ?? boxEl, svg));
+          map.nodes.set(key, el as SVGGElement);
+          map.nodeHitBoxes.set(key, union);
+        } catch {
+          /* not measurable */
+        }
+      } else if (ast.kind === "s") {
+        const key2 = edgeQueues.get(`gs:${ast.name}`)?.shift();
+        if (key2 && isG(el) && !map.groups.has(key2)) {
+          map.groups.set(key2, el as SVGGElement);
+        }
       }
     }
   }
@@ -351,6 +395,8 @@ export function mapEntities(doc: MeDoc, svg: SVGSVGElement): EntityMap {
     mapQuadrantLabels(doc.model, svg, map);
   } else if (doc.model.kind === "timeline") {
     mapTimelineLabels(doc.model, svg, map);
+  } else if (doc.model.kind === "gantt") {
+    mapGanttLabels(doc.model, svg, map);
   }
 
   // Edge labels: match by data-id where mermaid provides one, else zip the
@@ -407,6 +453,36 @@ function mapRoutedEdge(
 /** Every period of a timeline, wherever the document groups it. */
 function timelinePeriods(m: TimelineModel): TlPeriod[] {
   return m.items.flatMap((i) => (i.kind === "section" ? i.periods : i.kind === "period" ? [i] : []));
+}
+
+/**
+ * The labels of a gantt chart as selectable groups, hit by their drawn
+ * text: the title (`text.titleText` - mermaid tags no id on it) and each
+ * section name (its `text.sectionTitle` carries `s:<name>`). Tasks are
+ * mapped as nodes.
+ */
+function mapGanttLabels(m: GanttModel, svg: SVGSVGElement, map: EntityMap): void {
+  const add = (key: string, el: Element | null): void => {
+    if (!el) return;
+    try {
+      const box = rootRect(el, svg);
+      if (box.w <= 0 || box.h <= 0) return;
+      map.groups.set(key, el as unknown as SVGGElement);
+      map.groupHitBoxes.set(key, box);
+    } catch {
+      /* not measurable */
+    }
+  };
+  if (m.statements.some((s) => s.kind === "title")) {
+    add("title", svg.querySelector("text.titleText"));
+  }
+  for (const s of m.statements) {
+    if (s.kind !== "section") continue;
+    const el = [...svg.querySelectorAll("text.sectionTitle")].find(
+      (t) => t.getAttribute("data-id") === s.name,
+    );
+    add(s.key, el ?? null);
+  }
 }
 
 /**
