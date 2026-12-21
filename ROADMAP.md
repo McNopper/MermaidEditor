@@ -235,13 +235,23 @@ below is in the shipped build; unchecked lines are open.
       chips, canvas mapping by the `t:<id>` tags the tags give (never by
       position: the bars are drawn date-sorted), task/section/title
       panels, `elements-gantt.mmd`, and `gantttest` (24 checks)
-- [ ] Structured models for more families (block) with
-      palette ops. Block diagrams are the closest to a flowchart
-      (labelled blocks, arrows, composites; the renderer tags both
-      `block:<id>` and `edge:<a>-><b>`), but they place everything on an
-      author-controlled grid (`columns`, column spans, `space`) and label
-      edges only in quotes (`A-- "x" -->B`): a grid model with cell moves,
-      not pins
+- [x] Structured block diagrams: a grid model with **cell moves**, not
+      pins. Block diagrams are the closest to a flowchart (labelled
+      blocks, arrows, composites; the renderer tags both `block:<id>` and
+      `edge:<a>-><b>`), but they place everything on an author-controlled
+      grid (`columns`, column spans, `space`) and label edges only in
+      quotes (`A-- "x" -->B`). mermaid's lexer treats line breaks as
+      blanks - the grid fills in declaration order - so a drag moves the
+      statement that declares the block; a chain splits at it (its links
+      follow as their own statements, no edge lost or invented) and a
+      block beside its own statement's blocks leaves the order standing.
+      Blocks (label, mermaid's own shape wrapper, span), links (quoted
+      label, link token), composites and spaces edit from the panel;
+      palette chips for every shape and the special blocks; connect by
+      drag. Proven through stock mermaid (`tests/block.test.mjs`, 16
+      checks: the corpus draws identically with nothing verbatim) and
+      with real pointer input (`blocktest`, 31 checks), `elements-block.mmd`
+      covering every element
 - [x] Sequence frames (loop/alt/par/opt/break/critical/rect) as
       structured, editable items (v0.1.6): palette chips, label-box
       selection, condition editing, messages/notes added into frames,

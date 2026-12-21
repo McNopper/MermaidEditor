@@ -40,6 +40,7 @@ syntax under its official names:
 | `elements-quadrant.mmd` | Quadrant Chart | `title`, `accTitle`, `accDescr` (one line and a `{ … }` block), `x-axis`/`y-axis` (with an end label, without, arrow without an end), `quadrant-1`…`quadrant-4` (plain, quoted, markdown), point (plain, quoted, markdown), `:::class`, point styles `radius`/`color`/`stroke-color`/`stroke-width`, `classDef` |
 | `elements-timeline.mmd` | Timeline | `title`, `accTitle`, `accDescr`, a period outside and inside `section`s, several events on a period (the ` : ` split), continuation events, a period without events, an event with a colon, labels as written (`v1.2`, `Q1'24`) |
 | `elements-gantt.mmd` | Gantt | `title`, `dateFormat`/`axisFormat`/`excludes`/`todayMarker`/`tickInterval`, a task outside and inside `section`s, every task-data form (id, `after`, length only, `until`, `milestone`, `done`/`crit`/`active`), labels as written (`"Quoted task"`, `Build v1.2 (x)`) |
+| `elements-block.mmd` | Block Diagram | every shape wrapper (Rectangle, Rounded Rectangle, Stadium, Framed Rectangle, Cylinder, Circle, Double Circle, Diamond, Hexagon, Flag, Bang, Cloud, Lean Right, Lean Left, Trapezoid Base Bottom, Trapezoid Base Top, Block Arrow), `columns`, a column span, both `space` forms, every link token (`-->`, `---`, `-.-`, `==>`, `--o`, `--x`, `<-->`) and the quoted edge label, a named composite (label, span) with a nested anonymous one, `classDef`/`class`/`style` |
 
 mermaid 13.0.0 details these fixtures pinned down (the engine matches them):
 composite states close with `}`; ER "one or more" on the right is `|{`
@@ -54,6 +55,23 @@ coordinate is `1`, `0` or `0.` and digits (`1.0` and `.5` are errors), an
 axis needs its start label (`x-axis --> High` is an error), a repeated
 `title`/`quadrant-N`/axis statement yields to the last one, and a point
 outside 0…1 is left out with a warning.
+
+A block diagram's grid is **declaration order**, not lines: mermaid's
+lexer treats line breaks as blanks (blocks fill the grid in the order
+they are first mentioned and wrap at `columns n`; absent or `auto` is one
+row), and a repeat of an id merges into its block and takes no cell.
+Labels are quoted - the quotes are grammar, and a label may not hold one.
+The keywords fire only on mermaid's own boundaries: `class`/`style`/
+`classDef` before blanks (`class["x"]` is a BLOCK named `class`, bare
+`columns` is a block, `linkStyle`/`default`/`interpolate` are always
+keywords), and a `class` id list is comma-**tight** (`class a , b x`
+does not split - it makes `a` carry `b` and `x` as class names). A span
+comes after the label and only on a statement's first block (`a["L"]:2`;
+`a:2["L"]` is an error, and `a --> b:2` - a span past the first block -
+is refused rather than written), an anonymous
+composite takes no header edges (`block --> x` is an error), and a label
+wins by being last and explicit (`a["One"]` ... `b --> a` still draws
+"One").
 
 ## Files
 

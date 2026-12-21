@@ -5,6 +5,13 @@
 import { isPlainId, nextId } from "./text";
 import { headAllowedForLine } from "./flowchart";
 import {
+  blockLinkOf,
+  blockMentionOf,
+  blockStatementOf,
+  blockStatements,
+  BLOCK_SHAPES,
+} from "./block";
+import {
   gTasks,
   gTaskByKey,
   gTitle,
@@ -1102,11 +1109,6 @@ function quadrantOf(key: string): 1 | 2 | 3 | 4 | null {
 
 // ---------------------------------------------------------------- block
 
-/** Every statement of a block diagram, composites' items included. */
-function blockStatements(items: BlockModel["items"]): BlockStmt[] {
-  return items.flatMap((s) => (s.kind === "composite" ? [s, ...blockStatements(s.items)] : [s]));
-}
-
 /** Every id a block diagram names: mentions and composites. */
 function blockIds(m: BlockModel): Set<string> {
   const taken = new Set<string>();
@@ -1120,28 +1122,10 @@ function blockIds(m: BlockModel): Set<string> {
   return taken;
 }
 
-/** The mention that draws the block. mermaid merges the mentions of an id
- *  and a LATER explicit label wins - but a bare mention's text is the id,
- *  which never replaces a label. So the drawing shows the last explicit
- *  label; without one, the first mention is the block's declaration. */
-function blockMentionOf(m: BlockModel, id: string): BlockMention | null {
-  let first: BlockMention | null = null;
-  let draws: BlockMention | null = null;
-  for (const s of blockStatements(m.items)) {
-    if (s.kind !== "chain") continue;
-    for (const node of [s.first, ...s.links.map((l) => l.node)]) {
-      if (node.id !== id) continue;
-      if (!first) first = node;
-      if (node.label && node.label.text !== id) draws = node;
-    }
-  }
-  return draws ?? first;
-}
-
 /**
  * Block diagram ops. The statements keep their order (the grid fills in
  * declaration order and mermaid numbers the edges by it), an edit touches
- * the statement that draws - the last mention of a block, the link that
+ * the statement that draws - the mention whose label wins, the link that
  * holds the edge - and what it adds goes at the end, or into a composite.
  */
 function applyBlock(m: BlockModel, op: MeOp): void {
@@ -1240,39 +1224,25 @@ function applyBlock(m: BlockModel, op: MeOp): void {
         return out;
       };
       // the keys are positions in the document: renumber after the rebuild
-      let chainN = 0;
-      let edgeN = 0;
-      let spaceN = 0;
-      let compositeN = 0;
-      const renumber = (items: BlockModel["items"]): void => {
-        for (const s of items) {
-          if (s.kind === "composite") {
-            s.key = `c${(compositeN += 1)}`;
-            renumber(s.items);
-          } else if (s.kind === "chain") {
-            s.key = `ch${(chainN += 1)}`;
-            for (const link of s.links) link.key = `e${(edgeN += 1)}`;
-          } else if (s.kind === "space") {
-            s.key = `sp${(spaceN += 1)}`;
-          }
-        }
-      };
       m.items = rebuild(m.items);
-      renumber(m.items);
+      renumberBlock(m);
       return;
     }
     case "addBlock": {
+      const shape = BLOCK_SHAPES.find((s) => s.name === op.wrap) ?? null;
       const label = (op.label ?? "").trim();
+      const wrapped = shape !== null || label.length > 0;
+      const text = label.length > 0 ? label : (shape?.hint ?? "Block");
       const stmt: BlockStmt = {
         kind: "chain",
         key: `ch${blockStatements(m.items).filter((s) => s.kind === "chain").length + 1}`,
         first: {
           id: nextId(blockIds(m), "block"),
-          wrapOpen: label.length > 0 ? "[" : "",
-          wrapClose: label.length > 0 ? "]" : "",
-          label: label.length > 0 ? { text: label, md: false } : null,
+          wrapOpen: wrapped ? (shape?.open ?? "[") : "",
+          wrapClose: wrapped ? (shape?.close ?? "]") : "",
+          label: wrapped ? { text, md: false } : null,
           span: null,
-          dirs: null,
+          dirs: shape?.dirs ? "down" : null,
         },
         links: [],
         srcLine: 0,
@@ -1321,9 +1291,201 @@ function applyBlock(m: BlockModel, op: MeOp): void {
       blockSink(m, op.into).push(stmt);
       return;
     }
+    case "addSpace": {
+      const count = blockStatements(m.items).filter((s) => s.kind === "space").length;
+      const span = op.span !== undefined && op.span !== null && op.span > 1 ? op.span : null;
+      blockSink(m, op.into).push({
+        kind: "space",
+        key: `sp${count + 1}`,
+        span,
+        srcLine: 0,
+      });
+      return;
+    }
+    case "setBlockWrap": {
+      const nodes = blockStatements(m.items).flatMap((s) =>
+        s.kind === "chain" ? [s.first, ...s.links.map((l) => l.node)] : [],
+      );
+      const target = [...nodes].reverse().find((n) => n.id === op.key && n.wrapOpen) ??
+        nodes.find((n) => n.id === op.key);
+      if (!target) return;
+      // an empty wrap is the bare form: the id draws as its own text
+      const shape = BLOCK_SHAPES.find((s) => s.name === op.wrap);
+      if (op.wrap === "") {
+        target.wrapOpen = "";
+        target.wrapClose = "";
+        target.dirs = null;
+        target.label = null;
+        return;
+      }
+      if (!shape) return;
+      // the merge rule draws the last wrapper as the type: edit the last
+      // mention that carries one, else the declaration
+      target.wrapOpen = shape.open;
+      target.wrapClose = shape.close;
+      target.dirs = shape.dirs ? (target.dirs ?? "down") : null;
+      // a wrapper without a label writes `id[]`: the id draws as its text
+      if (!target.label) target.label = { text: target.id, md: false };
+      return;
+    }
+    case "setBlockSpan": {
+      const span = op.span !== null && op.span !== undefined && op.span > 1 ? op.span : null;
+      const loc = blockStatementOf(m, op.key);
+      if (!loc) return;
+      if (loc.stmt.kind === "chain") {
+        // mermaid reads a span only right after a statement's FIRST block
+        // (`a --> b:2` is an error) - so only the declaration takes one
+        if (loc.stmt.first.id === op.key) loc.stmt.first.span = span;
+        return;
+      }
+      if (loc.stmt.kind === "composite" || loc.stmt.kind === "space") loc.stmt.span = span;
+      return;
+    }
+    case "setBlockLink": {
+      // a link token as mermaid's lexer reads it (`<`? `-`/`=`/`.` run,
+      // `x`/`o`/`>` end) - anything else is refused
+      if (!/^(<)?([-=.]+)([xo>])?$/.test(op.link)) return;
+      const found = blockLinkOf(m, op.key);
+      if (found) found.link.link = op.link;
+      return;
+    }
+    case "moveBlock": {
+      // A cell move: the grid fills in declaration order, so moving a cell
+      // is moving the statement that DECLARES the block (its first
+      // mention) before/after the target's statement - across levels too
+      // (dropping beside a block inside a composite moves it in). A chain
+      // statement SPLITS: only the dragged block's mention moves, its
+      // links follow it as their own statements (a repeat mention takes no
+      // cell), so no edge is lost and none is invented. A chain moves
+      // whole only where its links cannot follow: into another level.
+      const loc = blockStatementOf(m, op.key);
+      const targetKey = op.before ?? op.after;
+      const target = targetKey !== undefined ? blockStatementOf(m, targetKey) : null;
+      if (!loc || !target || loc.stmt === target.stmt) return;
+      const sameLevel = loc.parent === target.parent;
+
+      const chain = loc.stmt.kind === "chain" ? loc.stmt : null;
+      const solo = chain !== null && chain.links.length === 0;
+      if (chain && !solo && !sameLevel) return;
+
+      const copyMention = (n: BlockMention): BlockMention => ({
+        ...n,
+        label: n.label ? { ...n.label } : null,
+      });
+      type ChainStmt = Extract<BlockStmt, { kind: "chain" }>;
+      const copyLink = (from: BlockMention, l: ChainStmt["links"][number]): BlockStmt => ({
+        kind: "chain",
+        key: "",
+        first: copyMention(from),
+        links: [{ ...l, label: l.label ? { ...l.label } : null, node: copyMention(l.node) }],
+        srcLine: chain?.srcLine ?? 0,
+      });
+      const soloStmt = (n: BlockMention): BlockStmt => ({
+        kind: "chain",
+        key: "",
+        first: copyMention(n),
+        links: [],
+        srcLine: chain?.srcLine ?? 0,
+      });
+
+      let xdecl: BlockStmt = loc.stmt;
+      let segs: BlockStmt[] = [];
+      let xlinks: BlockStmt[] = [];
+      if (chain && !solo) {
+        type Seg = { first: BlockMention; links: ChainStmt["links"] };
+        const outSegs: Seg[] = [];
+        const outLinks: BlockStmt[] = [];
+        let cur: Seg | null = null;
+        let decl: BlockStmt | null = null;
+        const close = (): void => {
+          if (cur) {
+            outSegs.push(cur);
+            cur = null;
+          }
+        };
+        const nodes = [chain.first, ...chain.links.map((l) => l.node)];
+        const inLink = [null, ...chain.links];
+        for (let i = 0; i < nodes.length; i++) {
+          const node = nodes[i]!;
+          const link = inLink[i];
+          const touchX = node.id === op.key || (link !== null && nodes[i - 1]!.id === op.key);
+          if (touchX) {
+            close();
+            if (link) outLinks.push(copyLink(nodes[i - 1]!, link));
+            if (node.id === op.key) {
+              if (!decl) decl = soloStmt(node);
+            } else {
+              // the link into this node died with the move, the node did
+              // not: it starts the next segment
+              cur = { first: node, links: [] };
+            }
+            continue;
+          }
+          if (cur && link) cur.links.push(link);
+          else {
+            close();
+            cur = { first: node, links: [] };
+          }
+        }
+        close();
+        if (!decl) return;
+        xdecl = decl;
+        segs = outSegs.map((s) => ({
+          kind: "chain",
+          key: "",
+          first: s.first,
+          links: s.links,
+          srcLine: chain.srcLine,
+        }));
+        xlinks = outLinks;
+      }
+
+      // the segments stay where the statement stood
+      const at = loc.parent.indexOf(loc.stmt);
+      loc.parent.splice(at, 1, ...segs);
+      // the declaration goes to the drop site (re-located: the surgery may
+      // have shifted positions)
+      const tloc = blockStatementOf(m, targetKey!)!;
+      const tAt = tloc.parent.indexOf(tloc.stmt);
+      const insertAt = op.before !== undefined ? tAt : tAt + 1;
+      tloc.parent.splice(insertAt, 0, xdecl);
+      // the links follow the later of the declaration and the segments -
+      // only then is every block they mention already declared (a mention
+      // before its declaration TAKES the cell there)
+      if (xlinks.length > 0) {
+        const list = tloc.parent;
+        const declAt = list.indexOf(xdecl);
+        const segAt = segs.length > 0 ? list.indexOf(segs[segs.length - 1]!) : -1;
+        list.splice(Math.max(declAt, segAt) + 1, 0, ...xlinks);
+      }
+      renumberBlock(m);
+      return;
+    }
     default:
       return;
   }
+}
+
+/** The keys are positions in the document: renumber after a rebuild. */
+function renumberBlock(m: BlockModel): void {
+  let chainN = 0;
+  let edgeN = 0;
+  let spaceN = 0;
+  let compositeN = 0;
+  const walk = (items: BlockModel["items"]): void => {
+    for (const s of items) {
+      if (s.kind === "composite") {
+        s.key = `c${(compositeN += 1)}`;
+        walk(s.items);
+      } else if (s.kind === "chain") {
+        s.key = `ch${(chainN += 1)}`;
+        for (const link of s.links) link.key = `e${(edgeN += 1)}`;
+      } else if (s.kind === "space") {
+        s.key = `sp${(spaceN += 1)}`;
+      }
+    }
+  };
+  walk(m.items);
 }
 
 /** Where a new statement goes: the composite `into`, else the top level. */

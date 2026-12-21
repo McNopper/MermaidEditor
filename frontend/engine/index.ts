@@ -63,6 +63,13 @@ export {
   gSectionOf,
 } from "./gantt";
 export {
+  BLOCK_SHAPES,
+  blockStatements,
+  blockMentionOf,
+  blockStatementOf,
+  blockLinkOf,
+} from "./block";
+export {
   quadPoints,
   quadPointByKey,
   quadTitle,

@@ -37,6 +37,7 @@ const KEPT = {
   "a comment on a statement": "block-beta\n    a[\"x\"] %% note",
   "a stray end": "block-beta\n    a\n    end",
   "columns with more after it": "block-beta\n    columns 2 extra\n    a",
+  "a span past the first block": "block-beta\n    a --> b:2",
   "a class list with blanks around its commas": "block-beta\n    class a , b big\n    classDef big fill:#f00\n    a\n    b",
 };
 const slug = (s) => s.replace(/[^\w-]/g, "-");
@@ -132,6 +133,84 @@ test("block ops: add, rename and delete", () => {
   assert.equal(after({ op: "delete", key: "e2" }), "block-beta\n    columns 2\n    a[\"A\"] --> b\n    c\n    block:g\n        d\n        e\n    end\n    f", "the labelled edge goes");
   assert.equal(after({ op: "delete", key: "c1" }), "block-beta\n    columns 2\n    a[\"A\"] --> b -- \"x\" --> c\n    f", "the composite goes with its items");
   assert.equal(after({ op: "delete", key: "nope" }), serializeDiagram(parseDiagram(base).doc), "an unknown key changes nothing");
+});
+
+test("block ops: spans, shapes, spaces and link tokens", () => {
+  const base = "block-beta\n    columns 3\n    a\n    b\n    c";
+  const after = (...ops) => {
+    let doc = parseDiagram(base).doc;
+    for (const op of ops) doc = applyOp(doc, op);
+    const text = serializeDiagram(doc);
+    assert.equal(serializeDiagram(parseDiagram(text).doc), text, "stable");
+    return text;
+  };
+  assert.equal(after({ op: "addSpace", span: 2 }), "block-beta\n    columns 3\n    a\n    b\n    c\n    space:2", "a space cell");
+  assert.equal(after({ op: "setBlockSpan", key: "b", span: 3 }), "block-beta\n    columns 3\n    a\n    b:3\n    c", "a span");
+  assert.equal(after({ op: "setBlockSpan", key: "b", span: 1 }), "block-beta\n    columns 3\n    a\n    b\n    c", "span 1 is one cell: nothing written");
+  assert.equal(after({ op: "setBlockWrap", key: "b", wrap: "Circle" }), "block-beta\n    columns 3\n    a\n    b((\"b\"))\n    c", "a shape wraps the id as its text");
+  assert.equal(
+    after({ op: "setBlockWrap", key: "a", wrap: "Block Arrow" }),
+    "block-beta\n    columns 3\n    a<[\"a\"]>(down)\n    b\n    c",
+    "a block arrow keeps its directions",
+  );
+  assert.equal(after({ op: "setBlockWrap", key: "b", wrap: "No such shape" }), after(), "an unknown shape changes nothing");
+  assert.equal(
+    after({ op: "rename", key: "a", label: "See" }, { op: "setBlockWrap", key: "a", wrap: "Stadium" }),
+    "block-beta\n    columns 3\n    a([\"See\"])\n    b\n    c",
+    "the label survives a shape change",
+  );
+  const chain = "block-beta\n    a --> b";
+  let doc = parseDiagram(chain).doc;
+  doc = applyOp(doc, { op: "setBlockLink", key: "e1", link: "-.-" });
+  assert.equal(serializeDiagram(doc), "block-beta\n    a -.- b", "a link token");
+  doc = applyOp(doc, { op: "setBlockLink", key: "e1", link: "not a link" });
+  assert.equal(serializeDiagram(doc), "block-beta\n    a -.- b", "a token mermaid would not lex is refused");
+  // a span goes only on a statement's first block (mermaid rejects `a --> b:2`)
+  doc = applyOp(doc, { op: "setBlockSpan", key: "b", span: 2 });
+  assert.equal(serializeDiagram(doc), "block-beta\n    a -.- b", "a span on a link's end is refused");
+  doc = applyOp(doc, { op: "setBlockSpan", key: "a", span: 2 });
+  assert.equal(serializeDiagram(doc), "block-beta\n    a:2 -.- b", "a span on the first block is written");
+});
+
+test("a cell move reorders the statements and keeps every edge", async () => {
+  const after = (base, ...ops) => {
+    let doc = parseDiagram(base).doc;
+    for (const op of ops) doc = applyOp(doc, op);
+    const text = serializeDiagram(doc);
+    assert.equal(serializeDiagram(parseDiagram(text).doc), text, "stable");
+    return text;
+  };
+  // a solo statement is exactly its cell
+  const grid = "block-beta\n    columns 3\n    a\n    b\n    c\n    d\n    e\n    f";
+  assert.equal(after(grid, { op: "moveBlock", key: "a", after: "f" }), "block-beta\n    columns 3\n    b\n    c\n    d\n    e\n    f\n    a", "to the end");
+  assert.equal(after(grid, { op: "moveBlock", key: "c", before: "a" }), "block-beta\n    columns 3\n    c\n    a\n    b\n    d\n    e\n    f", "to the front");
+  // a chain SPLITs at the moved block: only its cell moves, the links
+  // follow as their own statements (a repeat mention takes no cell)
+  const chain = "block-beta\n    columns 2\n    a --> b --> c\n    d";
+  assert.equal(
+    after(chain, { op: "moveBlock", key: "b", before: "d" }),
+    "block-beta\n    columns 2\n    a\n    c\n    b\n    a --> b\n    b --> c\n    d",
+    "the middle block moves alone",
+  );
+  assert.equal(
+    after(chain, { op: "moveBlock", key: "a", after: "d" }),
+    "block-beta\n    columns 2\n    b --> c\n    d\n    a\n    a --> b",
+    "the first block moves alone",
+  );
+  // a block beside one of its own statement's blocks is not addressable
+  assert.equal(after(chain, { op: "moveBlock", key: "c", before: "a" }), chain.replace(/\n$/, ""), "within one statement the order stands");
+  // across levels: dropping beside a block inside a composite moves in
+  const nested = "block-beta\n    block:g\n        x\n        y\n    end\n    z";
+  assert.equal(
+    after(nested, { op: "moveBlock", key: "z", before: "x" }),
+    "block-beta\n    block:g\n        z\n        x\n        y\n    end",
+    "into the composite",
+  );
+  // the moved grid draws like the document it became (through mermaid)
+  const moved = after(chain, { op: "moveBlock", key: "b", before: "d" });
+  const a = await renderNormalized("bl-move-a", moved);
+  const b = await renderNormalized("bl-move-b", "block-beta\n    columns 2\n    a\n    c\n    b\n    a --> b\n    b --> c\n    d");
+  assert.equal(compare(a.svg, a.svg, b.svg), "identical");
 });
 
 test("an edited block draws like the document it became (through mermaid)", async () => {

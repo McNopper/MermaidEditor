@@ -6,6 +6,9 @@
 import { parseAstId } from "../engine/astmap";
 import {
   allItems,
+  blockLinkOf,
+  blockMentionOf,
+  blockStatements,
   gTasks,
   gTaskAstId,
   quadAxisEnd,
@@ -162,6 +165,18 @@ export function mapEntities(doc: MeDoc, svg: SVGSVGElement): EntityMap {
     for (const s of doc.model.statements) {
       if (s.kind === "section") queueEdge(`gs:${s.name}`, s.key);
     }
+  } else if (doc.model.kind === "block") {
+    // Edges are tagged `edge:<a>-><b>` (HTML-escaped in the markup, decoded
+    // here); repeats carry `@2` and are consumed in document order
+    // (flowchart's parallel rule).
+    for (const s of blockStatements(doc.model.items)) {
+      if (s.kind !== "chain") continue;
+      let from = s.first.id;
+      for (const l of s.links) {
+        queueEdge(`${from}->${l.node.id}`, l.key);
+        from = l.node.id;
+      }
+    }
   }
 
   for (const el of tagged) {
@@ -286,6 +301,31 @@ export function mapEntities(doc: MeDoc, svg: SVGSVGElement): EntityMap {
           map.groups.set(key2, el as SVGGElement);
         }
       }
+    } else if (doc.model.kind === "block") {
+      // Blocks and composites are tagged `block:<id>` (mermaid draws a
+      // merged block once and the composite box around its items), edges
+      // `edge:<a>-><b>`.
+      if (ast.kind === "block" && isG(el)) {
+        const composite = blockStatements(doc.model.items).find(
+          (s) => s.kind === "composite" && s.id === ast.name,
+        );
+        if (composite && composite.kind === "composite") {
+          if (!map.groups.has(composite.key)) map.groups.set(composite.key, el as SVGGElement);
+        } else if (blockMentionOf(doc.model, ast.name) && !map.nodes.has(ast.name)) {
+          map.nodes.set(ast.name, el as SVGGElement);
+        }
+      } else if (ast.kind === "edge") {
+        const id = edgeQueues.get(ast.name)?.shift();
+        if (id && !edgeMatches.has(id)) {
+          const path =
+            el.tagName.toLowerCase() === "path"
+              ? el
+              : (el.querySelector("path") ?? nearest(el, (e) => e.tagName.toLowerCase() === "path"));
+          if (path) {
+            edgeMatches.set(id, { path: path as SVGPathElement, label: null });
+          }
+        }
+      }
     }
   }
 
@@ -408,6 +448,7 @@ export function mapEntities(doc: MeDoc, svg: SVGSVGElement): EntityMap {
     if (m.kind === "flowchart") return m.edges.find((e) => e.id === key)?.label;
     if (m.kind === "class" || m.kind === "state" || m.kind === "er")
       return m.rels.find((r) => r.key === key)?.label;
+    if (m.kind === "block") return blockLinkOf(m, key)?.link.label?.text ?? null;
     return undefined;
   };
   if (labelsOf(map.edgeOrder[0] ?? "") !== undefined) {

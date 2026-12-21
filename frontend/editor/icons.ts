@@ -12,6 +12,7 @@
 
 import mermaid from "mermaid";
 import {
+  ArrowRight,
   Box,
   Calendar,
   ChartPie,
@@ -25,6 +26,7 @@ import {
   Rows3,
   Sheet,
   Square,
+  SquareDashed,
   SquareUser,
   Undo2,
   UserRound,
@@ -65,6 +67,8 @@ export const CHIP_ICONS = {
   point: ChartScatter,
   period: Clock,
   section: Calendar,
+  space: SquareDashed,
+  blockArrow: ArrowRight,
 } as const;
 export const CHEVRON = { open: ChevronDown, closed: ChevronRight } as const;
 

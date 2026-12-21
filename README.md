@@ -22,8 +22,8 @@ an element on the canvas highlights its source line in the text.
 
 ### Visual editing (tier "visual")
 
-Flowchart, sequence, class, state, ER, mindmap, pie, quadrant, timeline and
-gantt diagrams have a structured model behind the canvas:
+Flowchart, sequence, class, state, ER, mindmap, pie, quadrant, timeline,
+gantt and block diagrams have a structured model behind the canvas:
 
 - **Add** nodes/elements from a palette (shapes for flowcharts, participants
   and frames — Loop, Alt, Par, Opt, Break, Critical, Rect — for sequence,
@@ -37,19 +37,22 @@ gantt diagrams have a structured model behind the canvas:
   the layout and the diagram fits to show it)
 - **Connect** tool: click source, then target — creates edges, messages,
   relations or transitions per diagram family
-- **Drag** elements freely in every visual family — flowchart and
+- **Drag** elements freely in every visual family - flowchart and
   subgraph members, class/state/ER entities, mindmap nodes, sequence
-  participants (horizontal). The element follows the pointer live and
+  participants (horizontal); a block diagram element's drag is a **cell
+  move** in its grid (the statement that declares it reorders), never a
+  pin. The element follows the pointer live and
   **connected arrows follow the drag**: edges to moved elements are
   re-routed (border anchors, mermaid-style curves, lane offsets for
   parallel edges, **detours around nodes that get in the way** — and back
   again when the way is clear), arrowheads and cardinality markers rotate
   with their anchor, edge labels ride along and keep clear of nodes and of
   each other, sequence lifelines take their
-  messages and notes with them. Positions persist in the file — flowchart as
+  messages and notes with them. Positions persist in the file - flowchart as
   **official mermaid v13 pin syntax** (`A@{ x: 40, y: 120 }`), every other
-  family as plain mermaid comment lines (`%% me-pin Dog@{ x: 300, y: 40 }`)
-  that mermaid ignores and other tools just see as comments. Flowchart
+  pinnable family as plain mermaid comment lines (`%% me-pin Dog@{ x: 300, y: 40 }`)
+  that mermaid ignores and other tools just see as comments (a block
+  diagram never pins: its grid is the text). Flowchart
   pins are honoured at layout time by the editor's own **pin-aware layout
   plugin** (mermaid 13's stock layout ignores pins): mermaid itself routes
   the edges, draws the arrowheads on the right sides, places the labels and
@@ -81,6 +84,15 @@ gantt diagrams have a structured model behind the canvas:
   selectable and editable (palette chips per family), each written back in
   its own form; a label the grammar cannot express is refused rather than
   corrupted (a timeline's ` : ` split, a gantt task label's colon)
+- **Block diagrams**: a **grid model with cell moves, not pins** -
+  mermaid's block lexer treats line breaks as blanks (the grid fills in
+  declaration order and wraps at `columns n`), so a drag moves the cell
+  that declares the block; a chain splits at it and its links follow, so
+  no edge is lost and none is invented. Blocks (label, mermaid's own
+  shape wrapper, column span), links (the quoted label and the link
+  token), composites and space cells edit in the panel and from the
+  palette (every shape plus Block Arrow, Space Block, Composite Block);
+  connect-by-drag writes the edge
 - **Rename** by double-click; **delete** with the Del key (deleting a node
   removes its edges)
 - A properties panel edits labels, shapes, arrowheads (the whole **mermaid
@@ -96,10 +108,10 @@ gantt diagrams have a structured model behind the canvas:
 
 ### Everything else (tier "preview")
 
-All remaining mermaid 13 diagram families — agentflow, C4, architecture,
-block, kanban, gitGraph, journey, radar, sankey,
+All remaining mermaid 13 diagram families - agentflow, C4, architecture,
+kanban, gitGraph, journey, radar, sankey,
 xychart, treemap, packet, requirement, zenuml, usecase, cynefin and
-anything unrecognized — render live from the text and stay editable there.
+anything unrecognized - render live from the text and stay editable there.
 The New-diagram menu ships a render-tested template for each.
 
 ### Files
@@ -214,6 +226,7 @@ node tools/ui-run.mjs linktest   # every link form survives the editor: open, la
 node tools/ui-run.mjs quadtest   # quadrant charts: a point dragged to its coordinates, labels, styles, palette drop, the chart form
 node tools/ui-run.mjs timelinetest  # timelines: periods, events, sections and the title edited in their own forms
 node tools/ui-run.mjs gantttest  # gantt: tasks with mermaid's own task data, sections and the title
+node tools/ui-run.mjs blocktest  # block: shapes, links, composites, space cells - and drags as cell moves
 $env:ME_UI_LAUNCH_FILE = "diagram.mmd"; node tools/ui-run.mjs launchtest  # a file named on the command line; a second launch hands over its file
 node tools/ui-run.mjs renderall  # all 48 fixtures render; the editor canvas matches the plain mermaid render
 ```

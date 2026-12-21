@@ -10,6 +10,9 @@ import {
   applyOp,
   docStats,
   allItems,
+  blockLinkOf,
+  blockStatementOf,
+  blockStatements,
   gTaskByKey,
   gTitle,
   quadAxisEnd,
@@ -236,6 +239,9 @@ export class Sync {
           identifying: true,
         });
         break;
+      case "block":
+        this.canvasOp({ op: "addBlockEdge", from, to });
+        break;
       default:
         break;
     }
@@ -425,6 +431,12 @@ function srcLineOf(doc: MeDoc, sel: Selection): number | null {
       const section = m.statements.find((s) => s.kind === "section" && s.key === sel.key);
       return section ? section.srcLine : null;
     }
+    case "block": {
+      const loc = blockStatementOf(m, sel.key);
+      if (loc) return loc.stmt.srcLine;
+      const link = blockLinkOf(m, sel.key);
+      return link ? link.chain.srcLine : null;
+    }
     case "quadrant": {
       // points are nodes; the title, the quadrant labels and the axis labels
       // (an end label: `<axis>/end`) are groups
@@ -515,6 +527,18 @@ function keyAtLine(doc: MeDoc, line: number): Selection | null {
       if (st.kind === "task") return { kind: "node", key: st.key };
       if (st.kind === "section") return { kind: "group", key: st.key };
       if (st.kind === "title") return { kind: "group", key: "title" };
+      return null;
+    }
+    case "block": {
+      for (const s of blockStatements(m.items)) {
+        if (s.srcLine !== line || s.kind === "raw") continue;
+        // a chain line selects the block it declares; the composite and a
+        // space cell are their own statements
+        if (s.kind === "chain") return { kind: "node", key: s.first.id };
+        if (s.kind === "composite") return { kind: "group", key: s.key };
+        if (s.kind === "space") return { kind: "node", key: s.key };
+        return null;
+      }
       return null;
     }
     default:

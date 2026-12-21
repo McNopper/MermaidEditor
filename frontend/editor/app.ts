@@ -88,7 +88,7 @@ export async function startApp(): Promise<void> {
     const tier = sync.doc?.tier ?? "preview";
     const kind = m?.kind;
     const connectable =
-      kind === "flowchart" || kind === "sequence" || kind === "class" || kind === "state" || kind === "er";
+      kind === "flowchart" || kind === "sequence" || kind === "class" || kind === "state" || kind === "er" || kind === "block";
     ($("tb-connect") as HTMLButtonElement).disabled = !connectable;
     ($("tb-addnode") as HTMLButtonElement).disabled = tier !== "visual";
     ($("tb-delete") as HTMLButtonElement).disabled = !sync.canvas.selection;
@@ -478,6 +478,11 @@ export async function startApp(): Promise<void> {
         menuItem(box, "Add task", () => sync.canvasOp({ op: "addTask", label: "Task" }));
         menuItem(box, "Add section", () => sync.canvasOp({ op: "addSection", name: "Section" }));
         menuItem(box, "Add title", () => sync.canvasOp({ op: "rename", key: "title", label: "Plan" }));
+      } else if (kind === "block") {
+        menuItem(box, "Add block", () => sync.canvasOp({ op: "addBlock", label: "Block" }));
+        menuItem(box, "Add link (Connect)", () => ($("tb-connect") as HTMLButtonElement).click());
+        menuItem(box, "Add composite block", () => sync.canvasOp({ op: "addComposite" }));
+        menuItem(box, "Add space block", () => sync.canvasOp({ op: "addSpace" }));
       } else {
         const head = document.createElement("div");
         head.className = "menu-head";
@@ -634,6 +639,13 @@ export async function startApp(): Promise<void> {
           item("Add task", () => sync.canvasOp({ op: "addTask", label: "Task" })),
           item("Add section", () => sync.canvasOp({ op: "addSection", name: "Section" })),
           item("Add title", () => sync.canvasOp({ op: "rename", key: "title", label: "Plan" })),
+        ];
+        break;
+      case "block":
+        base = [
+          item("Add block", () => sync.canvasOp({ op: "addBlock", label: "Block" })),
+          item("Add composite block", () => sync.canvasOp({ op: "addComposite" })),
+          item("Add space block", () => sync.canvasOp({ op: "addSpace" })),
         ];
         break;
       default:

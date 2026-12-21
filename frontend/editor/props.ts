@@ -8,6 +8,10 @@ import type { Selection } from "./canvas";
 import { FC_SHAPE_INFO, NAMED_SHAPES, namedShape } from "../engine/shapes";
 import {
   allItems,
+  blockLinkOf,
+  blockMentionOf,
+  blockStatementOf,
+  BLOCK_SHAPES,
   SEQ_ARROWS,
   classDefNameForModel,
   gTaskByKey,
@@ -19,6 +23,18 @@ import {
   quadQuadrant,
   quadTitle,
 } from "../engine";
+
+/** Block link tokens as mermaid's lexer reads them - the docs show the
+ *  tokens; there are no per-token names to invent. */
+const BLOCK_LINKS: ReadonlyArray<readonly [string, string]> = [
+  ["-->", "-->"],
+  ["---", "---"],
+  ["-.-", "-.-"],
+  ["==>", "==>"],
+  ["--o", "--o"],
+  ["--x", "--x"],
+  ["<-->", "<-->"],
+];
 
 export interface PropsHandlers {
   onOp: (op: MeOp) => void;
@@ -521,6 +537,56 @@ export class PropsPanel {
       }
       return null;
     }
+
+    if (m.kind === "block") {
+      const heading = (title: string): string => `<h3>${escapeHtml(title)}</h3>`;
+      const spanField = (span: number | null): string =>
+        this.field("p-span", "Columns", span !== null ? String(span) : "", "1");
+      // a block: the label it draws, mermaid's shape wrapper and the
+      // columns it takes on the grid
+      const mention = blockMentionOf(m, sel.key);
+      if (mention) {
+        const shape = BLOCK_SHAPES.find(
+          (s) => s.open === mention.wrapOpen && s.close === mention.wrapClose,
+        );
+        return (
+          heading("Block") +
+          this.field("p-label", "Label", mention.label?.text ?? "") +
+          this.select(
+            "p-bshape",
+            "Shape",
+            [["", "(the id as text)"], ...BLOCK_SHAPES.map((s) => [s.name, s.name] as const)],
+            shape?.name ?? "",
+          ) +
+          spanField(mention.span) +
+          deleteBtn
+        );
+      }
+      // an edge: its quoted label and the link token as written
+      const link = blockLinkOf(m, sel.key);
+      if (link) {
+        return (
+          heading("Link") +
+          this.field("p-label", "Label", link.link.label?.text ?? "") +
+          this.select("p-blink", "Link", BLOCK_LINKS, link.link.link) +
+          deleteBtn
+        );
+      }
+      const loc = blockStatementOf(m, sel.key);
+      if (loc && loc.stmt.kind === "composite") {
+        return (
+          heading("Composite") +
+          this.field("p-label", "Label", loc.stmt.label?.text ?? "") +
+          spanField(loc.stmt.span) +
+          `<button id="p-addblock">Add block</button>` +
+          deleteBtn
+        );
+      }
+      if (loc && loc.stmt.kind === "space") {
+        return heading("Space") + spanField(loc.stmt.span) + deleteBtn;
+      }
+      return null;
+    }
     return null;
   }
 
@@ -874,6 +940,26 @@ export class PropsPanel {
     tagsEl?.addEventListener("change", () => {
       const tags = (tagsEl.value ?? "").trim();
       if (tags.length > 0) this.handlers.onOp({ op: "setTaskTags", key: sel.key, tags });
+    });
+
+    // A block diagram: the shape wrapper (mermaid's own grammar), the
+    // columns the cell takes and the link token as written.
+    const bshapeEl = document.getElementById("p-bshape") as HTMLSelectElement | null;
+    bshapeEl?.addEventListener("change", () => {
+      this.handlers.onOp({ op: "setBlockWrap", key: sel.key, wrap: bshapeEl.value });
+    });
+    const spanEl = document.getElementById("p-span") as HTMLInputElement | null;
+    spanEl?.addEventListener("change", () => {
+      const n = parseInt(spanEl.value, 10);
+      this.handlers.onOp({ op: "setBlockSpan", key: sel.key, span: Number.isFinite(n) ? n : null });
+    });
+    const blinkEl = document.getElementById("p-blink") as HTMLSelectElement | null;
+    blinkEl?.addEventListener("change", () => {
+      this.handlers.onOp({ op: "setBlockLink", key: sel.key, link: blinkEl.value });
+    });
+    // a composite grows through its panel too: a block into it
+    document.getElementById("p-addblock")?.addEventListener("click", () => {
+      this.handlers.onOp({ op: "addBlock", label: "Block", into: sel.key });
     });
 
     deleteBtn?.addEventListener("click", () => {

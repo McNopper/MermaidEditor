@@ -1,0 +1,46 @@
+block-beta
+    %% Every block element the editor offers, under its mermaid v13 name
+    %% Grid: columns (the level's grid - the flow wraps at them), column
+    %% spans (id:n) and Space Blocks (space, space:n)
+    columns 4
+    a["Rectangle"]:2
+    b("Rounded Rectangle")
+    c(["Stadium"])
+    d[["Framed Rectangle"]]
+    e[("Cylinder")]
+    f(("Circle"))
+    g((("Double Circle")))
+    h{"Diamond"}
+    i{{"Hexagon"}}
+    j>"Flag"]
+    k))"Bang"((
+    l)"Cloud"(
+    m[/"Lean Right"/]
+    n[\"Lean Left"\]
+    o[/"Trapezoid Base Bottom"\]
+    p[\"Trapezoid Base Top"/]
+    q<["Block Arrow"]>(down)
+    space:2
+    space
+    r["Span"]:3
+    %% Links: every link token mermaid lexes, and the quoted label form
+    a --> b
+    b --- c
+    c -.- d
+    d ==> e
+    e --o f
+    f --x g
+    g <--> h
+    a -- "Label" --> r
+    %% Composite Blocks: named, with a label and a span, and nested
+    block:grp["Group"]:2
+        s["Inside"]
+        block
+            t["Nested"]
+        end
+    end
+    %% Styling: classDef, class and style
+    u["Styled"]
+    classDef big fill:#f00,stroke:#333
+    class u big
+    style s fill:#0f0

@@ -70,6 +70,108 @@ function readId(t: string): { id: string; rest: string } | null {
   return i > 0 ? { id: t.slice(0, i), rest: t.slice(i) } : null;
 }
 
+/**
+ * The block shapes under mermaid's own names (the Shape names of the v13
+ * shape table, `engine/shapes.ts`; the block docs call some of them by
+ * their classic names). `open` and `close` are the wrapper's grammar -
+ * the label's quotes come from the label itself. A block arrow takes its
+ * directions (`<[" "]>(down)`); nothing else does.
+ */
+export const BLOCK_SHAPES: ReadonlyArray<{
+  name: string;
+  hint: string;
+  open: string;
+  close: string;
+  dirs?: boolean;
+}> = [
+  { name: "Rectangle", hint: "Process", open: "[", close: "]" },
+  { name: "Rounded Rectangle", hint: "Event", open: "(", close: ")" },
+  { name: "Stadium", hint: "Start / end", open: "([", close: "])" },
+  { name: "Framed Rectangle", hint: "Subprocess", open: "[[", close: "]]" },
+  { name: "Cylinder", hint: "Database", open: "[(", close: ")]" },
+  { name: "Circle", hint: "Start", open: "((", close: "))" },
+  { name: "Double Circle", hint: "Stop", open: "(((", close: ")))" },
+  { name: "Diamond", hint: "Decision", open: "{", close: "}" },
+  { name: "Hexagon", hint: "Prepare", open: "{{", close: "}}" },
+  { name: "Flag", hint: "Tag", open: ">", close: "]" },
+  { name: "Bang", hint: "Alert", open: "))", close: "((" },
+  { name: "Cloud", hint: "Cloud", open: ")", close: "(" },
+  { name: "Lean Right", hint: "Input", open: "[/", close: "/]" },
+  { name: "Lean Left", hint: "Output", open: "[\\", close: "\\]" },
+  { name: "Trapezoid Base Bottom", hint: "Priority", open: "[/", close: "\\]" },
+  { name: "Trapezoid Base Top", hint: "Manual", open: "[\\", close: "/]" },
+  { name: "Block Arrow", hint: "Flow", open: "<[", close: "]>", dirs: true },
+];
+
+/** Every statement of a block diagram, composites' items included. */
+export function blockStatements(items: BlockModel["items"]): BlockStmt[] {
+  return items.flatMap((s) => (s.kind === "composite" ? [s, ...blockStatements(s.items)] : [s]));
+}
+
+/**
+ * The mention that draws the block. mermaid merges the mentions of an id
+ * and a LATER explicit label wins - but a bare mention's text is the id,
+ * which never replaces a label. So the drawing shows the last explicit
+ * label; without one, the first mention is the block's declaration.
+ */
+export function blockMentionOf(m: BlockModel, id: string): BlockMention | null {
+  let first: BlockMention | null = null;
+  let draws: BlockMention | null = null;
+  for (const s of blockStatements(m.items)) {
+    if (s.kind !== "chain") continue;
+    for (const node of [s.first, ...s.links.map((l) => l.node)]) {
+      if (node.id !== id) continue;
+      if (!first) first = node;
+      if (node.label && node.label.text !== id) draws = node;
+    }
+  }
+  return draws ?? first;
+}
+
+/**
+ * Where a key lives: a block id resolves to the statement that DECLARES it
+ * (its first mention - the cell it takes), a `cN`/`spN` key to its own
+ * statement. The parent list is what a move edits.
+ */
+export function blockStatementOf(
+  m: BlockModel,
+  key: string,
+): { stmt: BlockStmt; parent: BlockModel["items"] } | null {
+  const find = (items: BlockModel["items"]): { stmt: BlockStmt; parent: BlockModel["items"] } | null => {
+    for (const s of items) {
+      if (s.kind === "composite") {
+        if (s.key === key) return { stmt: s, parent: items };
+        const inner = find(s.items);
+        if (inner) return inner;
+        continue;
+      }
+      if (s.kind !== "chain") {
+        if ("key" in s && s.key === key) return { stmt: s, parent: items };
+        continue;
+      }
+      // a block id: the statement of its FIRST mention (document order)
+      for (const node of [s.first, ...s.links.map((l) => l.node)]) {
+        if (node.id === key) return { stmt: s, parent: items };
+      }
+    }
+    return null;
+  };
+  return find(m.items);
+}
+
+/** The edge a key names (`eN`), or null. */
+export function blockLinkOf(m: BlockModel, key: string): {
+  link: NonNullable<BlockStmt & { kind: "chain" }>["links"][number];
+  chain: BlockStmt & { kind: "chain" };
+} | null {
+  for (const s of blockStatements(m.items)) {
+    if (s.kind !== "chain") continue;
+    const link = s.links.find((l) => l.key === key);
+    if (link) return { link, chain: s };
+  }
+  return null;
+}
+
 /** A quoted label (`"text"`, `` "`md`" ``); the quotes are grammar. */
 function readQuoted(t: string): { label: BlockLabel; rest: string } | null {
   if (!t.startsWith('"')) return null;
@@ -176,12 +278,16 @@ function readChainLine(
         if (!close) return null;
         const next = readMention(close.rest);
         if (!next) return null;
+        // a span goes only on a statement's FIRST block: mermaid rejects
+        // it anywhere else (`a --> b:2`), so the line stays as written
+        if (next.node.span !== null) return null;
         links.push({ key: "", startLink: link.link, label: quoted.label, link: close.link, node: next.node });
         rest = next.rest;
         continue;
       }
       const next = readMention(after);
       if (!next) return null;
+      if (next.node.span !== null) return null;
       links.push({ key: "", startLink: null, label: null, link: link.link, node: next.node });
       rest = next.rest;
     }

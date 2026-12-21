@@ -3846,5 +3846,256 @@ if (phase === "gantttest") {
   process.exit(0);
 }
 
+if (phase === "blocktest") {
+  // Block diagrams edit visually: blocks (label, shape, span), links
+  // (quoted label, link token), composites and space cells are selectable
+  // and editable - and a drag is a CELL move (the statement reorders in
+  // the grid), never a pin.
+  let booted = false;
+  for (let i = 0; i < 40; i++) {
+    booted = await evalJs(
+      "!!document.querySelector('#me-canvas svg') && document.readyState === 'complete'",
+    );
+    if (booted) break;
+    await sleep(250);
+  }
+  assert(booted, "boot: canvas rendered");
+  const clean = () => evalJs("document.getElementById('me-canvas-error').hidden");
+  const setField = async (selector, value) => {
+    await evalJs(`(() => {
+      const e = document.querySelector(${JSON.stringify(selector)});
+      if (!e) throw new Error("no field " + ${JSON.stringify(selector)});
+      e.value = ${JSON.stringify(value)};
+      e.dispatchEvent(new Event("change", { bubbles: true }));
+      return "set";
+    })()`);
+    await settle();
+    await sleep(450);
+  };
+  const choose = async (selector, value) => {
+    await evalJs(`(() => {
+      const s = document.querySelector(${JSON.stringify(selector)});
+      if (!s) throw new Error("no select " + ${JSON.stringify(selector)});
+      s.value = ${JSON.stringify(value)};
+      s.dispatchEvent(new Event("change", { bubbles: true }));
+      return "ok";
+    })()`);
+    await settle();
+    await sleep(450);
+  };
+  const hitKeys = () =>
+    evalJs(
+      "[...(window.__meCanvas?.hitInfo ?? new Map()).values()].map((i) => i.kind + ':' + i.key).sort()",
+    );
+  const fieldValue = (selector) => evalJs(`document.querySelector(${JSON.stringify(selector)})?.value ?? null`);
+  const panelText = () => evalJs("document.getElementById('me-props').innerText.replace(/\\s+/g, ' ')");
+  const hitCenter = (kind, key) =>
+    evalJs(`(() => {
+      const entry = [...(window.__meCanvas?.hitInfo ?? new Map()).entries()]
+        .find(([, i]) => i.kind === ${JSON.stringify(kind)} && i.key === ${JSON.stringify(key)});
+      if (!entry) return null;
+      const r = entry[0].getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    })()`);
+  const clickHit = async (kind, key) => {
+    const pos = await hitCenter(kind, key);
+    if (!pos) return false;
+    await clickAt(pos.x, pos.y);
+    await settle();
+    await sleep(250);
+    return true;
+  };
+  /** Click a group on its title strip (the blocks inside take the middle
+   *  of a composite). */
+  const clickGroupTitle = async (key) => {
+    const pos = await evalJs(`(() => {
+      const entry = [...(window.__meCanvas?.hitInfo ?? new Map()).entries()]
+        .find(([, i]) => i.kind === "group" && i.key === ${JSON.stringify(key)});
+      if (!entry) return null;
+      const r = entry[0].getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + Math.min(12, r.height / 4) };
+    })()`);
+    if (!pos) return false;
+    await clickAt(pos.x, pos.y);
+    await settle();
+    await sleep(250);
+    return true;
+  };
+  const typeDoc = async (lines) => {
+    await evalJs(`(() => {
+      const ta = document.getElementById("me-text");
+      ta.focus();
+      ta.value = ${JSON.stringify(lines.join("\n") + "\n")};
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+      window.__meSync.textPane.flush();
+      return "typed";
+    })()`);
+    await settle();
+    await sleep(900);
+    await clickElement("#tb-fit");
+    await settle();
+    await sleep(400);
+  };
+  let text;
+
+  // B1: a visual family with its palette
+  assert(await newDiagramViaMenu("Block Diagram"), "new block diagram via menu");
+  await sleep(500);
+  assert(
+    (await evalJs("document.getElementById('st-tier').textContent")) === "visual editing",
+    "B1: a block diagram opens as a visual-editing family",
+  );
+  const chipLabels = await evalJs(
+    "[...document.querySelectorAll('.pal-chip .pal-label')].map((e) => e.textContent).join(',')",
+  );
+  assert(
+    chipLabels.startsWith("Rectangle,Rounded Rectangle,Stadium") &&
+      chipLabels.includes("Block Arrow,Space Block,Composite Block"),
+    "B1: the palette offers the shapes and the special blocks",
+    chipLabels,
+  );
+
+  // B2: a document typed in the text pane; every element maps. A space
+  // cell keeps the edge's path long enough to click (adjacent cells draw
+  // a zero-length path on the shared border).
+  await typeDoc([
+    "block-beta",
+    "    columns 3",
+    '    a["A"]',
+    "    space",
+    '    b["B"]',
+    "    a --> b",
+    '    c["C"]',
+    '    block:g["Group"]',
+    '        d["D"]',
+    "    end",
+  ]);
+  assert(await clean(), "B2: the document renders");
+  const keys = await hitKeys();
+  assert(
+    keys.filter((k) => !k.startsWith("edge:")).join(",") === "group:c1,node:a,node:b,node:c,node:d",
+    "B2: blocks, the composite and the link are selectable",
+    keys.join(","),
+  );
+  const edgeKeys = await evalJs("[...window.__meCanvas.geom.edges.keys()]");
+  assert(edgeKeys.join(",") === "e1", "B2: the link is mapped as its edge key", edgeKeys.join(","));
+
+  // B3: a block's label
+  assert(await clickHit("node", "b"), "B3: the block is clickable");
+  assert(
+    (await evalJs("document.querySelector('#me-props h3').textContent")) === "Block" &&
+      (await fieldValue("#p-label")) === "B",
+    "B3: the panel shows the block",
+    await panelText(),
+  );
+  await setField("#p-label", "Bee");
+  assert(/b\["Bee"\]/.test(await textOf()), "B3: the label is written", JSON.stringify(await textOf()));
+
+  // B4: the shape wrapper and the span (a span goes on a statement's
+  // first block - a link's end is refused, proven in tests/block.test.mjs)
+  await choose("#p-bshape", "Circle");
+  assert(/b\(\("Bee"\)\)/.test(await textOf()), "B4: the shape wraps the block", JSON.stringify(await textOf()));
+  await setField("#p-span", "2");
+  assert(/b\(\("Bee"\)\):2/.test(await textOf()), "B4: the span is written", JSON.stringify(await textOf()));
+  await choose("#p-bshape", "");
+  assert(/b:2$/m.test(await textOf()), "B4: back to the bare id form (the span stays)", JSON.stringify(await textOf()));
+
+  // B5: the link's quoted label and its token
+  assert(await clickEdgeByAst("edge:a->b"), "B5: the link is clickable");
+  assert(
+    (await evalJs("document.querySelector('#me-props h3').textContent")) === "Link",
+    "B5: the panel shows the link",
+    await panelText(),
+  );
+  await setField("#p-label", "goes");
+  assert(/-- "goes" --> b/.test(await textOf()), "B5: the quoted label is written", JSON.stringify(await textOf()));
+  await choose("#p-blink", "-.-");
+  assert(/-- "goes" -.- b/.test(await textOf()), "B5: the link token is written", JSON.stringify(await textOf()));
+
+  // B6: the composite (clicked on its title strip: the blocks inside it
+  // take the middle)
+  assert(await clickGroupTitle("c1"), "B6: the composite is clickable");
+  assert(
+    (await evalJs("document.querySelector('#me-props h3').textContent")) === "Composite" &&
+      (await fieldValue("#p-label")) === "Group",
+    "B6: the panel shows the composite",
+    await panelText(),
+  );
+  await setField("#p-label", "Team");
+  await setField("#p-span", "2");
+  text = await textOf();
+  assert(/block:g\["Team"\]:2/.test(text), "B6: the composite label and span are written", text);
+  await evalJs("document.getElementById('p-addblock').click()");
+  await settle();
+  await sleep(450);
+  assert(/block1\["Block"\]/.test(await textOf()), "B6: the panel adds a block into the composite", JSON.stringify(await textOf()));
+
+  // B7: delete a block
+  assert(await clickHit("node", "c"), "B7: the third block");
+  await deleteSelected();
+  text = await textOf();
+  assert(!/c\["C"\]/.test(text) && /a\["A"\]/.test(text), "B7: the block goes alone", text);
+
+  // B8: the palette adds a block and a space cell
+  await clickElement(".pal-chip");
+  await settle();
+  await sleep(500);
+  assert(/block\d+\["Process"\]/.test(await textOf()), "B8: the Rectangle chip adds a block", JSON.stringify(await textOf()));
+  await evalJs(`(() => {
+    const chip = [...document.querySelectorAll(".pal-chip")].find((b) => b.textContent.includes("Space Block"));
+    const r = chip.getBoundingClientRect();
+    window.__meSpaceChipPos = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    return "found";
+  })()`);
+  const spacePos = await evalJs("window.__meSpaceChipPos");
+  await clickAt(spacePos.x, spacePos.y);
+  await settle();
+  await sleep(500);
+  assert(/^\s{4}space$/m.test(await textOf()), "B8: the Space Block chip adds a cell", JSON.stringify(await textOf()));
+
+  // B9: connect two blocks (an edge becomes its own statement)
+  const wasActive = await evalJs("document.getElementById('tb-connect').classList.contains('active')");
+  if (wasActive) await clickElement("#tb-connect");
+  assert(await connectModeOn(), "B9: connect mode on");
+  assert(await clickNodeByKey("d"), "B9: the source block clicked");
+  assert(await clickNodeByKey("a"), "B9: the target block clicked");
+  text = await textOf();
+  assert(/d --> a/.test(text), "B9: the blocks are connected", text);
+  if (await evalJs("document.getElementById('tb-connect').classList.contains('active')")) {
+    await clickElement("#tb-connect");
+    await settle();
+    await sleep(250);
+  }
+
+  // B10: a drag is a cell move - the statement reorders, never a pin
+  await typeDoc([
+    "block-beta",
+    "    columns 2",
+    '    a["A"]',
+    '    b["B"]',
+    '    c["C"]',
+  ]);
+  await dragNode("c", 0, -220);
+  text = await textOf();
+  assert(
+    text.indexOf('c["C"]') < text.indexOf('a["A"]') && !/@\{/.test(text) && !/me-pin/.test(text),
+    "B10: the drag moved the cell - no pin appeared",
+    text,
+  );
+
+  // B11: canvas, output and model agree
+  const counts = await evalJs(`(() => ({
+    canvas: document.querySelectorAll('#me-canvas svg [data-ast^="block:"]').length,
+    output: document.querySelectorAll('#me-output svg [data-ast^="block:"]').length,
+    blocks: window.__meSync.doc.model.items.filter((s) => s.kind === "chain").length,
+  }))()`);
+  assert(counts.canvas === counts.output, "B11: canvas and output draw the same blocks", JSON.stringify(counts));
+  assert(counts.canvas >= counts.blocks, "B11: every statement draws", JSON.stringify(counts));
+  await screenshot("65-block.png");
+
+  console.log("BLOCKTEST DONE");
+  process.exit(0);
+}
+
 console.log(`unknown phase: ${phase}`);
 process.exit(5);

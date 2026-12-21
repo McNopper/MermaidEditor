@@ -126,7 +126,7 @@ export const DIAGRAM_TYPES: DiagramMeta[] = [
   {
     type: "block",
     label: "Block Diagram",
-    tier: "preview",
+    tier: "visual",
     template: T(`block-beta
     columns 2
     A["One"] B["Two"]

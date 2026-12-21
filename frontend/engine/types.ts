@@ -496,8 +496,8 @@ export interface BlockMention {
   wrapOpen: string;
   wrapClose: string;
   label: BlockLabel | null;
-  /** `a:2`: the columns it takes (null: one). A span before a link is one
-   *  mermaid ignores - so it stays with the statement that wrote it. */
+  /** `a:2`: the columns it takes (null: one). mermaid reads a span only
+   *  right after a statement's FIRST block (`a --> b:2` is an error). */
   span: number | null;
   /** A block arrow's directions as written (`down`, `x, down`); null: no
    *  block arrow. */
@@ -859,12 +859,25 @@ export type MeOp =
    *  reads it (null/empty: refused - a task is its `label : tags`). */
   | { op: "setTaskTags"; key: string; tags: string | null }
   /** Append a block diagram block (`id["Label"]`), into the composite
-   *  `into` names when given. */
-  | { op: "addBlock"; label?: string; into?: string }
+   *  `into` names when given. `wrap` is one of the block shape names
+   *  (`BLOCK_SHAPES`); omitted: the plain rectangle. */
+  | { op: "addBlock"; label?: string; into?: string; wrap?: string }
   /** Append a block diagram edge (`from --> to`, labelled when given). */
   | { op: "addBlockEdge"; from: string; to: string; label?: string | null; into?: string }
   /** Append a block diagram composite (`block:id ... end`). */
-  | { op: "addComposite"; into?: string };
+  | { op: "addComposite"; into?: string }
+  /** Append a block diagram `space` cell (`space:n`). */
+  | { op: "addSpace"; span?: number | null; into?: string }
+  /** A block's shape: one of the `BLOCK_SHAPES` names. */
+  | { op: "setBlockWrap"; key: string; wrap: string }
+  /** The columns a block, composite or space takes (null/1: one). */
+  | { op: "setBlockSpan"; key: string; span: number | null }
+  /** A block edge's link token as written (`-->`, `---`, `-.-`, `==`,
+   *  `--o`, `--x`, `<-->` ...). */
+  | { op: "setBlockLink"; key: string; link: string }
+  /** A cell move: the statement that declares `key` goes before/after the
+   *  statement that declares `before`/`after`. */
+  | { op: "moveBlock"; key: string; before?: string; after?: string };
 
 // ---------------------------------------------------------------- stats
 

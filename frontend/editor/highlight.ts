@@ -6,7 +6,7 @@ const KEYWORDS = new Set([
   // headers
   "flowchart", "graph", "sequenceDiagram", "classDiagram", "stateDiagram",
   "stateDiagram-v2", "erDiagram", "mindmap", "pie", "gantt", "timeline",
-  "gitGraph", "quadrantChart", "journey", "kanban", "block-beta",
+  "gitGraph", "quadrantChart", "journey", "kanban", "block-beta", "block",
   "architecture-beta", "sankey-beta", "xychart-beta", "radar-beta",
   "treemap-beta", "requirementDiagram", "packet-beta", "zenuml", "usecase",
   "agentflow", "cynefin", "eventmodeling", "ishikawa", "railroad",
@@ -21,8 +21,9 @@ const KEYWORDS = new Set([
   "critical", "option", "break", "box",
   // state / er / class
   "state", "note",
-  // pie / gantt / timeline / others
+  // pie / gantt / timeline / block / others
   "showData", "title", "dateFormat", "axisFormat", "section", "task",
+  "columns", "space",
   "commit", "branch", "merge", "checkout", "cherry-pick", "accTitle",
   "accDescr", "Person", "System", "SystemDb", "SystemQueue", "Boundary",
   "Rel", "Relationship",

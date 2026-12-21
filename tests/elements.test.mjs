@@ -13,6 +13,8 @@ import {
   parseDiagram,
   detectType,
   DIAGRAM_TYPES,
+  BLOCK_SHAPES,
+  blockStatements,
   FC_SHAPE_INFO,
   NAMED_SHAPES,
   allItems,
@@ -251,6 +253,55 @@ test("gantt fixture uses every element: title, the settings, sections and every 
   assert.ok(tasks.some((t) => t.label === '"Quoted task"'), "a quoted label used");
   assert.ok(tasks.some((t) => t.label === "Build v1.2 (x)"), "a label as written used");
   assert.equal(m.statements.some((s) => s.kind === "raw"), false, "every statement is structured");
+});
+
+test("block fixture uses every shape wrapper, link token, grid and styling element", () => {
+  const m = model("elements-block.mmd").model;
+  const wrappers = new Set();
+  const links = [];
+  const raws = [];
+  const walk = (items) => {
+    for (const s of items) {
+      if (s.kind === "raw") raws.push(s.text);
+      if (s.kind === "composite") walk(s.items);
+      if (s.kind !== "chain") continue;
+      for (const n of [s.first, ...s.links.map((l) => l.node)]) {
+        if (n.wrapOpen) wrappers.add(`${n.wrapOpen}${n.wrapClose}${n.dirs !== null ? "(dirs)" : ""}`);
+      }
+      links.push(...s.links);
+    }
+  };
+  walk(m.items);
+  for (const shape of BLOCK_SHAPES) {
+    const want = `${shape.open}${shape.close}${shape.dirs ? "(dirs)" : ""}`;
+    assert.ok(wrappers.has(want), `shape wrapper used: ${shape.name}`);
+  }
+  for (const want of ["-->", "---", "-.-", "==>", "--o", "--x", "<-->"]) {
+    assert.ok(links.some((l) => l.link === want), `link token used: ${want}`);
+  }
+  assert.ok(links.some((l) => l.label !== null), "a quoted edge label used");
+  // the grid: columns, a span on a block, both space forms
+  assert.ok(m.items.some((s) => s.kind === "columns"), "columns used");
+  const mentioned = blockStatements(m.items).flatMap((s) =>
+    s.kind === "chain" ? [s.first, ...s.links.map((l) => l.node)] : [],
+  );
+  assert.ok(mentioned.some((n) => n.span !== null), "a column span used");
+  const spaces = blockStatements(m.items).filter((s) => s.kind === "space");
+  assert.ok(spaces.some((s) => s.span === null) && spaces.some((s) => s.span !== null), "both space forms used");
+  // composites: named with a label and a span, and a nested anonymous one
+  const composites = blockStatements(m.items).filter((s) => s.kind === "composite");
+  assert.ok(
+    composites.some((s) => s.named && s.label !== null && s.span !== null),
+    "a named composite with a label and a span used",
+  );
+  assert.ok(composites.some((s) => !s.named), "an anonymous composite used");
+  assert.ok(composites.some((s) => s.items.some((i) => i.kind === "composite")), "a nested composite used");
+  // the styling statements
+  const kinds = new Set(blockStatements(m.items).map((s) => s.kind));
+  for (const want of ["classDef", "class", "style"]) {
+    assert.ok(kinds.has(want), `styling statement used: ${want}`);
+  }
+  assert.deepEqual(raws, [], "every statement is structured");
 });
 
 test("mindmap fixture uses every mermaid v13 shape; pie fixture uses every pie element", () => {

@@ -19,6 +19,28 @@ import {
   shapeTooltip,
 } from "../engine/shapes";
 import { CHIP_ICONS, CHEVRON, lucideIcon, shapeThumb, type IconNode } from "./icons";
+import { BLOCK_SHAPES } from "../engine/block";
+
+/** A block shape chip's thumbnail: mermaid's drawing of the same shape
+ *  (the wrapper is the block grammar; the shape names are mermaid's own). */
+const BLOCK_SHAPE_GLYPH: Record<string, FcShape> = {
+  Rectangle: "square",
+  "Rounded Rectangle": "round",
+  Stadium: "stadium",
+  "Framed Rectangle": "subroutine",
+  Cylinder: "cylinder",
+  Circle: "circle",
+  "Double Circle": "dblcircle",
+  Diamond: "diamond",
+  Hexagon: "hexagon",
+  Flag: "flag",
+  Bang: namedShape("bang"),
+  Cloud: namedShape("cloud"),
+  "Lean Right": "parallelogram",
+  "Lean Left": "parallelogramAlt",
+  "Trapezoid Base Bottom": "trapezoid",
+  "Trapezoid Base Top": "trapezoidAlt",
+};
 
 export interface PaletteHandlers {
   /** Current diagram family (model kind) or null when not editable. */
@@ -296,6 +318,45 @@ function categoriesFor(kind: string): CategoryDef[] {
               label: "Section",
               title: "a section, and the tasks under it",
               build: () => [{ op: "addSection", name: "Section" }],
+            },
+          ],
+        },
+      ];
+    case "block":
+      return [
+        {
+          label: "Shapes",
+          chips: BLOCK_SHAPES.filter((s) => !s.dirs).map((s) => ({
+            kind: "block",
+            glyph: { shape: BLOCK_SHAPE_GLYPH[s.name] ?? "square" },
+            label: s.name,
+            title: `${s.name} - ${s.hint}`,
+            build: () => [{ op: "addBlock", label: s.hint, wrap: s.name }],
+          })),
+        },
+        {
+          label: "Special blocks",
+          chips: [
+            {
+              kind: "block",
+              glyph: CHIP_ICONS.blockArrow,
+              label: "Block Arrow",
+              title: "Block Arrow - flow",
+              build: () => [{ op: "addBlock", label: "Flow", wrap: "Block Arrow" }],
+            },
+            {
+              kind: "space",
+              glyph: CHIP_ICONS.space,
+              label: "Space Block",
+              title: "Space Block - empty cells of the grid",
+              build: () => [{ op: "addSpace" }],
+            },
+            {
+              kind: "composite",
+              glyph: CHIP_ICONS.group,
+              label: "Composite Block",
+              title: "Composite Block - a block inside a block",
+              build: () => [{ op: "addComposite" }],
             },
           ],
         },

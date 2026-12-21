@@ -18,6 +18,8 @@ import {
 } from "../engine/routing";
 import { allItems } from "../engine/ops";
 import {
+  blockMentionOf,
+  blockStatements,
   chartPointOf,
   clampCoord,
   gTaskByKey,
@@ -115,8 +117,10 @@ function modelEdgeEnds(doc: MeDoc): Map<string, { from: string | null; to: strin
 
 /** Families whose elements can be dragged. Sequence participants move
  *  horizontally only (their lifelines define the message columns); a
- *  quadrant chart point moves to the chart coordinates it is dropped at. */
-const DRAG_FAMILIES = new Set(["flowchart", "class", "state", "er", "mindmap", "sequence", "quadrant"]);
+ *  quadrant chart point moves to the chart coordinates it is dropped at;
+ *  a block diagram element moves CELLS (its statement reorders in the
+ *  grid) - never a pin. */
+const DRAG_FAMILIES = new Set(["flowchart", "class", "state", "er", "mindmap", "sequence", "quadrant", "block"]);
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const HIT_STROKE = 14;
@@ -1248,15 +1252,31 @@ export class Canvas {
   }
 
   private canDragGroup(): boolean {
-    return this.doc?.model.kind === "flowchart";
+    const kind = this.doc?.model.kind;
+    return kind === "flowchart" || kind === "block";
   }
 
   private groupMembers(groupId: string): string[] {
     const m = this.doc?.model;
-    if (!m || m.kind !== "flowchart") return [];
-    return m.nodes
-      .filter((n) => n.group === groupId && this.geom?.nodes.has(n.id))
-      .map((n) => n.id);
+    if (!m) return [];
+    if (m.kind === "flowchart") {
+      return m.nodes
+        .filter((n) => n.group === groupId && this.geom?.nodes.has(n.id))
+        .map((n) => n.id);
+    }
+    if (m.kind === "block") {
+      // a composite drags with the blocks inside it (their statements are
+      // nested in its own)
+      const stmt = blockStatements(m.items).find(
+        (s) => s.kind === "composite" && s.key === groupId,
+      );
+      if (!stmt || stmt.kind !== "composite") return [];
+      const ids = blockStatements(stmt.items).flatMap((s) =>
+        s.kind === "chain" ? [s.first, ...s.links.map((l) => l.node)].map((n) => n.id) : [],
+      );
+      return [...new Set(ids)].filter((id) => this.geom?.nodes.has(id));
+    }
+    return [];
   }
 
   /**
@@ -1351,6 +1371,14 @@ export class Canvas {
       if (!d || !this.doc) return;
       const { x: dx, y: dy } = deltaOf(e);
       if (d.moved) {
+        // A block diagram drag is a CELL move, never a pin: the statement
+        // that declares the dragged block (or the dragged composite)
+        // reorders beside the nearest cell of the grid.
+        if (kind === "block") {
+          const moved = this.blockMoveTarget(d.groupId ?? d.keys[0] ?? "", dx, dy);
+          if (moved) this.handlers.onOp(moved);
+          return;
+        }
         // Round to whole units: the official pin syntax uses integers.
         const ops: MeOp[] = [];
         for (const key of d.keys) {
@@ -1385,6 +1413,59 @@ export class Canvas {
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
+  }
+
+  /**
+   * The cell move a block drag commits: `moveBlock` before/after the
+   *  statement of the nearest cell to the dragged element's dropped centre
+   *  (row-major: above-left is before). The dragged composite's box is the
+   *  union of the blocks inside it.
+   */
+  private blockMoveTarget(key: string, dx: number, dy: number): MeOp | null {
+    const geom = this.geom;
+    if (!geom || key === "") return null;
+    const own = new Set([key, ...this.groupMembers(key)]);
+    let box: Box | null = null;
+    for (const k of own) {
+      const n = geom.nodes.get(k);
+      if (!n) continue;
+      const b = shiftBox(n.bbox, dx, dy);
+      box = box ? unionBox(box, b) : b;
+    }
+    if (!box) return null;
+    const at = boxCenter(box);
+    let best: { key: string; box: Box } | null = null;
+    let bestD = Infinity;
+    const consider = (k: string, b: Box): void => {
+      if (own.has(k) || b.w <= 0 || b.h <= 0) return;
+      const c = boxCenter(b);
+      const d2 = (c.x - at.x) ** 2 + (c.y - at.y) ** 2;
+      if (d2 < bestD) {
+        bestD = d2;
+        best = { key: k, box: b };
+      }
+    };
+    for (const [k, n] of geom.nodes) consider(k, n.bbox);
+    for (const k of this.geom_groups()) {
+      const el = this.geom_groups_get(k);
+      const hit = this.groupHitBoxes.get(k);
+      let b: Box | null = hit ?? null;
+      if (!b && el) {
+        try {
+          b = rootRect(el, geom.svg);
+        } catch {
+          b = null;
+        }
+      }
+      if (b) consider(k, b);
+    }
+    const target = best as { key: string; box: Box } | null;
+    if (!target) return null;
+    const c = boxCenter(target.box);
+    const before =
+      at.y < c.y - target.box.h / 4 ||
+      (Math.abs(at.y - c.y) <= target.box.h / 4 && at.x < c.x);
+    return { op: "moveBlock", key, ...(before ? { before: target.key } : { after: target.key }) };
   }
 
   /** One live selection rect around the dragged element(s), following the
@@ -1502,6 +1583,10 @@ export class Canvas {
       }
       case "gantt":
         return gTaskByKey(m, key)?.label ?? null;
+      case "block": {
+        const mention = blockMentionOf(m, key);
+        return mention ? (mention.label?.text ?? mention.id) : null;
+      }
       default:
         return null;
     }
@@ -1523,6 +1608,14 @@ export class Canvas {
       if (key === "title") return m.statements.find((s) => s.kind === "title")?.text ?? null;
       const section = m.statements.find((s) => s.kind === "section" && s.key === key);
       return section && section.kind === "section" ? section.name : null;
+    }
+    if (m.kind === "block") {
+      const composite = blockStatements(m.items).find(
+        (s) => s.kind === "composite" && s.key === key,
+      );
+      return composite && composite.kind === "composite"
+        ? (composite.label?.text ?? composite.id)
+        : null;
     }
     if (m.kind !== "quadrant") return null;
     if (key === "title") return quadTitle(m)?.text ?? null;

@@ -5,13 +5,31 @@ All notable changes to MermaidEditor, newest first. Versions follow
 one-file build per platform, built by the verification gate (Tauri bundling
 is off by design - there is no installer).
 
-## [0.1.10] - 2026-12-21
+## [Unreleased]
 
-Timelines are edited visually - a period, its events, the section names
-and the title, each written back in its own form - and the render-parity
-gate can no longer pass a drawing that differs.
+Block diagrams edit visually - a grid model with cell moves, not pins -
+and gantt charts join the visual families.
 
 ### Added
+
+- **Block diagrams edit visually**: a grid model with **cell moves**, not
+  pins. mermaid's block lexer treats line breaks as blanks - blocks fill
+  the grid in declaration order and wrap at `columns n` - so moving a cell
+  is moving the statement that declares the block, and a drag does exactly
+  that. A chain splits at the dragged block: only its cell moves, its
+  links follow as their own statements (a repeat mention takes no cell),
+  so no edge is lost and none is invented. Blocks (the label, mermaid's
+  own shape wrapper, the column span), links (the quoted label and the
+  link token), composites and space cells are selectable and editable;
+  the palette offers every shape under mermaid's own names plus the
+  special blocks (Block Arrow, Space Block, Composite Block), and
+  connect-by-drag writes the edge. Keywords follow mermaid's own
+  boundaries - `class["x"]` is a BLOCK named `class`, `columns` is an id
+  unless it carries `auto` or digits, `class a , b x` does not split and
+  stays as written. `tests/block.test.mjs` (16 checks) proves through
+  stock mermaid that the corpus draws identically after the round trip
+  with nothing left verbatim; `elements-block.mmd` covers every element;
+  `blocktest` drives it with real pointer input.
 
 - **Gantt charts edit visually**: the family moved from live preview to
   visual editing. A task (its label and mermaid's own task data - an id, a
@@ -29,6 +47,14 @@ gate can no longer pass a drawing that differs.
   draws identically after the round trip and that what mermaid rejects or
   warns about is kept as written; `elements-gantt.mmd` covers every
   element; `gantttest` drives it with real pointer input (24 checks).
+
+## [0.1.10] - 2026-12-21
+
+Timelines are edited visually - a period, its events, the section names
+and the title, each written back in its own form - and the render-parity
+gate can no longer pass a drawing that differs.
+
+### Added
 
 - **Timelines edit visually**: the family moved from live preview to visual
   editing. A time period, its events, the section names and the title are
