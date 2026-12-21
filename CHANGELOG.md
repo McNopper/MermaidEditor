@@ -5,7 +5,7 @@ All notable changes to MermaidEditor, newest first. Versions follow
 one-file build per platform, built by the verification gate (Tauri bundling
 is off by design - there is no installer).
 
-## [Unreleased]
+## [0.1.11] - 2026-12-21
 
 Block diagrams edit visually - a grid model with cell moves, not pins -
 and gantt charts join the visual families.
