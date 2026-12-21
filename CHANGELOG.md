@@ -5,7 +5,11 @@ All notable changes to MermaidEditor, newest first. Versions follow
 one-file build per platform, built by the verification gate (Tauri bundling
 is off by design - there is no installer).
 
-## [Unreleased]
+## [0.1.8] - 2026-12-21
+
+Quadrant charts are edited visually - a point is dragged to where its data
+says it is - and a flowchart link takes its own style from the properties
+panel.
 
 ### Added
 
