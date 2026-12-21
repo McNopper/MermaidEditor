@@ -122,7 +122,7 @@ async function clickElement(selector, index = 0) {
   return pos;
 }
 
-const textOf = () => evalJs("document.getElementById('me-text').value");
+const textOf = () => evalJs("window.__meTextPane.getValue()");
 const settle = async () => {
   try {
     await evalJs("window.__meSync.renderSettled().then(() => 'settled')");
@@ -297,7 +297,7 @@ if (phase === "phase1") {
   await sleep(300);
   const after = await evalJs(`(() => ({
     nodes: document.querySelectorAll('#me-canvas svg g.node').length,
-    text: document.getElementById('me-text').value,
+    text: window.__meTextPane.getValue(),
     dirty: document.getElementById('tb-dirty').hidden === false }))()`);
   assert(
     after.nodes === before + 1,
@@ -375,13 +375,13 @@ if (phase === "phase1") {
   await settle();
   await sleep(300);
   const renamed = await evalJs(
-    "document.getElementById('me-text').value.includes('Renamed')",
+    "window.__meTextPane.getValue().includes('Renamed')",
   );
   assert(renamed, "rename regenerates the mermaid text");
 
   await deleteSelected();
   const renamedGone = await evalJs(
-    "!document.getElementById('me-text').value.includes('Renamed')",
+    "!window.__meTextPane.getValue().includes('Renamed')",
   );
   const nodeGone = await evalJs(
     "!document.querySelector('#me-canvas svg [data-ast=\"n:A\"]') === false",
@@ -389,11 +389,8 @@ if (phase === "phase1") {
   assert(renamedGone || nodeGone, "delete removes the node from canvas and text");
 
   await evalJs(`(() => {
-    const ta = document.getElementById('me-text');
-    ta.focus();
-    ta.setSelectionRange(0, 0);
-    ta.setRangeText('zz', 0, 0, 'end');
-    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    window.__meTextPane.setSelection(0, 0);
+    window.__meTextPane.editRange(0, 0, "zz");
   })()`);
   await sleep(800);
   const errVisible = await evalJs(
@@ -406,10 +403,7 @@ if (phase === "phase1") {
   assert(dirtyNow, "text edit marks the document dirty");
   await screenshot("05-invalid-text.png");
   await evalJs(`(() => {
-    const ta = document.getElementById('me-text');
-    ta.setSelectionRange(0, 2);
-    ta.setRangeText('', 0, 2, 'end');
-    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    window.__meTextPane.editRange(0, 2, "");
   })()`);
   await sleep(800);
   const errGone = await evalJs(
@@ -1457,7 +1451,7 @@ if (phase === "dragtest") {
     const inv = sm ? sm.inverse() : null;
     const r = n.el.getBoundingClientRect();
     const tl = inv ? new DOMPoint(r.left, r.top).matrixTransform(inv) : null;
-    const pinMatch = (document.getElementById("me-text").value.match(/M1@\\{\\s*x:\\s*(-?\\d+),\\s*y:\\s*(-?\\d+)/) ?? []).slice(1).map(Number);
+    const pinMatch = (window.__meTextPane.getValue().match(/M1@\\{\\s*x:\\s*(-?\\d+),\\s*y:\\s*(-?\\d+)/) ?? []).slice(1).map(Number);
     return { tl: tl ? { x: Math.round(tl.x), y: Math.round(tl.y) } : null, pin: pinMatch };
   })()`);
   const expectedX = Math.round(pre13.bx + 150 / pre13.scale);
@@ -1596,7 +1590,7 @@ if (phase === "commentprobe") {
     const r = await evalJs(`({
       err: !document.getElementById("me-canvas-error").hidden,
       msg: document.getElementById("me-canvas-error").textContent.slice(0, 60),
-      text: document.getElementById("me-text").value,
+      text: window.__meTextPane.getValue(),
     })`);
     const kept = r.text.includes("me-pin");
     console.log(`COMMENT-PROBE ${kind}: render=${r.err ? "ERR " + r.msg : "ok"} commentKept=${kept}`);
@@ -1908,9 +1902,7 @@ if (phase === "edittest") {
   // H1: text edits are history steps that interleave with visual ops.
   const typeInPane = async (from, to) => {
     await evalJs(`(() => {
-      const ta = document.getElementById("me-text");
-      ta.value = ta.value.replace(${JSON.stringify(from)}, ${JSON.stringify(to)});
-      ta.dispatchEvent(new Event("input", { bubbles: true }));
+      window.__meTextPane.applyEdit(window.__meTextPane.getValue().replace(${JSON.stringify(from)}, ${JSON.stringify(to)}));
       return "typed";
     })()`);
     await sleep(500); // text pane debounce + render
@@ -1947,9 +1939,9 @@ if (phase === "edittest") {
   // H2: Ctrl+Z inside the text pane routes through the app history (no
   // diverging native undo).
   await evalJs(`(() => {
-    const ta = document.getElementById("me-text");
-    ta.focus();
-    ta.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+    const cm = document.querySelector("#me-text .cm-content") ?? window;
+    cm.focus?.();
+    cm.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
     return "sent";
   })()`);
   await settle();
@@ -1960,16 +1952,16 @@ if (phase === "edittest") {
   await evalJs("window.__meSync.redo(); 'r'");
   await settle();
   await sleep(300);
-  const caretBefore = await evalJs("(() => { const ta = document.getElementById('me-text'); ta.focus(); ta.setSelectionRange(12, 12); return ta.selectionStart; })()");
+  const caretBefore = await evalJs("(() => { window.__meTextPane.setSelection(12, 12); return window.__meTextPane.selection().from; })()");
   assert(caretBefore === 12, "H3: caret placed", String(caretBefore));
   await evalJs(`(() => {
-    const ta = document.getElementById("me-text");
-    ta.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+    const cm = document.querySelector("#me-text .cm-content") ?? window;
+    cm.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
     return "sent";
   })()`);
   await settle();
   await sleep(300);
-  const caretAfter = await evalJs("(() => { const ta = document.getElementById('me-text'); return { start: ta.selectionStart, len: ta.value.length }; })()");
+  const caretAfter = await evalJs("(() => ({ start: window.__meTextPane.selection().from, len: window.__meTextPane.getValue().length }))()");
   assert(
     caretAfter.start === 12 && 12 !== caretAfter.len,
     "H3: undo keeps the caret position (no jump to the end)",
@@ -2089,9 +2081,7 @@ if (phase === "edittest") {
   // (the parser masks comments; the doc carries them now).
   assert(await newDiagramViaMenu("Class Diagram"), "class via menu for the comment check");
   await evalJs(`(() => {
-    const ta = document.getElementById("me-text");
-    ta.value = ta.value + "\\n%% my note";
-    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    window.__meTextPane.applyEdit(window.__meTextPane.getValue() + "\\n%% my note");
     return "typed";
   })()`);
   await sleep(700);
@@ -2318,10 +2308,7 @@ if (phase === "frametest") {
   // path: debounce -> onChange -> render -> status -> toolbar/palette).
   const typeText = async (text) => {
     await evalJs(`(() => {
-      const ta = document.getElementById("me-text");
-      ta.focus();
-      ta.value = ${JSON.stringify(text)};
-      ta.dispatchEvent(new Event("input", { bubbles: true }));
+      window.__meTextPane.applyEdit(${JSON.stringify(text)});
       window.__meSync.textPane.flush();
       return "typed";
     })()`);
@@ -2775,10 +2762,7 @@ if (phase === "styletest") {
   assert(await newDiagramViaMenu("Class Diagram"), "S10: new class diagram via menu");
   await sleep(400);
   await evalJs(`(() => {
-    const ta = document.getElementById("me-text");
-    ta.focus();
-    ta.value = ${JSON.stringify(["classDiagram", "    class Animal {", "        +String name", "    }", "    class Dog", "    Animal <|-- Dog", ""].join("\n"))};
-    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    window.__meTextPane.applyEdit(${JSON.stringify(["classDiagram", "    class Animal {", "        +String name", "    }", "    class Dog", "    Animal <|-- Dog", ""].join("\n"))});
     window.__meSync.textPane.flush();
     return "typed";
   })()`);
@@ -2815,10 +2799,7 @@ if (phase === "styletest") {
   assert(await newDiagramViaMenu("State Diagram"), "S11: new state diagram via menu");
   await sleep(400);
   await evalJs(`(() => {
-    const ta = document.getElementById("me-text");
-    ta.focus();
-    ta.value = ${JSON.stringify(["stateDiagram-v2", "    [*] --> Idle", "    Idle --> Running", ""].join("\n"))};
-    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    window.__meTextPane.applyEdit(${JSON.stringify(["stateDiagram-v2", "    [*] --> Idle", "    Idle --> Running", ""].join("\n"))});
     window.__meSync.textPane.flush();
     return "typed";
   })()`);
@@ -2927,10 +2908,7 @@ if (phase === "labeltest") {
   assert(await newDiagramViaMenu("Flowchart"), "new flowchart via menu");
   await sleep(400);
   await evalJs(`(() => {
-    const ta = document.getElementById("me-text");
-    ta.focus();
-    ta.value = ${JSON.stringify(["flowchart LR", "    A[Start] -- yes --> B[End]", "    A -- no --> B", ""].join("\n"))};
-    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    window.__meTextPane.applyEdit(${JSON.stringify(["flowchart LR", "    A[Start] -- yes --> B[End]", "    A -- no --> B", ""].join("\n"))});
     window.__meSync.textPane.flush();
     return "typed";
   })()`);
@@ -3061,10 +3039,7 @@ if (phase === "linktest") {
     "",
   ].join("\n");
   await evalJs(`(() => {
-    const ta = document.getElementById("me-text");
-    ta.focus();
-    ta.value = ${JSON.stringify(doc)};
-    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    window.__meTextPane.applyEdit(${JSON.stringify(doc)});
     window.__meSync.textPane.flush();
     return "typed";
   })()`);
@@ -3260,9 +3235,7 @@ if (phase === "quadtest") {
 
   // Q2: a document typed in the text pane
   await evalJs(`(() => {
-    const ta = document.getElementById("me-text");
-    ta.focus();
-    ta.value = ${JSON.stringify([
+    window.__meTextPane.applyEdit(${JSON.stringify([
       "quadrantChart",
       "    title Priorities",
       "    x-axis Low --> High",
@@ -3270,8 +3243,7 @@ if (phase === "quadtest") {
       "    Task A: [0.3, 0.6]",
       "    Task B: [0.8, 0.2]",
       "",
-    ].join("\n"))};
-    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    ].join("\n"))});
     window.__meSync.textPane.flush();
     return "typed";
   })()`);
@@ -3460,16 +3432,13 @@ if (phase === "quadtest") {
   // turned text; a markdown-named point drags like any other; a rename
   // keeps a label's form.
   await evalJs(`(() => {
-    const ta = document.getElementById("me-text");
-    ta.focus();
-    ta.value = ${JSON.stringify([
+    window.__meTextPane.applyEdit(${JSON.stringify([
       "quadrantChart",
       "    quadrant-2 \"`**Bold label`\"",
       "    y-axis \"`**Bottom**`\" --> Top",
       "    \"`**Bold point`\": [0.3, 0.6]",
       "",
-    ].join("\n"))};
-    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    ].join("\n"))});
     window.__meSync.textPane.flush();
     return "typed";
   })()`);
@@ -3576,9 +3545,7 @@ if (phase === "timelinetest") {
 
   // T2: a document typed in the text pane; every element maps
   await evalJs(`(() => {
-    const ta = document.getElementById("me-text");
-    ta.focus();
-    ta.value = ${JSON.stringify([
+    window.__meTextPane.applyEdit(${JSON.stringify([
       "timeline",
       "    title History",
       "    section Early",
@@ -3586,8 +3553,7 @@ if (phase === "timelinetest") {
       "                 : B",
       "    2004 : C : D",
       "",
-    ].join("\n"))};
-    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    ].join("\n"))});
     window.__meSync.textPane.flush();
     return "typed";
   })()`);
@@ -3749,9 +3715,7 @@ if (phase === "gantttest") {
 
   // G2: a document typed in the text pane; every element maps
   await evalJs(`(() => {
-    const ta = document.getElementById("me-text");
-    ta.focus();
-    ta.value = ${JSON.stringify([
+    window.__meTextPane.applyEdit(${JSON.stringify([
       "gantt",
       "    title Plan",
       "    dateFormat YYYY-MM-DD",
@@ -3759,8 +3723,7 @@ if (phase === "gantttest") {
       "    Research :a1, 2026-01-01, 5d",
       "    Build :after a1, 3d",
       "",
-    ].join("\n"))};
-    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    ].join("\n"))});
     window.__meSync.textPane.flush();
     return "typed";
   })()`);
@@ -3923,10 +3886,7 @@ if (phase === "blocktest") {
   };
   const typeDoc = async (lines) => {
     await evalJs(`(() => {
-      const ta = document.getElementById("me-text");
-      ta.focus();
-      ta.value = ${JSON.stringify(lines.join("\n") + "\n")};
-      ta.dispatchEvent(new Event("input", { bubbles: true }));
+      window.__meTextPane.applyEdit(${JSON.stringify(lines.join("\n") + "\n")});
       window.__meSync.textPane.flush();
       return "typed";
     })()`);
@@ -3936,6 +3896,45 @@ if (phase === "blocktest") {
     await settle();
     await sleep(400);
   };
+  /** The drawn edge `pair` touches both boxes it names (the arrows attach
+   *  at the correct places): measured on the live canvas. */
+  const edgeTouches = (pair, from, to) =>
+    evalJs(`(() => {
+      const svg = document.querySelector('#me-canvas svg');
+      const find = (ast) => [...svg.querySelectorAll('[data-ast]')]
+        .find((e) => (e.getAttribute('data-ast') ?? '').replace(/&gt;/g, '>') === ast);
+      const el = find(${JSON.stringify("edge:" + pair)});
+      if (!el) return { ok: false, why: "no edge drawn" };
+      const p = el.tagName.toLowerCase() === 'path' ? el : el.querySelector('path');
+      if (!p) return { ok: false, why: "no path" };
+      const ctm = p.getScreenCTM();
+      const pts = [p.getPointAtLength(0), p.getPointAtLength(p.getTotalLength())];
+      let sym = p.nextElementSibling;
+      while (sym && /marker/.test(sym.getAttribute('class') ?? '')) {
+        if (sym.tagName.toLowerCase() === 'path') {
+          pts.push(sym.getPointAtLength(0), sym.getPointAtLength(sym.getTotalLength()));
+        } else if (sym.tagName.toLowerCase() === 'circle') {
+          pts.push({ x: Number(sym.getAttribute('cx')), y: Number(sym.getAttribute('cy')) });
+        }
+        sym = sym.nextElementSibling;
+      }
+      const screen = pts.map((q) => ({ x: ctm.a * q.x + ctm.e, y: ctm.d * q.y + ctm.f }));
+      const boxOf = (id) => {
+        const g = find('block:' + id);
+        const shape = g?.querySelector('rect, circle, ellipse, polygon, path') ?? g;
+        return shape ? shape.getBoundingClientRect() : null;
+      };
+      const dist = (q, b) => (b ? Math.hypot(
+        Math.max(b.left - q.x, 0, q.x - b.right),
+        Math.max(b.top - q.y, 0, q.y - b.bottom),
+      ) : Infinity);
+      const dBox = boxOf(${JSON.stringify(from)});
+      const aBox = boxOf(${JSON.stringify(to)});
+      return {
+        ok: screen.some((q) => dist(q, dBox) <= 10) && screen.some((q) => dist(q, aBox) <= 10),
+        why: JSON.stringify(screen),
+      };
+    })()`);
   let text;
 
   // B1: a visual family with its palette
@@ -4002,6 +4001,8 @@ if (phase === "blocktest") {
 
   // B5: the link's quoted label and its token
   assert(await clickEdgeByAst("edge:a->b"), "B5: the link is clickable");
+  const b5att = await edgeTouches("a->b", "a", "b");
+  assert(b5att.ok === true, "B5: the arrow attaches to the boxes it names", JSON.stringify(b5att));
   assert(
     (await evalJs("document.querySelector('#me-props h3').textContent")) === "Link",
     "B5: the panel shows the link",
@@ -4061,6 +4062,8 @@ if (phase === "blocktest") {
   assert(await clickNodeByKey("a"), "B9: the target block clicked");
   text = await textOf();
   assert(/d --> a/.test(text), "B9: the blocks are connected", text);
+  const b9att = await edgeTouches("d->a", "d", "a");
+  assert(b9att.ok === true, "B9: the new arrow attaches d's box to a's box", JSON.stringify(b9att));
   if (await evalJs("document.getElementById('tb-connect').classList.contains('active')")) {
     await clickElement("#tb-connect");
     await settle();
@@ -4094,6 +4097,147 @@ if (phase === "blocktest") {
   await screenshot("65-block.png");
 
   console.log("BLOCKTEST DONE");
+  process.exit(0);
+}
+
+if (phase === "tabtest") {
+  // Multi-document tabs: every open document owns its state (text, model,
+  // history, dirty flag) which is captured when its tab goes to the
+  // background and restored when it comes back; opening fills a pristine
+  // tab or adds one, and closing resolves unsaved changes per tab.
+  let booted = false;
+  for (let i = 0; i < 40; i++) {
+    booted = await evalJs(
+      "!!document.querySelector('#me-canvas svg') && document.readyState === 'complete'",
+    );
+    if (booted) break;
+    await sleep(250);
+  }
+  assert(booted, "boot: canvas rendered");
+  const chips = () =>
+    evalJs(
+      "[...document.querySelectorAll('.me-tab')].map((e) => (e.querySelector('.me-tab-name')?.textContent ?? '') + (e.querySelector('.me-tab-dirty')?.hidden ? '' : '*'))",
+    );
+  const activeName = () =>
+    evalJs("document.querySelector('.me-tab.active .me-tab-name')?.textContent ?? null");
+  const clickChip = async (i) => {
+    const pos = await evalJs(`(() => {
+      const el = document.querySelectorAll(".me-tab")[${i}];
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    })()`);
+    if (!pos) return false;
+    await clickAt(pos.x, pos.y);
+    await settle();
+    await sleep(400);
+    return true;
+  };
+  const clickChipClose = async (i) => {
+    const pos = await evalJs(`(() => {
+      const el = document.querySelectorAll(".me-tab")[${i}]?.querySelector(".me-tab-close");
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    })()`);
+    if (!pos) return false;
+    await clickAt(pos.x, pos.y);
+    await settle();
+    await sleep(400);
+    return true;
+  };
+  const typeDoc = async (lines) => {
+    await evalJs(`(() => {
+      window.__meTextPane.applyEdit(${JSON.stringify(lines.join("\n") + "\n")});
+      window.__meSync.textPane.flush();
+      return "typed";
+    })()`);
+    await settle();
+    await sleep(700);
+  };
+
+  // T1: one tab at boot
+  assert((await chips()).length === 1, "T1: one tab at boot", JSON.stringify(await chips()));
+  assert((await activeName()) === "Untitled", "T1: it is the Untitled starter", await activeName());
+
+  // T2: after an edit New adds a tab; the new one starts clean
+  await typeDoc(["flowchart TD", "    A[\"Typed\"] --> B[\"Second\"]"]);
+  await sleep(300);
+  assert(await newDiagramViaMenu("Flowchart"), "T2: new diagram via menu");
+  await sleep(500);
+  let all = await chips();
+  assert(all.length === 2, "T2: an edited tab keeps its document - New adds a tab", JSON.stringify(all));
+  assert(
+    all[0].includes("*") && !all[1].includes("*"),
+    "T2: the dirty dot sits on the edited tab only",
+    JSON.stringify(all),
+  );
+
+  // T3: switching restores each tab's own text
+  await typeDoc(["flowchart TD", "    X[\"Other tab\"]"]);
+  await sleep(300);
+  assert(await clickChip(0), "T3: the first tab is clickable");
+  assert(
+    /Typed/.test(await textOf()) && !(await textOf()).includes("Other tab"),
+    "T3: the first tab's text is restored",
+    JSON.stringify(await textOf()),
+  );
+  assert(await clickChip(1), "T3: back to the second tab");
+  assert(/Other tab/.test(await textOf()), "T3: the second tab's text is restored", JSON.stringify(await textOf()));
+
+  // T4: each tab keeps its own dirty state and edits
+  all = await chips();
+  assert(
+    all[0].includes("*") && all[1].includes("*"),
+    "T4: both tabs remember their own edits",
+    JSON.stringify(all),
+  );
+  await typeDoc(["flowchart TD", "    Y[\"Edited here\"]"]);
+  await sleep(300);
+  assert(await clickChip(0), "T4: switch away");
+  assert(await clickChip(1), "T4: switch back");
+  assert(/Edited here/.test(await textOf()), "T4: the edit survived the switch", JSON.stringify(await textOf()));
+
+  // T5: closing a tab with unsaved changes asks, and discards on request
+  assert(await clickChipClose(1), "T5: the second tab's close is clickable");
+  assert(
+    (await evalJs("document.getElementById('me-modal-layer').classList.contains('open')")) === true,
+    "T5: unsaved changes are asked about",
+  );
+  await clickElement("#modal-discard");
+  await settle();
+  await sleep(400);
+  all = await chips();
+  assert(all.length === 1 && /Typed/.test(await textOf()), "T5: the tab closed and the first is active", JSON.stringify(all));
+
+  // T6: closing the last tab (dirty too) leaves a fresh starter
+  assert(await clickChipClose(0), "T6: the last tab closes too");
+  assert(
+    (await evalJs("document.getElementById('me-modal-layer').classList.contains('open')")) === true,
+    "T6: its unsaved changes are asked about",
+  );
+  await clickElement("#modal-discard");
+  await settle();
+  await sleep(400);
+  all = await chips();
+  assert(
+    all.length === 1 && all[0].includes("Untitled") && /flowchart/i.test(await textOf()),
+    "T6: a fresh starter takes its place",
+    JSON.stringify(all),
+  );
+
+  // T7: the + button opens the New menu
+  await clickElement("#me-tab-new");
+  await settle();
+  await sleep(300);
+  assert(
+    (await evalJs("document.getElementById('me-menu-layer').children.length > 0")) === true,
+    "T7: the + opens the New menu",
+  );
+  await evalJs("document.getElementById('me-menu-layer').innerHTML = ''");
+  await screenshot("66-tabs.png");
+
+  console.log("TABTEST DONE");
   process.exit(0);
 }
 

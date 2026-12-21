@@ -10,7 +10,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import mermaid from "mermaid";
 import { compare, renderNormalized } from "./render.mjs";
-import { applyOp, parseDiagram, serializeDiagram, DIAGRAM_TYPES } from "../.gate/engine.mjs";
+import { applyOp, blockStatements, parseDiagram, serializeDiagram, DIAGRAM_TYPES } from "../.gate/engine.mjs";
 
 mermaid.initialize({ startOnLoad: false, securityLevel: "strict", flowchart: { useMaxWidth: false } });
 
@@ -41,6 +41,195 @@ const KEPT = {
   "a class list with blanks around its commas": "block-beta\n    class a , b big\n    classDef big fill:#f00\n    a\n    b",
 };
 const slug = (s) => s.replace(/[^\w-]/g, "-");
+
+/** Points of an SVG path `d` (M/L/H/V absolute, all this renderer draws). */
+function pointsOfD(d) {
+  const pts = [];
+  for (const m of d.matchAll(/([MLHV])\s*(-?[\d.]+)(?:[ ,]+(-?[\d.]+))?/g)) {
+    const [, cmd, a, b] = m;
+    if (cmd === "H") pts.push([Number(a), pts.length ? pts[pts.length - 1][1] : 0]);
+    else if (cmd === "V") pts.push([pts.length ? pts[pts.length - 1][0] : 0, Number(a)]);
+    else pts.push([Number(a), Number(b)]);
+  }
+  return pts;
+}
+
+/**
+ * The drawn attachment facts of a block render: every node's box (from its
+ * `block:<id>` group) and every edge's geometry (its `edge:<a>-><b>` path
+ * plus the arrowhead/circle/cross that follows it).
+ */
+function blockAttachment(svg) {
+  const nodes = new Map();
+  const edges = [];
+  let curNode = null;
+  let curEdge = null;
+  const union = (b, x, y, w, h) => ({
+    x: Math.min(b.x, x),
+    y: Math.min(b.y, y),
+    w: Math.max(b.x + b.w, x + w) - Math.min(b.x, x),
+    h: Math.max(b.y + b.h, y + h) - Math.min(b.y, y),
+  });
+  for (const m of svg.matchAll(/<(?:g|path|circle|rect|ellipse|polygon)\b[^>]*>/g)) {
+    const tag = m[0];
+    const ast = /data-ast="([^"]*)"/.exec(tag);
+    if (ast && ast[1].startsWith("block:")) {
+      const tr = /transform="translate\(([\d.-]+)[, ]+([\d.-]+)\)"/.exec(tag);
+      curNode = {
+        id: ast[1].slice(6).replace(/[@#]\d+$/, ""),
+        tx: tr ? Number(tr[1]) : 0,
+        ty: tr ? Number(tr[2]) : 0,
+        box: null,
+      };
+      curEdge = null;
+      continue;
+    }
+    if (ast && ast[1].startsWith("edge:")) {
+      const d = /\sd="([^"]*)"/.exec(tag);
+      const pair = ast[1].slice(5).replace(/[@#]\d+$/, "").replace(/&gt;/g, ">");
+      curEdge = { pair, points: d ? pointsOfD(d[1]) : [] };
+      edges.push(curEdge);
+      curNode = null;
+      continue;
+    }
+    if (curNode && !curEdge) {
+      // the node's shape (rect, circle, polygon or path): its extent is the
+      // block's box in the node group's local coordinates
+      let box = null;
+      const num = (re) => {
+        const hit = re.exec(tag);
+        return hit ? Number(hit[1]) : null;
+      };
+      if (tag.startsWith("<rect")) {
+        const x = num(/\sx="([^"]*)"/) ?? 0;
+        const y = num(/\sy="([^"]*)"/) ?? 0;
+        box = { x, y, w: num(/width="([^"]*)"/) ?? 0, h: num(/height="([^"]*)"/) ?? 0 };
+      } else if (tag.startsWith("<circle")) {
+        const cx = num(/\scx="([^"]*)"/) ?? 0;
+        const cy = num(/\scy="([^"]*)"/) ?? 0;
+        const r = num(/\sr="([^"]*)"/) ?? 0;
+        box = { x: cx - r, y: cy - r, w: 2 * r, h: 2 * r };
+      } else if (tag.startsWith("<ellipse")) {
+        const cx = num(/\scx="([^"]*)"/) ?? 0;
+        const cy = num(/\scy="([^"]*)"/) ?? 0;
+        const rx = num(/\srx="([^"]*)"/) ?? 0;
+        const ry = num(/\sry="([^"]*)"/) ?? 0;
+        box = { x: cx - rx, y: cy - ry, w: 2 * rx, h: 2 * ry };
+      } else if (tag.startsWith("<polygon")) {
+        const pts = (/\spoints="([^"]*)"/.exec(tag)?.[1] ?? "")
+          .split(/[\s,]+/)
+          .map(Number)
+          .filter((n) => Number.isFinite(n));
+        const xs = pts.filter((_, i) => i % 2 === 0);
+        const ys = pts.filter((_, i) => i % 2 === 1);
+        if (xs.length > 0) {
+          box = {
+            x: Math.min(...xs),
+            y: Math.min(...ys),
+            w: Math.max(...xs) - Math.min(...xs),
+            h: Math.max(...ys) - Math.min(...ys),
+          };
+        }
+      } else if (tag.startsWith("<path")) {
+        const d = /\sd="([^"]*)"/.exec(tag);
+        const pts = d ? pointsOfD(d[1]) : [];
+        if (pts.length > 0) {
+          const xs = pts.map((p) => p[0]);
+          const ys = pts.map((p) => p[1]);
+          box = {
+            x: Math.min(...xs),
+            y: Math.min(...ys),
+            w: Math.max(...xs) - Math.min(...xs),
+            h: Math.max(...ys) - Math.min(...ys),
+          };
+        }
+      }
+      if (box && (box.w > 0 || box.h > 0)) {
+        curNode.box = curNode.box ? union(curNode.box, box.x, box.y, box.w, box.h) : box;
+        nodes.set(curNode.id, {
+          x: curNode.tx + curNode.box.x,
+          y: curNode.ty + curNode.box.y,
+          w: curNode.box.w,
+          h: curNode.box.h,
+        });
+      }
+      continue;
+    }
+    if (curEdge && (tag.startsWith("<path") || tag.startsWith("<circle"))) {
+      const d = /\sd="([^"]*)"/.exec(tag);
+      const cx = /\scx="([^"]*)"/.exec(tag);
+      const cy = /\scy="([^"]*)"/.exec(tag);
+      if (d) curEdge.points.push(...pointsOfD(d[1]));
+      else if (cx && cy) curEdge.points.push([Number(cx[1]), Number(cy[1])]);
+    }
+  }
+  return { nodes, edges };
+}
+
+const distToBox = (p, b) => {
+  const dx = Math.max(b.x - p[0], 0, p[0] - (b.x + b.w));
+  const dy = Math.max(b.y - p[1], 0, p[1] - (b.y + b.h));
+  return Math.hypot(dx, dy);
+};
+
+/** Assert the drawn geometry of `edge` attaches to the boxes its ast
+ *  names: its start side touches `from`, its end side touches `to`, and
+ *  neither end is closer to any other block. */
+function assertAttached(att, edge, tol, label) {
+  const pair = edge.pair;
+  const [from, to] = [pair.slice(0, pair.indexOf("->")), pair.slice(pair.indexOf("->") + 2)];
+  const a = att.nodes.get(from);
+  const b = att.nodes.get(to);
+  assert.ok(a && b, `${label}: both blocks of ${pair} are drawn`);
+  assert.ok(edge.points.length > 0, `${label}: ${pair} has geometry`);
+  const ca = [a.x + a.w / 2, a.y + a.h / 2];
+  const cb = [b.x + b.w / 2, b.y + b.h / 2];
+  const t = [cb[0] - ca[0], cb[1] - ca[1]];
+  const proj = (p) => (p[0] - ca[0]) * t[0] + (p[1] - ca[1]) * t[1];
+  const sorted = [...edge.points].sort((p, q) => proj(p) - proj(q));
+  const near = sorted[0];
+  const far = sorted[sorted.length - 1];
+  assert.ok(distToBox(near, a) <= tol, `${label}: ${pair} starts on ${from}'s box`, `${JSON.stringify(near)} vs ${JSON.stringify(a)}`);
+  assert.ok(distToBox(far, b) <= tol, `${label}: ${pair} ends on ${to}'s box`, `${JSON.stringify(far)} vs ${JSON.stringify(b)}`);
+  for (const [id, box] of att.nodes) {
+    if (id === from || id === to) continue;
+    assert.ok(
+      distToBox(far, box) + 0.001 >= distToBox(far, b),
+      `${label}: ${pair}'s end is not closer to ${id} than to ${to}`,
+      `${JSON.stringify(far)}`,
+    );
+    assert.ok(
+      distToBox(near, box) + 0.001 >= distToBox(near, a),
+      `${label}: ${pair}'s start is not closer to ${id} than to ${from}`,
+      `${JSON.stringify(near)}`,
+    );
+  }
+}
+
+test("every drawn edge attaches to the boxes its ast names", async () => {
+  for (const [name, text] of Object.entries(DOCS)) {
+    const { text: ours, doc } = stable(text);
+    const r = await renderNormalized(`ba-${slug(name)}`, ours);
+    const att = blockAttachment(r.svg);
+    // every drawn edge lands on the boxes it names
+    for (const e of att.edges) assertAttached(att, e, 8, name);
+    // every edge the model holds is drawn between its blocks
+    const modelPairs = [];
+    for (const s of blockStatements(doc.model.items)) {
+      if (s.kind !== "chain") continue;
+      let from = s.first.id;
+      for (const l of s.links) {
+        modelPairs.push(`${from}->${l.node.id}`);
+        from = l.node.id;
+      }
+    }
+    const drawnCounts = new Map();
+    for (const e of att.edges) drawnCounts.set(e.pair, (drawnCounts.get(e.pair) ?? 0) + 1);
+    for (const pair of modelPairs) {
+      assert.ok((drawnCounts.get(pair) ?? 0) > 0, `${name}: the model's edge ${pair} is drawn`);
+    }
+  }
+});
 
 function stable(text) {
   const p1 = parseDiagram(text);
@@ -211,6 +400,10 @@ test("a cell move reorders the statements and keeps every edge", async () => {
   const a = await renderNormalized("bl-move-a", moved);
   const b = await renderNormalized("bl-move-b", "block-beta\n    columns 2\n    a\n    c\n    b\n    a --> b\n    b --> c\n    d");
   assert.equal(compare(a.svg, a.svg, b.svg), "identical");
+  // and every edge still attaches to the boxes it names - a cell move
+  // moves the block, never the arrowheads off their boxes
+  const att = blockAttachment(a.svg);
+  for (const e of att.edges) assertAttached(att, e, 8, "moved");
 });
 
 test("an edited block draws like the document it became (through mermaid)", async () => {

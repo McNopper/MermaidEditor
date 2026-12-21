@@ -23,7 +23,11 @@
     "ui:edittest": "node tools/ui-run.mjs edittest"
   },
   "dependencies": {
+    "@lezer/lr": "1.4.2",
+    "@mermaid-js/language-service": "13.0.0",
+    "@mermaid-js/language-service-codemirror": "13.0.0",
     "@tauri-apps/api": "^2.13.0",
+    "codemirror": "6.0.2",
     "lucide": "^1.94.0",
     "mermaid": "^13.0.0"
   },

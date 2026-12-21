@@ -10,7 +10,7 @@ import {
 import type { AppSettings, MenuItemSpec } from "../contract/messages";import { DIAGRAM_TYPES, templateFor, findMermaidFence, docStats, FC_SHAPE_INFO, NAMED_SHAPES, PALETTE_NAMED_SHORTS, namedShape } from "../engine";
 import type { DiagramType, Pt } from "../engine/types";
 import { applySkin, effectiveDark, ensureMermaid, type Skin } from "./themes";
-import { Sync } from "./sync";
+import { Sync, type DocState } from "./sync";
 import { Palette, installCanvasDrop } from "./palette";
 import { installChromeIcons } from "./icons";
 
@@ -41,6 +41,7 @@ export async function startApp(): Promise<void> {
       $("tb-dirty").hidden = !dirty;
       updateTitle();
       void updateToolbarState();
+      renderTabs();
     },
   });
 
@@ -48,6 +49,150 @@ export async function startApp(): Promise<void> {
 
   let filePath: string | null = null;
   const settings_: AppSettings = settings;
+
+  /** One open document tab. The ACTIVE tab's state lives in `sync`; every
+   *  other tab's is captured here (multi-document tabs). */
+  interface Tab {
+    label: string;
+    path: string | null;
+    state: DocState | null;
+  }
+  const tabs: Tab[] = [];
+  let activeTab = -1;
+
+  const emptyState = (): DocState => ({
+    text: "",
+    doc: null,
+    dirty: false,
+    undoStack: [],
+    redoStack: [],
+    selection: null,
+  });
+
+  const tabLabel = (path: string | null): string =>
+    path ? (path.replace(/\\/g, "/").split("/").pop() ?? "Untitled") : "Untitled";
+
+  function renderTabs(): void {
+    const list = $("me-tab-list");
+    list.innerHTML = "";
+    tabs.forEach((t, i) => {
+      const el = document.createElement("div");
+      el.className = "me-tab" + (i === activeTab ? " active" : "");
+      el.title = t.path ?? "Untitled";
+      const name = document.createElement("span");
+      name.className = "me-tab-name";
+      name.textContent = t.label;
+      el.appendChild(name);
+      const dirty = document.createElement("span");
+      dirty.className = "me-tab-dirty";
+      dirty.textContent = "\u25cf";
+      dirty.hidden = !(i === activeTab ? sync.dirty : (t.state?.dirty ?? false));
+      el.appendChild(dirty);
+      const close = document.createElement("span");
+      close.className = "me-tab-close";
+      close.textContent = "\u00d7";
+      close.title = "Close tab";
+      close.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        void closeTab(i);
+      });
+      el.appendChild(close);
+      el.addEventListener("click", () => switchTab(i));
+      list.appendChild(el);
+    });
+  }
+
+  function switchTab(i: number): void {
+    if (i === activeTab || i < 0 || i >= tabs.length) return;
+    sync.textPane.flush();
+    const from = tabs[activeTab];
+    const to = tabs[i];
+    if (!from || !to) return;
+    from.state = sync.captureState();
+    from.path = filePath;
+    activeTab = i;
+    filePath = to.path;
+    sync.restoreState(to.state ?? emptyState());
+    updateTitle();
+    void updateToolbarState();
+    renderTabs();
+    window.setTimeout(() => sync.canvas.fitToContent(), 250);
+  }
+
+  function adoptTab(label: string, path: string | null, text: string): void {
+    sync.textPane.flush();
+    const from = tabs[activeTab];
+    if (from) {
+      from.state = sync.captureState();
+      from.path = filePath;
+    }
+    tabs.push({ label, path, state: null });
+    activeTab = tabs.length - 1;
+    filePath = path;
+    sync.loadText(text);
+    sync.markClean();
+    updateTitle();
+    void updateToolbarState();
+    renderTabs();
+    window.setTimeout(() => sync.canvas.fitToContent(), 350);
+  }
+
+  /** A clean, pathless tab is a stand-in for "no document": opening fills
+   *  it instead of stacking another tab over nothing. */
+  function openDocument(label: string, path: string | null, text: string): void {
+    const existing = tabs.findIndex((t) => path !== null && t.path === path);
+    if (existing >= 0) {
+      switchTab(existing);
+      return;
+    }
+    const active = tabs[activeTab];
+    if (active && filePath === null && !sync.dirty) {
+      active.label = label;
+      active.path = path;
+      active.state = null;
+      filePath = path;
+      sync.loadText(text);
+      sync.markClean();
+      updateTitle();
+      void updateToolbarState();
+      renderTabs();
+      window.setTimeout(() => sync.canvas.fitToContent(), 350);
+      return;
+    }
+    adoptTab(label, path, text);
+  }
+
+  async function closeTab(i: number): Promise<void> {
+    if (i < 0 || i >= tabs.length) return;
+    if (i !== activeTab) switchTab(i);
+    if (sync.dirty) {
+      const choice = await confirmUnsaved();
+      if (choice === "cancel") return;
+      if (choice === "save") {
+        await saveFlow();
+        if (sync.dirty) return; // Save As was cancelled
+      }
+    }
+    tabs.splice(i, 1);
+    if (tabs.length === 0) {
+      tabs.push({ label: "Untitled", path: null, state: null });
+      activeTab = 0;
+      filePath = null;
+      sync.loadText(templateFor("flowchart") ?? "flowchart TD");
+      sync.markClean();
+    } else {
+      activeTab = Math.min(i, tabs.length - 1);
+      const to = tabs[activeTab];
+      if (to) {
+        filePath = to.path;
+        sync.restoreState(to.state ?? emptyState());
+      }
+    }
+    updateTitle();
+    void updateToolbarState();
+    renderTabs();
+    window.setTimeout(() => sync.canvas.fitToContent(), 250);
+  }
 
   const fileBase = (): string => {
     if (!filePath) return "diagram";
@@ -154,18 +299,12 @@ export async function startApp(): Promise<void> {
           return;
         }
       }
-      filePath = path;
-      sync.loadText(content);
-      sync.markClean();
-      updateTitle();
-      void updateToolbarState();
-      window.setTimeout(() => sync.canvas.fitToContent(), 350);
+      openDocument(tabLabel(path), path, content);
       rememberRecent(path);
     } catch (e) {
       await showErrorModal("Open failed", String(e));
     }
   }
-
   async function openDialogFlow(): Promise<void> {
     const path = await bridge.openDialog();
     if (path) await openPath(path);
@@ -187,8 +326,14 @@ export async function startApp(): Promise<void> {
       await bridge.writeFile(path, text.endsWith("\n") ? text : `${text}\n`);
     }
     filePath = path;
+    const tab = tabs[activeTab];
+    if (tab) {
+      tab.path = path;
+      tab.label = tabLabel(path);
+    }
     sync.markClean();
     updateTitle();
+    renderTabs();
     rememberRecent(path);
   }
 
@@ -207,12 +352,7 @@ export async function startApp(): Promise<void> {
 
   async function newDocument(type: DiagramType): Promise<void> {
     const template = templateFor(type) ?? `${type}\n`;
-    filePath = null;
-    sync.loadText(template);
-    sync.markClean();
-    updateTitle();
-    void updateToolbarState();
-    window.setTimeout(() => sync.canvas.fitToContent(), 350);
+    openDocument("Untitled", null, template);
   }
 
   function rememberRecent(path: string): void {
@@ -296,17 +436,6 @@ export async function startApp(): Promise<void> {
     });
   }
 
-  async function guardUnsaved(action: () => Promise<void>): Promise<void> {
-    if (!sync.dirty) {
-      await action();
-      return;
-    }
-    const choice = await confirmUnsaved();
-    if (choice === "cancel") return;
-    if (choice === "save") await saveFlow();
-    await action();
-  }
-
   // ------------------------------------------------------------ new menu
 
   $("tb-new").addEventListener("click", () => {
@@ -319,25 +448,26 @@ export async function startApp(): Promise<void> {
       head1.className = "menu-head";
       head1.textContent = "Full visual editing";
       box.appendChild(head1);
-      for (const t of visual) menuItem(box, t.label, () => void guardUnsaved(() => newDocument(t.type)));
+      for (const t of visual) menuItem(box, t.label, () => void newDocument(t.type));
       const head2 = document.createElement("div");
       head2.className = "menu-head";
       head2.textContent = "Templates (live preview)";
       box.appendChild(head2);
-      for (const t of preview) menuItem(box, t.label, () => void guardUnsaved(() => newDocument(t.type)));
+      for (const t of preview) menuItem(box, t.label, () => void newDocument(t.type));
       if (settings_.recents.length > 0) {
         const head3 = document.createElement("div");
         head3.className = "menu-head";
         head3.textContent = "Recent files";
         box.appendChild(head3);
         for (const p of settings_.recents.slice(0, 6)) {
-          menuItem(box, p.split(/[\\/]/).pop() ?? p, () => void guardUnsaved(() => openPath(p)), p);
+          menuItem(box, p.split(/[\\/]/).pop() ?? p, () => void openPath(p), p);
         }
       }
     });
   });
 
-  $("tb-open").addEventListener("click", () => void guardUnsaved(openDialogFlow));
+  $("tb-open").addEventListener("click", () => void openDialogFlow());
+  $("me-tab-new").addEventListener("click", () => ($("tb-new") as HTMLButtonElement).click());
 
   $("tb-save").addEventListener("click", () => void saveFlow());
   $("tb-saveas").addEventListener("click", () => void saveAsFlow());
@@ -518,12 +648,12 @@ export async function startApp(): Promise<void> {
 
   const newSubmenu = (): MenuItemSpec[] => [
     ...DIAGRAM_TYPES.filter((t) => t.tier === "visual").map((t) =>
-      item(t.label, () => void guardUnsaved(() => newDocument(t.type))),
+      item(t.label, () => void newDocument(t.type)),
     ),
     sep(),
     ...DIAGRAM_TYPES.filter(
       (t) => t.tier === "preview" && t.template !== null && t.type !== "generic",
-    ).map((t) => item(t.label, () => void guardUnsaved(() => newDocument(t.type)))),
+    ).map((t) => item(t.label, () => void newDocument(t.type))),
   ];
 
   // Node shapes under their mermaid v13 names (engine/shapes.ts is the one
@@ -703,17 +833,18 @@ export async function startApp(): Promise<void> {
         label: "File",
         items: [
           sub("New", newSubmenu()),
-          item("Open…", () => void guardUnsaved(openDialogFlow)),
+          item("Open…", () => void openDialogFlow()),
           sub(
             "Open Recent",
             settings_.recents.slice(0, 8).map((p) =>
-              item(p.split(/[\\/]/).pop() ?? p, () => void guardUnsaved(() => openPath(p))),
+              item(p.split(/[\\/]/).pop() ?? p, () => void openPath(p)),
             ),
             settings_.recents.length > 0,
           ),
           sep(),
           item("Save", () => void saveFlow()),
           item("Save As…", () => void saveAsFlow()),
+          item("Close tab", () => void closeTab(activeTab)),
           sep(),
           sub("Export", [
             item("Copy Mermaid text", () => {
@@ -1056,7 +1187,8 @@ export async function startApp(): Promise<void> {
 
   window.addEventListener("keydown", (ev) => {
     const target = ev.target as HTMLElement;
-    const inText = target?.id === "me-text" || target?.tagName === "INPUT" || target?.tagName === "TEXTAREA";
+    const inText =
+      !!target?.closest("#me-text") || target?.tagName === "INPUT" || target?.tagName === "TEXTAREA";
     const mod = ev.ctrlKey || ev.metaKey;
     if (mod && ev.key.toLowerCase() === "s") {
       ev.preventDefault();
@@ -1066,7 +1198,12 @@ export async function startApp(): Promise<void> {
     }
     if (mod && ev.key.toLowerCase() === "o") {
       ev.preventDefault();
-      void guardUnsaved(openDialogFlow);
+      void openDialogFlow();
+      return;
+    }
+    if (mod && ev.key.toLowerCase() === "w") {
+      ev.preventDefault();
+      void closeTab(activeTab);
       return;
     }
     // Undo/redo always go through the app history — it interleaves text
@@ -1127,7 +1264,7 @@ export async function startApp(): Promise<void> {
     onDrop: (paths) => {
       delete document.body.dataset.drop;
       const path = paths[0];
-      if (path) void guardUnsaved(() => openPath(path));
+      if (path) void openPath(path);
     },
   });
 
@@ -1140,12 +1277,28 @@ export async function startApp(): Promise<void> {
       if (confirmingClose) return;
       confirmingClose = true;
       try {
-        const choice = await confirmUnsaved();
-        if (choice === "save") await saveFlow();
-        if (choice === "discard") {
-          sync.markClean();
+        // every tab with unsaved changes resolves before the window closes
+        for (;;) {
+          sync.textPane.flush();
+          let next = -1;
+          for (let i = 0; i < tabs.length; i++) {
+            const dirty = i === activeTab ? sync.dirty : (tabs[i]?.state?.dirty ?? false);
+            if (dirty) {
+              next = i;
+              break;
+            }
+          }
+          if (next < 0) break;
+          if (next !== activeTab) switchTab(next);
+          const choice = await confirmUnsaved();
+          if (choice === "cancel") return;
+          if (choice === "save") {
+            await saveFlow();
+            if (sync.dirty) return; // Save As was cancelled
+          } else {
+            sync.markClean();
+          }
         }
-        if (choice === "cancel") return;
         await bridge.requestClose();
       } finally {
         confirmingClose = false;
@@ -1163,7 +1316,11 @@ export async function startApp(): Promise<void> {
   installChromeIcons();
   ensureMermaid();
   // Boot with a starter flowchart (clean state) so the canvas is alive from
-  // the first frame - the same behavior mermaid.live has.
+  // the first frame - the same behavior mermaid.live has. It is the first
+  // tab; opening a file fills it (it is pristine) or adds another.
+  tabs.push({ label: "Untitled", path: null, state: null });
+  activeTab = 0;
+  renderTabs();
   sync.loadText(templateFor("flowchart") ?? "flowchart TD");
   sync.markClean();
   window.setTimeout(() => sync.canvas.fitToContent(), 300);
@@ -1182,7 +1339,7 @@ export async function startApp(): Promise<void> {
   // the page is still booting is never lost, and never opened twice.
   const takeLaunchFile = async (): Promise<void> => {
     const path = await bridge.takeLaunchFile();
-    if (path) await guardUnsaved(() => openPath(path));
+    if (path) await openPath(path);
   };
   void takeLaunchFile();
   void bridge.onOpenPath(() => void takeLaunchFile());

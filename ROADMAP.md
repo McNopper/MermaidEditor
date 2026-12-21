@@ -278,13 +278,25 @@ below is in the shipped build; unchecked lines are open.
       diagram, a bare `A:::big` line in a state diagram). Proven through
       stock mermaid (parity for the extended elements fixtures) and with
       real pointer input (`styletest`)
-- [ ] Multi-document tabs
+- [x] Multi-document tabs: every open document owns its state (text,
+      model, undo/redo history, dirty flag, selection), captured on tab
+      switch and restored on return; New/Open fill a pristine tab or add
+      one (never a discard prompt - no document is lost to open another),
+      an open file switches to its tab, closing resolves its unsaved
+      changes and the window close resolves every dirty tab. `+` opens
+      the New menu, `Ctrl+W` closes; `tabtest` drives it with real
+      pointer input
 
 ## v0.4 — polish
 
-- [ ] CodeMirror 6 text pane via `@mermaid-js/language-service-codemirror`
-      (live diagnostics/autocomplete for all 33 grammars) — experimental
-      upstream APIs; pin exact versions
+- [x] CodeMirror 6 text pane via `@mermaid-js/language-service-codemirror`
+      (live diagnostics/autocomplete for all installed grammars) -
+      adopted with exact versions pinned (`@mermaid-js/*` 13.0.0 beside
+      the pinned engine, `@lezer/lr` at the 1.4.2 its tokenizers are
+      tested against); the hand-rolled highlighter it replaces is gone,
+      undo/redo stay the app's history (the pane consumes Mod-z/y first),
+      and the pane's API is unchanged - the UI battery drives it through
+      the same text edits as before
 - [x] Established-library evaluations (v0.1.7) - measured, then decided:
       **lucide adopted** for the chrome icons (15 icons, +7.9 KB bundled
       offline); the palette's shape chips show mermaid's own drawing of the

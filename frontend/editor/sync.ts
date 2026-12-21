@@ -39,6 +39,17 @@ interface HistoryEntry {
 /** Text edits within this window belong to the same undo step. */
 const TEXT_COALESCE_MS = 1500;
 
+/** Everything one open document owns - captured when its tab goes to the
+ *  background and restored when the tab comes back. */
+export interface DocState {
+  text: string;
+  doc: MeDoc | null;
+  dirty: boolean;
+  undoStack: HistoryEntry[];
+  redoStack: HistoryEntry[];
+  selection: Selection | null;
+}
+
 export interface SyncHandlers {
   onStatus: (st: {
     ok: boolean;
@@ -273,6 +284,40 @@ export class Sync {
 
   currentText(): string {
     return this.textPane.getValue();
+  }
+
+  /** The document state as one value (multi-document tabs). */
+  captureState(): DocState {
+    return {
+      text: this.textPane.getValue(),
+      doc: this.doc,
+      dirty: this.dirty,
+      undoStack: [...this.undoStack],
+      redoStack: [...this.redoStack],
+      selection: this.selection,
+    };
+  }
+
+  /** Swap in another tab's state. The text is the source: it is parsed
+   *  again and the tab's history, dirty flag and selection come with it -
+   *  the canvas forgets the old document's elements and re-maps. */
+  restoreState(s: DocState): void {
+    this.selection = null;
+    this.canvas.setSelection(null);
+    this.canvas.forgetKnown();
+    const parsed = parseDiagram(s.text);
+    this.textPane.setValue(s.text);
+    this.doc = parsed.ok ? parsed.doc : s.doc;
+    this.textPane.setErrorLine(parsed.ok ? null : (parsed.error.line ?? null));
+    this.undoStack = [...s.undoStack];
+    this.redoStack = [...s.redoStack];
+    this.dirty = s.dirty;
+    if (s.selection) {
+      this.selection = s.selection;
+      this.canvas.setSelection(s.selection);
+    }
+    this.handlers.onDirty(s.dirty);
+    void this.renderAll(false);
   }
 
   markClean(): void {

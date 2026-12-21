@@ -81,6 +81,52 @@
       #tb-title { font-weight: 600; margin-right: 8px; }
       #tb-dirty { color: var(--me-accent); }
 
+      /* ---------------- document tabs ---------------- */
+      #me-tabs {
+        display: flex;
+        align-items: stretch;
+        gap: 2px;
+        padding: 3px 8px 0;
+        background: var(--me-panel);
+        border-bottom: 1px solid var(--me-border);
+        flex: none;
+        user-select: none;
+      }
+      #me-tab-list { display: flex; gap: 2px; min-width: 0; overflow-x: auto; }
+      .me-tab {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font: inherit;
+        font-size: 12px;
+        color: var(--me-muted);
+        background: transparent;
+        border: 1px solid transparent;
+        border-bottom: none;
+        border-radius: 6px 6px 0 0;
+        padding: 4px 8px 5px;
+        cursor: pointer;
+        white-space: nowrap;
+        max-width: 220px;
+        flex: none;
+      }
+      .me-tab:hover { color: var(--me-text); }
+      .me-tab.active { color: var(--me-text); background: var(--me-bg); border-color: var(--me-border); }
+      .me-tab .me-tab-name { overflow: hidden; text-overflow: ellipsis; }
+      .me-tab .me-tab-dirty { color: var(--me-accent); }
+      .me-tab .me-tab-close {
+        font: inherit; font-size: 13px; line-height: 1; padding: 0 2px;
+        border: none; background: transparent; color: inherit; cursor: pointer;
+        border-radius: 4px;
+      }
+      .me-tab .me-tab-close:hover { background: var(--me-accent-soft); }
+      #me-tab-new {
+        font: inherit; color: var(--me-muted); background: transparent;
+        border: 1px solid transparent; border-radius: 6px;
+        padding: 2px 9px; cursor: pointer; flex: none;
+      }
+      #me-tab-new:hover { color: var(--me-text); border-color: var(--me-border); }
+
       /* ---------------- split panes ---------------- */
       #me-split { display: flex; flex: 1; min-height: 0; }
       #me-text-pane {
@@ -302,56 +348,42 @@
         outline: none;
         background: var(--me-bg);
       }
-      #me-gutter {
-        flex: none;
-        width: 46px;
-        overflow: hidden;
-        padding: 8px 6px 8px 0;
-        text-align: right;
-        font-family: Consolas, monospace;
-        font-size: 12px;
-        line-height: 1.5;
-        color: var(--me-muted);
+      /* CodeMirror 6 inside the app's skins; mermaid's own language
+         service colors the tokens (semantic tokens + the Lezer parsers). */
+      #me-text { flex: 1; min-width: 0; overflow: hidden; }
+      #me-text .cm-editor {
+        height: 100%;
+        background: var(--me-bg);
+        color: var(--me-text);
+        font: 12px/1.5 Consolas, "Cascadia Mono", monospace;
+      }
+      #me-text .cm-editor.cm-focused { outline: none; }
+      #me-text .cm-scroller { font-family: Consolas, "Cascadia Mono", monospace; }
+      #me-text .cm-gutters {
         background: var(--me-panel);
+        color: var(--me-muted);
         border-right: 1px solid var(--me-border);
-        user-select: none;
-        white-space: pre;
       }
-      #me-gutter .ln-err { color: var(--me-error-text); font-weight: 700; }
-      #me-gutter .ln-sel { color: var(--me-accent); font-weight: 700; }
-      #me-text-wrap { position: relative; flex: 1; overflow: hidden; }
-      #me-text-underlay {
-        position: absolute; inset: 0;
-        overflow: hidden;
-        font: 12px/1.5 Consolas, monospace;
-        padding: 8px;
-        white-space: pre;
-        color: var(--me-text); /* default ink; tokens override below */
+      #me-text .cm-activeLineGutter { background: var(--me-accent-soft); color: var(--me-text); }
+      #me-text .cm-activeLine { background: transparent; }
+      #me-text .cm-cursor, #me-text .cm-dropCursor { border-left-color: var(--me-accent); }
+      #me-text .cm-selectionBackground, #me-text .cm-content ::selection {
+        background: var(--me-select);
       }
-      #me-text-underlay .hl-err { background: var(--me-error-bg); }
-      #me-text-underlay .hl-sel { background: var(--me-accent-soft); }
-      #me-text {
-        position: absolute; inset: 0;
-        width: 100%; height: 100%;
-        border: none; outline: none; resize: none;
-        margin: 0; padding: 8px;
-        font: 12px/1.5 Consolas, monospace;
-        background: transparent;
-        color: transparent; /* the underlay paints the highlighted text */
-        white-space: pre;
-        overflow: auto;
-        caret-color: var(--me-accent);
+      #me-text .cm-tooltip {
+        background: var(--me-panel);
+        color: var(--me-text);
+        border: 1px solid var(--me-border);
       }
-      #me-text::selection { background: var(--me-accent-soft); }
-      /* token colors for the highlight underlay */
-      .tok-kw { color: #0d7de8; font-weight: 600; }
-      .tok-arr { color: #8250df; font-weight: 600; }
-      .tok-str { color: #0a7d33; }
-      .tok-num { color: #b25900; }
-      .tok-com { color: var(--me-muted); font-style: italic; }
-      .tok-br { color: var(--me-muted); }
-      .tok-meta { color: #1f7a8c; }
-      .tok-front { color: var(--me-muted); font-weight: 600; }
+      #me-text .cm-tooltip-autocomplete ul li[aria-selected] {
+        background: var(--me-accent-soft);
+        color: var(--me-text);
+      }
+      #me-text .cm-panels { background: var(--me-panel); color: var(--me-text); }
+      #me-text .cm-searchMatch { background: var(--me-accent-soft); }
+      /* the app's own line marks (parse error, selected entity) */
+      #me-text .hl-err { background: var(--me-error-bg); }
+      #me-text .hl-sel { background: var(--me-accent-soft); }
       [data-skin="dark"] .tok-kw { color: #79c0ff; }
       [data-skin="dark"] .tok-arr { color: #d2a8ff; }
       [data-skin="dark"] .tok-str { color: #7ee787; }
@@ -563,13 +595,14 @@
       <button id="tb-theme" title="Skin">Theme <i data-icon="chevron-down"></i></button>
     </header>
 
+    <nav id="me-tabs" aria-label="Open diagrams">
+      <div id="me-tab-list"></div>
+      <button id="me-tab-new" title="New tab">+</button>
+    </nav>
+
     <main id="me-split">
       <section id="me-text-pane" tabindex="-1" aria-label="Mermaid source">
-        <div id="me-gutter"></div>
-        <div id="me-text-wrap">
-          <div id="me-text-underlay"></div>
-          <textarea id="me-text" spellcheck="false" wrap="off"></textarea>
-        </div>
+        <div id="me-text"></div>
       </section>
       <div id="me-split-a"></div>
       <section id="me-canvas-pane" tabindex="-1" aria-label="Visual editor">
@@ -606,6 +639,6 @@
     <input id="me-inline-edit" hidden />
     <div id="me-drop-ring"></div>
 
-    <script type="module" src="./app-6C3ETI2O.js"></script>
+    <script type="module" src="./app-QWC2DJX3.js"></script>
   </body>
 </html>

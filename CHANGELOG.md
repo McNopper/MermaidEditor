@@ -5,6 +5,36 @@ All notable changes to MermaidEditor, newest first. Versions follow
 one-file build per platform, built by the verification gate (Tauri bundling
 is off by design - there is no installer).
 
+## [Unreleased]
+
+Multi-document tabs: several diagrams open side by side, each with its
+own state.
+
+### Added
+
+- **CodeMirror 6 text pane** through the official
+  `@mermaid-js/language-service-codemirror`: live diagnostics, completion,
+  hover and per-type highlighting from mermaid's own language service
+  (every installed diagram grammar), replacing the hand-rolled
+  highlighter. Versions are pinned exactly as the item required
+  (`@mermaid-js/language-service[-codemirror]` 13.0.0 beside the pinned
+  engine, `@lezer/lr` at the 1.4.2 the tokenizers are tested against).
+  Undo and redo stay the app's history - it interleaves text edits with
+  visual ops - so the pane consumes `Ctrl+Z`/`Ctrl+Y` before CodeMirror's
+  own history sees them. The pane keeps its API (value in/out, the parse
+  error line, the selected entity's line, focus), so the sync controller
+  and the UI test driver speak to it unchanged.
+
+- **Multi-document tabs**: every open document is a tab with its own text,
+  model, undo/redo history and dirty state - captured when the tab goes to
+  the background and restored when it comes back, selection included. New
+  and Open fill a pristine, untouched tab or add one (nothing prompts:
+  no document is ever discarded to open another), a file already open
+  switches to its tab instead of opening twice, and closing a tab resolves
+  its unsaved changes (the window close resolves every dirty tab). The
+  `+` next to the tabs opens the New menu; `Ctrl+W` and File ? Close tab
+  close the active tab, and the last one closed leaves a fresh starter.
+
 ## [0.1.11] - 2026-12-21
 
 Block diagrams edit visually - a grid model with cell moves, not pins -

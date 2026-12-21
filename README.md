@@ -14,7 +14,7 @@ Three panels, each toggleable, kept in sync both ways:
 |---|---|
 | **Visual editor** | The interactive canvas. Select, move, connect, rename and delete diagram elements; the Mermaid text is generated for you. |
 | **Rendered output** | The pristine mermaid render of the current text — exactly what mermaid itself draws, without editor overlays. |
-| **Text** | The Mermaid source with syntax highlighting, error marks and a line gutter. |
+| **Text** | The Mermaid source in CodeMirror 6 with mermaid's own language service - live diagnostics, completion and per-type highlighting - plus error marks and a line gutter. |
 
 Whichever panel you drive updates the others. Text edits re-parse and
 re-render (debounced); visual edits regenerate the text in place. Selecting
@@ -118,7 +118,10 @@ The New-diagram menu ships a render-tested template for each.
 
 `.mmd` / `.mermaid` / `.txt` are edited as-is; in `.md` files the editor
 edits the **first ` ```mermaid ` fenced block** and preserves everything
-around it. Open (Ctrl+O), Save (Ctrl+S), Save As (Ctrl+Shift+S), drag-and-drop,
+around it. **Tabs** keep several diagrams open side by side - each with
+its own text, history and unsaved state (`+` for a new tab, `Ctrl+W` to
+close one; opening a file fills the untouched tab or adds one). Open
+(Ctrl+O), Save (Ctrl+S), Save As (Ctrl+Shift+S), drag-and-drop,
 recent files, an unsaved-changes guard and dark/light/system skins are
 built in. Export copies Mermaid text or SVG and saves SVG/PNG.
 
@@ -227,6 +230,7 @@ node tools/ui-run.mjs quadtest   # quadrant charts: a point dragged to its coord
 node tools/ui-run.mjs timelinetest  # timelines: periods, events, sections and the title edited in their own forms
 node tools/ui-run.mjs gantttest  # gantt: tasks with mermaid's own task data, sections and the title
 node tools/ui-run.mjs blocktest  # block: shapes, links, composites, space cells - and drags as cell moves
+node tools/ui-run.mjs tabtest  # tabs: per-document state, switching, closing with unsaved changes
 $env:ME_UI_LAUNCH_FILE = "diagram.mmd"; node tools/ui-run.mjs launchtest  # a file named on the command line; a second launch hands over its file
 node tools/ui-run.mjs renderall  # all 48 fixtures render; the editor canvas matches the plain mermaid render
 ```
@@ -249,7 +253,7 @@ they disagree, or when the executable does not report it).
 |---|---|
 | `src-tauri/` | The Tauri shell: window, lifecycle, native dialogs, file IO, settings, clipboard — the only crate that talks to Tauri. |
 | `frontend/engine/` | The pure-TypeScript editing brain: document model, per-family parsers and serializers, visual ops, path surgery, edge routing (`routing.ts`), the pin-aware layout post-pass (`pinlayout.ts`), official shape names (`shapes.ts`), layout pins (official and comment-carried), AST-id mapping, markdown-fence handling. No DOM, no Tauri — fully unit-tested. |
-| `frontend/editor/` | The DOM layer: canvas (mermaid render, pin wraps, edge routing via `edges.ts`, selection/drag, overlay), the registered pin-aware mermaid layout (`pinlayoutPlugin.ts`), sequence layout surgery (`seqdom.ts`), icons (`icons.ts`: lucide for the chrome, mermaid's own drawings as shape thumbnails), text pane (highlighting, gutter), output pane, properties panel, sync controller (history), app shell. |
+| `frontend/editor/` | The DOM layer: canvas (mermaid render, pin wraps, edge routing via `edges.ts`, selection/drag, overlay), the registered pin-aware mermaid layout (`pinlayoutPlugin.ts`), sequence layout surgery (`seqdom.ts`), icons (`icons.ts`: lucide for the chrome, mermaid's own drawings as shape thumbnails), text pane (CodeMirror 6 with `@mermaid-js/language-service-codemirror`: diagnostics, completion, highlighting), output pane, properties panel, sync controller (history), app shell. |
 | `frontend/bridge/` | The only module allowed to import `@tauri-apps/*`. |
 | `frontend/contract/` | The IPC wire types (mirror of the shell commands). |
 | `tools/` | Frontend bundler, engine bundler, icon generator, About-credits generator, verification-gate driver, version check and bump (`version.mjs`), CDP UI-test runner/driver. |

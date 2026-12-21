@@ -4,7 +4,11 @@ Bundled engines: mermaid 13.0.0
 Third-party components and their licenses, from the locked tree.
 
 npm
+@lezer/lr 1.4.2 - MIT
+@mermaid-js/language-service 13.0.0 - MIT
+@mermaid-js/language-service-codemirror 13.0.0 - MIT
 @tauri-apps/api 2.13.0 - Apache-2.0 OR MIT
+codemirror 6.0.2 - MIT
 lucide 1.94.0 - ISC
 mermaid 13.0.0 - MIT
 

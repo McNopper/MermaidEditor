@@ -73,6 +73,14 @@ exposes are experimental and may change in any release.
   round-trip text identically. A serializer change that alters the drawing
   - a dropped comment form, a reordered statement, a renamed token - fails
   the gate; never relax the comparison, fix the engine.
+- **Arrows attach where they are named.** Text round-trips and identical
+  markup do not prove an edge lands on its blocks: a family's tests also
+  measure the drawn geometry - every edge's start touches the box its
+  `from` names, its end (with the arrowhead) the `to` box, and no other
+  box is closer (the attachment oracle in `tests/block.test.mjs`, and the
+  same check on the live canvas in `blocktest`). Any transform that moves
+  blocks (a cell move) or writes edges (connect) proves attachment in the
+  same run that claims it.
 - **Every element is used** (`tests/elements.test.mjs`): a new element the
   editor offers (a shape, an arrow, a frame, a cardinality ...) gets a line
   in the matching `testdata/diagrams/elements-*.mmd` fixture and an
