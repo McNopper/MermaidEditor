@@ -279,8 +279,18 @@ below is in the shipped build; unchecked lines are open.
       under its own instance identity (`MERMAID_EDITOR_INSTANCE`: separate
       single-instance key and settings directory) and its runner no longer
       kills by name
-- [ ] File associations for Linux and macOS (owner-run scripts; macOS
-      needs an app bundle, which the portable build is not)
+- [x] File associations for Linux and macOS (v0.1.9, owner-run scripts
+      like the Windows ones, each with a dry run and an undo): Linux writes
+      a `.desktop` entry plus the IANA-registered type
+      `application/vnd.mermaid` (registered 2023-09-18; extensions `.mmd`,
+      `.mermaid`) under `~/.local`; macOS builds a minimal
+      `MermaidEditor.app` around the portable executable - macOS opens
+      documents through app bundles - declaring the registration's own UTI
+      (`org.js.mermaid`, conforming to `public.utf8-plain-text`) and
+      registering it with Launch Services. Both scripts are tried in Git
+      Bash against a sandboxed `$HOME` (with negative controls and an XML
+      parse of what they write); the macOS script's lsregister path is
+      documented but not run here
 - [x] Packaging gate (v0.1.7): the executable's version resource is part
       of the gate (it had stayed at the first release's 0.1.0) - step 11
       checks one version across all five manifests and the built exe;

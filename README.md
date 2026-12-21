@@ -108,11 +108,21 @@ A file named on the command line opens at start
 (`MermaidEditor.exe diagram.mmd`), and the editor is **single-instance**:
 launching it again — or double-clicking a diagram — raises the window that
 is already open and opens the file there, instead of starting a second
-editor. To make Explorer do that for `.mmd` / `.mermaid`, run
-`tools\register-file-association.ps1` once yourself (current user only, no
-administrator rights; `-WhatIf` shows what it writes,
-`tools\unregister-file-association.ps1` undoes it) — the app itself never
-touches the registry. Associations for Linux and macOS are not scripted yet.
+editor. To make your desktop do that for `.mmd` / `.mermaid`, run the
+owner-run script for your platform once yourself — the app itself never
+writes system state, every script works for the current user only (no
+administrator rights) and every one has a dry run and an undo:
+
+- **Windows**: `tools\register-file-association.ps1` (`-WhatIf` shows what
+  it writes; `tools\unregister-file-association.ps1` undoes it)
+- **Linux**: `tools/register-file-association.sh` (`--dry-run`;
+  `tools/unregister-file-association.sh` undoes it) — a `.desktop` entry
+  and the IANA-registered type `application/vnd.mermaid` (extensions
+  `.mmd`, `.mermaid`) under `~/.local`
+- **macOS**: `tools/make-macos-app.sh` (`--dry-run`) builds a minimal
+  `MermaidEditor.app` around the portable executable — macOS opens
+  documents through app bundles — and registers it with Launch Services;
+  remove the bundle it prints to undo
 
 ### Keyboard shortcuts
 

@@ -25,6 +25,15 @@ is off by design - there is no installer).
   `elements-state.mmd`; the same result whatever order the statements come
   in) and with real pointer input (`styletest`, 30 new checks).
 
+- **File associations for Linux and macOS**: owner-run scripts like the
+  Windows ones, each with a dry run and an undo. Linux writes a `.desktop`
+  entry and the IANA-registered type `application/vnd.mermaid` (extensions
+  `.mmd`, `.mermaid`) under `~/.local` and sets the default handler;
+  macOS's `tools/make-macos-app.sh` builds a minimal `MermaidEditor.app`
+  around the portable executable (macOS opens documents through app
+  bundles) and registers it with Launch Services. The app itself never
+  writes system state.
+
 ## [0.1.8] - 2026-12-21
 
 Quadrant charts are edited visually - a point is dragged to where its data
