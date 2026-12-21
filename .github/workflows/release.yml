@@ -1,0 +1,108 @@
+name: release
+
+# A tag `vX.Y.Z` is a release. The tagged commit goes through the same gate as
+# every push (verify.yml, called as a reusable workflow on all three release
+# platforms), then one job publishes the GitHub release with the three
+# executables attached - portable one-file builds, no installer (Tauri
+# bundling is off by design: `bundle.active` is false). The notes are the
+# tagged commit's CHANGELOG section plus the SHA-256 of every asset.
+#
+# Nothing is published unless every gate job passed, and only a version tag
+# is ever published: any other ref (a manual run started on a branch) fails
+# before the gate even starts. Re-running a release replaces its assets
+# (`--clobber`), it never duplicates them.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ref-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Only a version tag is a release
+        run: |
+          if [ "${{ github.ref_type }}" != "tag" ] || ! [[ "${{ github.ref_name }}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::release.yml publishes a version tag (vX.Y.Z) - got ${{ github.ref_type }} '${{ github.ref_name }}'. Start a manual run on the tag."
+            exit 1
+          fi
+
+  verify:
+    needs: ref-check
+    uses: ./.github/workflows/verify.yml
+    permissions:
+      contents: read
+
+  release:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # the tag itself: the notes come from the commit that was gated
+      - uses: actions/checkout@v7
+
+      # one artifact per platform, each holding one executable (all three are
+      # named `MermaidEditor` inside) - keep them apart, then name them
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: MermaidEditor-*
+          path: assets
+
+      - name: Collect the gated executables
+        run: |
+          set -euo pipefail
+          for d in assets/MermaidEditor-*/; do
+            name="$(basename "$d")"
+            file="$(find "$d" -maxdepth 1 -type f)"
+            [ "$(printf '%s\n' "$file" | wc -l)" -eq 1 ] || { echo "::error::artifact $name must hold exactly one file"; ls -la "$d"; exit 1; }
+            ext=""
+            case "$name" in MermaidEditor-windows-*) ext=".exe" ;; esac
+            mv "$file" "assets/$name$ext"
+            rmdir "$d"
+          done
+          count="$(find assets -maxdepth 1 -type f -name 'MermaidEditor-*' | wc -l)"
+          test "$count" -eq 3 || { echo "::error::expected 3 executables, found $count"; ls -la assets; exit 1; }
+          ls -la assets
+
+      - name: Release notes (the tagged commit's CHANGELOG section)
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '
+            BEGIN { gsub(/\./, "\\.", v) }
+            $0 ~ "^## \\[" v "\\]" { emit = 1; next }
+            emit && /^## \[/ { exit }
+            emit { print }
+          ' CHANGELOG.md > body.md
+          test -s body.md || { echo "::error::CHANGELOG.md has no section for $version - document the release before tagging"; exit 1; }
+          {
+            echo "Portable one-file builds - no installer. Download the file for your platform and run it."
+            echo
+            cat body.md
+            echo
+            echo "### SHA-256"
+            echo
+            echo '```'
+            (cd assets && sha256sum MermaidEditor-*)
+            echo '```'
+          } > notes.md
+
+      - name: Publish
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          assets=(assets/MermaidEditor-*)
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "$tag" --title "$tag" --notes-file notes.md --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$tag" --verify-tag --title "$tag" --notes-file notes.md "${assets[@]}" --repo "$GITHUB_REPOSITORY"
+          fi
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | "\(.name)  \(.size)"'
+        env:
+          GH_TOKEN: ${{ github.token }}

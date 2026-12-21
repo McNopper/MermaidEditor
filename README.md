@@ -125,20 +125,23 @@ npm run gate       # the verification gate (see below)
 ```
 
 The gate runs, in order: frontend build (which also regenerates the About
-credits) · `tsc --noEmit` · ESLint · the headless engine test suite (365
+credits) · `tsc --noEmit` · ESLint · the headless engine test suite (376
 tests: parse/serialize round-trips for every diagram family, visual ops,
 path surgery, edge routing and pin-layout math, comment pins, **render
 smoke tests** for every template, fixture and shape through mermaid 13 in
 Node, the **render-parity gate** — stock mermaid's drawing of the original
 text and of the engine's round-trip text must be identical for all 45
-fixtures and every template — and the **element-coverage gate** — every
+fixtures and every template, the **arrow contract** — every arrow form the
+engine can write renders — and the **element-coverage gate** — every
 diagram type and every element the editor offers is exercised by a
 fixture) · `cargo
 fmt --check` · `cargo clippy -D warnings` · **`cargo deny check licenses
 bans sources`** (the `deny.toml` policy) · `cargo build --release` ·
 `cargo test` · the **About-credits freshness check** (regenerates
-`src-tauri/credits.txt` in memory and compares). It exits non-zero unless
-every step exits 0. Full output lands in `gate-logs/`.
+`src-tauri/credits.txt` in memory and compares) · the **package-metadata
+check** (one version in every manifest, and on Windows the built executable
+reports it). It exits non-zero unless every step exits 0. Full output lands
+in `gate-logs/`.
 
 Real-pointer UI tests run against the built executable (CDP-driven; they
 wipe the WebView cache and launch the app themselves):
@@ -147,14 +150,24 @@ wipe the WebView cache and launch the app themselves):
 node tools/ui-run.mjs phase1     # boot, palette add/drag, panels, rename, delete
 node tools/ui-run.mjs phase3     # connect + delete on flowchart/sequence/class
 node tools/ui-run.mjs deltest    # cascade deletions
-node tools/ui-run.mjs dragtest   # flowchart drag with arrow-follow (31 checks)
+node tools/ui-run.mjs dragtest   # flowchart drag with arrow-follow and edge avoidance
 node tools/ui-run.mjs dragtest2  # class/state/ER/mindmap/sequence drags, subgraphs
 node tools/ui-run.mjs edittest   # unified undo, multi-select, align/distribute, snap, auto layout, palette
+node tools/ui-run.mjs frametest  # sequence frames: select, edit, grow, delete; messages and arrows
 node tools/ui-run.mjs renderall  # all 45 fixtures render; the editor canvas matches the plain mermaid render
 ```
 
 Individual commands: `npm test` (engine), `npm run lint`, `npm run
 typecheck`, `cargo test` (in `src-tauri/`).
+
+## Releases
+
+Each release is a portable one-file build per platform — no installer. A
+version tag (`vX.Y.Z`) publishes it: the release workflow runs the gate on
+Windows, Linux and macOS and attaches the three executables with SHA-256
+sums, so nothing ships that a green gate did not build. `node tools/version.mjs
+bump x.y.z` moves the version in every manifest at once (the gate fails when
+they disagree, or when the executable does not report it).
 
 ## Project layout
 
@@ -165,7 +178,7 @@ typecheck`, `cargo test` (in `src-tauri/`).
 | `frontend/editor/` | The DOM layer: canvas (mermaid render, pin wraps, edge routing via `edges.ts`, selection/drag, overlay), the registered pin-aware mermaid layout (`pinlayoutPlugin.ts`), sequence layout surgery (`seqdom.ts`), text pane (highlighting, gutter), output pane, properties panel, sync controller (history), app shell. |
 | `frontend/bridge/` | The only module allowed to import `@tauri-apps/*`. |
 | `frontend/contract/` | The IPC wire types (mirror of the shell commands). |
-| `tools/` | Frontend bundler, engine bundler, icon generator, About-credits generator, verification-gate driver, CDP UI-test runner/driver. |
+| `tools/` | Frontend bundler, engine bundler, icon generator, About-credits generator, verification-gate driver, version check and bump (`version.mjs`), CDP UI-test runner/driver. |
 | `tests/` | Headless engine tests (Node's test runner). |
 | `dist/` | The built static tree the binary embeds (placeholder committed). |
 
@@ -190,7 +203,7 @@ source mapping rides mermaid 13's `data-ast` attributes.
 
 ## Status
 
-v0.1.6 - the project is 0.x software. Drag works in every visual family
+v0.1.7 - the project is 0.x software. Drag works in every visual family
 with re-routed edges that detour around nodes in their way, following
 arrowheads and labels, and subgraphs that follow or travel with their
 members; sequence frames (loop/alt/par/opt/break/critical/rect) are

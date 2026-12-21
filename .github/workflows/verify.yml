@@ -1,14 +1,18 @@
 name: verify
 
-# The local gate (node tools/verify.mjs) on every push/PR, both relevant
+# The local gate (node tools/verify.mjs) on every push/PR, all three release
 # platforms: frontend build, typecheck, eslint, engine tests, rust fmt,
-# clippy, release build and rust tests. The gate itself builds the frontend
-# first, so the bundle is embedded before any cargo step.
+# clippy, release build, rust tests, package metadata. The gate itself builds
+# the frontend first, so the bundle is embedded before any cargo step.
+#
+# Also callable (`workflow_call`): release.yml runs this same gate for a tag
+# before publishing anything, so the gate lives in exactly one place.
 
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -20,12 +24,19 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
+        include:
+          - os: ubuntu-latest
+            platform: linux
+          - os: windows-latest
+            platform: windows
+          - os: macos-latest
+            platform: macos
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -65,34 +76,49 @@ jobs:
       # summary table.
       - name: Upload gate logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gate-logs-${{ matrix.os }}
           path: gate-logs/
           if-no-files-found: warn
           retention-days: 14
 
-      # The deliverable is one portable file per platform.
+      # The deliverable is one portable file per platform, named after the
+      # runner's real architecture (read from the runner, not its label).
+      - name: Asset name
+        id: asset
+        shell: bash
+        run: |
+          machine="$(uname -m)"
+          case "$machine" in
+            x86_64|amd64) arch=x86_64 ;;
+            aarch64|arm64) arch=aarch64 ;;
+            *) echo "unknown runner architecture: $machine"; exit 1 ;;
+          esac
+          if [ "${{ matrix.platform }}" = windows ]; then arch=x64; fi
+          echo "name=MermaidEditor-${{ matrix.platform }}-${arch}" >> "$GITHUB_OUTPUT"
+          echo "building ${{ matrix.platform }} on $machine -> MermaidEditor-${{ matrix.platform }}-${arch}"
+
       - name: Upload Windows exe
         if: runner.os == 'Windows'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: MermaidEditor-windows-x64
+          name: ${{ steps.asset.outputs.name }}
           path: src-tauri/target/release/MermaidEditor.exe
           if-no-files-found: error
 
       - name: Upload Linux binary
         if: runner.os == 'Linux'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: MermaidEditor-linux-x86_64
+          name: ${{ steps.asset.outputs.name }}
           path: src-tauri/target/release/MermaidEditor
           if-no-files-found: error
 
       - name: Upload macOS binary
         if: runner.os == 'macOS'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: MermaidEditor-macos
+          name: ${{ steps.asset.outputs.name }}
           path: src-tauri/target/release/MermaidEditor
           if-no-files-found: error

@@ -6,6 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { creditsFresh, generateCredits } from "./gen-credits.mjs";
+import { packageMetadataCheck, versions } from "./version.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const logDir = join(root, "gate-logs");
@@ -75,6 +76,28 @@ results.push({
 });
 console.log(
   `${creditsError ? "FAIL" : "PASS"}  10-credits-freshness${creditsError ? `  (${creditsError})` : ""}  -> gate-logs/credits-freshness.log`,
+);
+
+// Step 11: package metadata - one version in every manifest, and (Windows)
+// the executable that step 8 built carries it: its version resource is what
+// Explorer and the OS report, and it had silently stayed at the first
+// release's version.
+const exeName = process.platform === "win32" ? "MermaidEditor.exe" : "MermaidEditor";
+const metaError = packageMetadataCheck(join(root, "src-tauri", "target", "release", exeName));
+const metaNote = [
+  ...Object.entries(versions()).map(([where, v]) => `${where.padEnd(30)} ${v}`),
+  metaError ?? "package metadata in sync",
+].join("\n");
+writeFileSync(join(logDir, "package-metadata.log"), `${metaNote}\n`);
+if (metaError) failed = true;
+results.push({
+  name: "11-package-metadata",
+  ok: !metaError,
+  code: metaError ? 1 : 0,
+  log: "package-metadata.log",
+});
+console.log(
+  `${metaError ? "FAIL" : "PASS"}  11-package-metadata${metaError ? `  (${metaError})` : ""}  -> gate-logs/package-metadata.log`,
 );
 
 console.log("\n===== GATE SUMMARY =====");

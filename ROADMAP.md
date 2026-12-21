@@ -1,7 +1,7 @@
 # ROADMAP — MermaidEditor
 
 The tracker for decided work. Done lines carry the evidence (gate run,
-tests). No ticket store. **Current release: v0.1.6** — every checked line
+tests). No ticket store. **Current release: v0.1.7** — every checked line
 below is in the shipped build; unchecked lines are open.
 
 ## v0.1.0 — the working editor
@@ -199,4 +199,10 @@ below is in the shipped build; unchecked lines are open.
       and the WebView2 pointer-event requirements decide)
 - [ ] Single-instance launch and OS file associations (owner-run registration
       scripts, never by the running app)
-- [ ] Packaging gate per platform (`tauri build` artifacts)
+- [x] Packaging gate (v0.1.7): the executable's version resource is part
+      of the gate (it had stayed at the first release's 0.1.0) - step 11
+      checks one version across all five manifests and the built exe;
+      `tools/version.mjs` bumps them together; `release.yml` makes a
+      version tag a release: the same gate on three platforms, then the
+      three executables published with SHA-256 sums. Portable one-file
+      builds stay the deliverable - no installer (`bundle.active` false)

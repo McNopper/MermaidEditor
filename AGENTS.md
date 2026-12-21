@@ -80,12 +80,28 @@ typecheck · ESLint · engine tests (incl. render parity and element
 coverage) · `cargo fmt --check` ·
 `cargo clippy -D warnings` · `cargo deny check licenses bans sources`
 (the `deny.toml` policy) · `cargo build --release` · `cargo test` ·
-About-credits freshness. The gate exits non-zero unless **every** step exits
-0. A run that passes by suppressing diagnostics does not count as done.
+About-credits freshness · package metadata (one version in `package.json`,
+`package-lock.json`, `Cargo.toml`, `Cargo.lock` and `tauri.conf.json`, and
+on Windows the built exe carries it). The gate exits non-zero unless
+**every** step exits 0. A run that passes by suppressing diagnostics does
+not count as done.
 
 Real-pointer UI checks (`node tools/ui-run.mjs <phase>`) launch the built
 exe themselves — never start test instances any other way, and never kill
 by name (see the rule above).
+
+## Releases
+
+A version tag `vX.Y.Z` **is** a release: `.github/workflows/release.yml`
+runs the gate on all three platforms and publishes the three executables
+(portable one-file builds — Tauri bundling is off by design, there is no
+installer) with the tagged commit's `CHANGELOG.md` section and SHA-256 sums.
+Sequence: `node tools/version.mjs bump x.y.z` (moves every manifest and the
+credits — never edit a version by hand) · document in `CHANGELOG.md` ·
+gate green · commit, push · CI green · tag. `src-tauri/tauri.conf.json`
+carries the version as a **literal** on purpose: the app is built by cargo
+directly (no Tauri CLI in this project), and tauri-build writes the
+executable's version resource only from that literal.
 
 ## What "done" means
 

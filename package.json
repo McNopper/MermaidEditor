@@ -1,6 +1,6 @@
 {
   "name": "mermaid-editor",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "private": true,
   "type": "module",
   "description": "Build tooling for MermaidEditor, an offline see-what-you-get Mermaid diagram editor: frontend bundler, engine test bundle, and the verification gate.",

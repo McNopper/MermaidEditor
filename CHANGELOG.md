@@ -2,7 +2,42 @@
 
 All notable changes to MermaidEditor, newest first. Versions follow
 [Semantic Versioning](https://semver.org/); each release is a portable
-one-file build per platform (`npx tauri build`, no installer).
+one-file build per platform, built by the verification gate (Tauri bundling
+is off by design - there is no installer).
+
+## [0.1.7] - 2026-12-21
+
+Releases build themselves, and the executable finally knows its own version.
+
+### Added
+
+- **Tag-driven release workflow** (`.github/workflows/release.yml`): a
+  pushed `vX.Y.Z` tag runs the full gate on Windows, Linux and macOS
+  (`verify.yml` is now a reusable workflow, so the gate is defined once)
+  and publishes the GitHub release with the three executables, the tagged
+  commit's CHANGELOG section and SHA-256 sums. Nothing is published unless
+  every gate job passed, any ref other than a version tag is refused before
+  the gate starts, and re-running a release replaces its assets instead of
+  duplicating them.
+- **Gate step 11 - package metadata** (`tools/version.mjs`): one version in
+  `package.json`, `package-lock.json`, `Cargo.toml`, `Cargo.lock` and
+  `tauri.conf.json`, and on Windows the built executable's own version
+  resource. `node tools/version.mjs bump x.y.z` moves every place at once
+  and regenerates the credits, so a bump cannot miss a file again.
+
+### Fixed
+
+- **Every shipped executable reported version 0.1.0**: `tauri.conf.json`
+  had kept the first release's version, and that literal is what
+  tauri-build writes into the executable's FileVersion / ProductVersion -
+  what Explorer and the OS show. The publisher and copyright are set too
+  (`McNopper` instead of the placeholder derived from the app identifier).
+- The gate's `cargo build --release` watches `dist/` (`build.rs`), so the
+  embedded frontend bundle is guaranteed to be the one built in the same
+  gate run.
+- CI actions moved off the deprecated Node 20 runtime (`actions/checkout`
+  v7, `setup-node` v7, `upload-artifact` v7, `download-artifact` v8), and
+  the release artifacts are named after the runner's real architecture.
 
 ## [0.1.6] - 2026-12-20
 
