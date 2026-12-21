@@ -9,6 +9,7 @@ import { parseGeneric, serializeGeneric } from "./generic";
 import { parseMindmap, serializeMindmap } from "./mindmap";
 import { parsePie, serializePie } from "./pie";
 import { parseQuadrant, serializeQuadrant } from "./quadrant";
+import { parseGantt, serializeGantt } from "./gantt";
 import { parseTimeline, serializeTimeline } from "./timeline";
 import { parseSequence, serializeSequence } from "./sequence";
 import { parseStateDiagram, serializeStateDiagram } from "./statediagram";
@@ -51,6 +52,14 @@ export {
 export type { ShapeInfo, NamedShapeInfo } from "./shapes";
 export { seqBranchKeyword, SEQ_ARROWS, SEQ_ARROW_FORMS, seqArrowToken } from "./sequence";
 export { allItems } from "./ops";
+export {
+  gTasks,
+  gTaskByKey,
+  gTaskTagId,
+  gTaskAstId,
+  gTitle,
+  gSectionOf,
+} from "./gantt";
 export {
   quadPoints,
   quadPointByKey,
@@ -229,6 +238,13 @@ export function parseDiagram(text: string): ParseResult {
         degraded = r.model.items.some((s) => s.kind === "raw");
         break;
       }
+      case "gantt": {
+        const r = parseGantt(body);
+        if ("error" in r) return { ok: false, error: r.error };
+        model = r.model;
+        degraded = r.model.statements.some((s) => s.kind === "raw");
+        break;
+      }
       default: {
         model = parseGeneric(body).model;
         break;
@@ -307,6 +323,9 @@ export function pinCommentLine(pin: PinComment): string {
       break;
     case "timeline":
       out.push(...serializeTimeline(doc.model));
+      break;
+    case "gantt":
+      out.push(...serializeGantt(doc.model));
       break;
     case "text":
       out.push(...serializeGeneric(doc.model));

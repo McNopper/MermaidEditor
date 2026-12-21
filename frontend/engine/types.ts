@@ -476,6 +476,45 @@ export interface QuadrantModel {
   statements: QuadStatement[];
 }
 
+// ---------------------------------------------------------------- gantt
+
+/**
+ * One statement of a gantt chart. Statements keep their document order:
+ * mermaid numbers the tasks (`task0`, `task1` on the bars), numbers the
+ * id-less ones' AST ids by it, and a reordered statement list renumbers
+ * the drawing.
+ */
+export type GanttStatement =
+  /** `title <text>`: the rest of the statement, trimmed. */
+  | { kind: "title"; text: string; srcLine: number }
+  /** `dateFormat`/`axisFormat`/`excludes`/`includes`/`todayMarker`/
+   *  `tickInterval` ... - kept as written. */
+  | { kind: "setting"; text: string; srcLine: number }
+  /** `section <name>`: the name is the rest of the line (colons are name
+   *  text, unlike a task label's). */
+  | { kind: "section"; key: string; name: string; srcLine: number }
+  | GanttTask
+  /** A line the engine does not structure; kept verbatim, in place. */
+  | { kind: "raw"; text: string; srcLine: number };
+
+/** `<label> : <tags>`: a task bar. The label can never hold a colon (the
+ *  first one splits the statement); the tags are mermaid's own task data,
+ *  kept as written. */
+export interface GanttTask {
+  kind: "task";
+  /** Position-derived stable key: t1, t2, ... in document order. */
+  key: string;
+  label: string;
+  /** `a1, 2026-01-01, 10d`, `after a1, 1w`, `milestone, m1, ...` ... */
+  tags: string;
+  srcLine: number;
+}
+
+export interface GanttModel {
+  kind: "gantt";
+  statements: GanttStatement[];
+}
+
 // ---------------------------------------------------------------- timeline
 
 /** One event of a time period (`: LinkedIn`). An event text can never
@@ -554,6 +593,7 @@ export type DiagramModel =
   | PieModel
   | QuadrantModel
   | TimelineModel
+  | GanttModel
   | TextModel;
 
 // ---------------------------------------------------------------- document
@@ -715,8 +755,11 @@ export type MeOp =
   | { op: "addPeriod"; label?: string; event?: string; into?: string }
   /** Append an event to a time period. */
   | { op: "addEvent"; period: string; text?: string }
-  /** Append a section (`section <name>`). */
-  | { op: "addSection"; name?: string };
+  /** Append a section (`section <name>`; timeline and gantt). */
+  | { op: "addSection"; name?: string }
+  /** Append a gantt task (`<label> : <tags>`), into the section `into`
+   *  names when given. */
+  | { op: "addTask"; label?: string; tags?: string; into?: string };
 
 // ---------------------------------------------------------------- stats
 

@@ -5,6 +5,11 @@
 import { isPlainId, nextId } from "./text";
 import { headAllowedForLine } from "./flowchart";
 import {
+  gTasks,
+  gTaskByKey,
+  gTitle,
+} from "./gantt";
+import {
   clampCoord,
   quadAxisEnd,
   quadAxisStart,
@@ -20,6 +25,9 @@ import type {
   DocStats,
   ErModel,
   FlowchartModel,
+  GanttModel,
+  GanttStatement,
+  GanttTask,
   MeDoc,
   MeOp,
   MindmapModel,
@@ -182,6 +190,9 @@ export function applyOp(doc: MeDoc, op: MeOp): MeDoc {
       break;
     case "timeline":
       applyTimeline(d.model, op);
+      break;
+    case "gantt":
+      applyGantt(d.model, op);
       break;
     case "text":
       break;
@@ -1083,6 +1094,96 @@ function quadrantOf(key: string): 1 | 2 | 3 | 4 | null {
   return m ? (Number(m[1]) as 1 | 2 | 3 | 4) : null;
 }
 
+// ---------------------------------------------------------------- gantt
+
+/**
+ * Gantt chart ops. The statements keep their order - mermaid numbers the
+ * tasks (`task0`, `task1` on the bars) and the id-less ones' ids by it -
+ * an edit touches its own statement and what it adds goes where the
+ * grammar would read it back: a task without a target joins the section it
+ * would land in anyway.
+ */
+function applyGantt(m: GanttModel, op: MeOp): void {
+  switch (op.op) {
+    case "rename": {
+      const text = op.label.trim();
+      if (op.key === "title") {
+        const title = gTitle(m);
+        if (title) title.text = text;
+        else m.statements.push({ kind: "title", text, srcLine: 0 });
+        return;
+      }
+      const task = gTaskByKey(m, op.key);
+      if (task) {
+        // a task label may never hold a colon: the first one splits the
+        // statement into its label and its tags
+        if (text.length > 0 && !text.includes(":")) task.label = text;
+        return;
+      }
+      const section = m.statements.find((s): s is Extract<GanttStatement, { kind: "section" }> => s.kind === "section" && s.key === op.key);
+      if (section && text.length > 0) section.name = text;
+      return;
+    }
+    case "delete": {
+      if (op.key === "title") {
+        const title = gTitle(m);
+        if (title) m.statements.splice(m.statements.indexOf(title), 1);
+        return;
+      }
+      const task = gTaskByKey(m, op.key);
+      if (task) {
+        m.statements.splice(m.statements.indexOf(task), 1);
+        return;
+      }
+      // a section goes with everything under it (its span ends at the next)
+      const at = m.statements.findIndex((s) => s.kind === "section" && s.key === op.key);
+      if (at >= 0) {
+        let end = at + 1;
+        while (end < m.statements.length && m.statements[end]?.kind !== "section") end += 1;
+        m.statements.splice(at, end - at);
+      }
+      return;
+    }
+    case "addSection": {
+      const sections = m.statements.filter((s) => s.kind === "section").length;
+      m.statements.push({
+        kind: "section",
+        key: `s${sections + 1}`,
+        name: timelineLabel(op.name ?? "") ?? "Section",
+        srcLine: 0,
+      });
+      return;
+    }
+    case "addTask": {
+      const tasks = gTasks(m).length;
+      const label = timelineLabel(op.label ?? "") ?? "Task";
+      const task: GanttTask = {
+        kind: "task",
+        key: `t${tasks + 1}`,
+        label,
+        // a task without a start runs after the previous one; the first
+        // task of a chart needs a date
+        tags: op.tags?.trim() || (tasks > 0 ? "1d" : "2026-01-01, 1d"),
+        srcLine: 0,
+      };
+      const at = op.into
+        ? m.statements.findIndex((s) => s.kind === "section" && s.key === op.into)
+        : -1;
+      if (at >= 0) {
+        // into that section: after its last statement, before the next
+        let end = at + 1;
+        while (end < m.statements.length && m.statements[end]?.kind !== "section") end += 1;
+        m.statements.splice(end, 0, task);
+      } else {
+        m.statements.push(task);
+      }
+      return;
+    }
+    default:
+      return;
+  }
+}
+
 // ---------------------------------------------------------------- timeline
 
 /** Text that cannot be written as a timeline label: ` : ` separates the
@@ -1266,6 +1367,12 @@ export function docStats(doc: MeDoc): DocStats {
         extra: m.items.filter((i) => i.kind === "raw").length,
       };
     }
+    case "gantt":
+      return {
+        nodes: m.statements.filter((s) => s.kind === "task").length,
+        edges: 0,
+        extra: m.statements.filter((s) => s.kind === "raw").length,
+      };
     case "text":
       return { nodes: 0, edges: 0, extra: 0 };
   }

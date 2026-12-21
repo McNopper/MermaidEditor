@@ -13,6 +13,16 @@ gate can no longer pass a drawing that differs.
 
 ### Added
 
+- **Gantt charts get a structured model** (the editor layer follows): the
+  statements keep mermaid's order - it numbers the task bars (`task0`,
+  `task1`) and the id-less tasks' ids by it - with the task data
+  (`: a1, 2026-01-01, 10d`, `after a1, 1w`, `milestone, m1, ...`) kept as
+  written. What mermaid splits in ways this engine cannot reproduce (`;`
+  keeps the separator in the next statement's label) stays verbatim.
+  `tests/gantt.test.mjs` proves through stock mermaid that the corpus
+  draws identically after the round trip and that what mermaid rejects or
+  warns about is kept as written.
+
 - **Timelines edit visually**: the family moved from live preview to visual
   editing. A time period, its events, the section names and the title are
   selectable on the canvas and editable in the properties panel, inline, or
