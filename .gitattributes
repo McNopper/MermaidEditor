@@ -1,0 +1,4 @@
+# Line endings the tools depend on, independent of core.autocrlf.
+# The release workflow runs these on Linux, and they are tried locally in
+# Git Bash: a CRLF copy breaks bash (`$'\r': command not found`).
+*.sh text eol=lf
