@@ -776,15 +776,16 @@ export async function startApp(): Promise<void> {
 
   // ------------------------------------------------------------ palette
 
-  // ------------------------------------------------------------ palette
-
   const paletteHandlers = {
     family: (): string | null => {
       const doc = sync.doc;
       return doc && doc.tier === "visual" ? doc.model.kind : null;
     },
-    onDropElement: (ops: Parameters<Sync["canvasOps"]>[0]): void =>
-      sync.canvasOps(ops),
+    onDropElement: (ops: Parameters<Sync["canvasOps"]>[0]): void => {
+      sync.canvasOps(ops);
+      // what was just added must not land outside the view
+      void sync.renderSettled().then(() => sync.canvas.revealAdded());
+    },
     svgPointFromClient: (x: number, y: number) =>
       sync.canvas.svgPointFromClient(x, y),
   };

@@ -7,7 +7,7 @@
 // adapts mermaid's LayoutGraph/LayoutModel shapes (which are structurally
 // compatible with the interfaces below).
 
-import { detourRoute, polylineMid, type Box as PinBox } from "./routing";
+import { detourRoute, labelBoxAt, placeLabel, polylineMid, samplePolyline, type Box as PinBox } from "./routing";
 
 export interface PinGraphNode {
   id: string;
@@ -25,6 +25,9 @@ export interface PinGraphEdge {
   id: string;
   source: string;
   target: string;
+  /** Measured size of the edge's label (mermaid's layout graph carries it;
+   *  the layout model only returns the label's centre). */
+  label?: { width: number; height: number };
 }
 
 export interface PinGraph {
@@ -49,7 +52,10 @@ export interface PinModelNode {
 
 export interface PinModelEdge {
   points: PinRoutePoint[];
-  label?: { x: number; y: number };
+  /** Label centre. (The layout model returns no size; `width`/`height` are
+   *  read only when a caller supplies them - the layout graph edge's
+   *  measured `label` size is the primary source.) */
+  label?: { x: number; y: number; width?: number; height?: number };
   ports: { source: PinSide; target: PinSide };
 }
 
@@ -77,6 +83,13 @@ const LANE_GAP = 18;
 const GROUP_PAD = 8;
 /** Room the drawing keeps around its outermost boxes. */
 const DRAW_PAD = 8;
+/** How far a label that cannot sit on its route is placed beside it. */
+const LABEL_SIDE_GAP = 6;
+
+/** A node's axis-aligned box (its x/y is the centre). */
+function boxOf(n: PinModelNode): PinBox {
+  return { x: n.x - n.width / 2, y: n.y - n.height / 2, w: n.width, h: n.height };
+}
 
 /** Point on `node`'s border on the side facing `toward` (a centre). */
 function borderPoint(node: PinModelNode, toward: { x: number; y: number }): PinRoutePoint {
@@ -208,7 +221,7 @@ export function applyPinsToModel(graph: PinGraph, model: PinModel): Set<string> 
       tgtPt.y += py * lane * LANE_GAP;
     }
     me.points = [srcPt, tgtPt];
-    if (me.label) me.label = { x: (srcPt.x + tgtPt.x) / 2, y: (srcPt.y + tgtPt.y) / 2 };
+    if (me.label) me.label = { ...me.label, x: (srcPt.x + tgtPt.x) / 2, y: (srcPt.y + tgtPt.y) / 2 };
     if (src && tgt) {
       me.ports = {
         source: portOf(src, tgt),
@@ -217,17 +230,11 @@ export function applyPinsToModel(graph: PinGraph, model: PinModel): Set<string> 
       // Avoidance: a node on the straight route gets an orthogonal detour
       // (the same router the canvas uses live), re-anchored on the facing
       // sides; `axis` tells the renderer how the route runs into a point.
-      const asBox = (n: PinModelNode): PinBox => ({
-        x: n.x - n.width / 2,
-        y: n.y - n.height / 2,
-        w: n.width,
-        h: n.height,
-      });
       const obstacles: PinBox[] = [];
       for (const [id, n] of model.nodes) {
-        if (id !== e.source && id !== e.target) obstacles.push(asBox(n));
+        if (id !== e.source && id !== e.target) obstacles.push(boxOf(n));
       }
-      const detour = detourRoute(asBox(src), asBox(tgt), obstacles, { lane });
+      const detour = detourRoute(boxOf(src), boxOf(tgt), obstacles, { lane });
       if (detour) {
         me.points = detour.points.map((p, i) => {
           const prev = i === 0 ? detour.points[1] : detour.points[i - 1];
@@ -235,9 +242,36 @@ export function applyPinsToModel(graph: PinGraph, model: PinModel): Set<string> 
           return { x: p.x, y: p.y, axis: horizontal ? "h" : "v" };
         });
         me.ports = { source: detour.startSide, target: detour.endSide };
-        if (me.label) me.label = polylineMid(detour.points).mid;
+        const detourMid = polylineMid(detour.points).mid;
+        if (me.label) me.label = { ...me.label, x: detourMid.x, y: detourMid.y };
       }
     }
+  }
+
+  // Labels stay on their edge and off the nodes: a moved node can land on a
+  // stock-placed label, and the midpoint of a re-routed edge can touch a
+  // third node. Every label takes the nearest clear point along its own
+  // route (the midpoint when it is clear), and keeps clear of the labels
+  // placed before it. Self-loops keep the engine's loop shape as it is.
+  // The label's box is its measured size from the layout graph.
+  const nodeBoxes: PinBox[] = [...model.nodes.values()].map(boxOf);
+  const placed: PinBox[] = [];
+  for (const e of graph.edges) {
+    const me = model.edges.get(e.id);
+    if (!me?.label || e.source === e.target) continue;
+    const width = e.label?.width ?? me.label.width ?? 0;
+    const height = e.label?.height ?? me.label.height ?? 0;
+    const half = { w: width / 2, h: height / 2 };
+    const at = placeLabel({
+      preferred: { x: me.label.x, y: me.label.y },
+      samples: samplePolyline(me.points),
+      half,
+      obstacles: nodeBoxes,
+      placed,
+      sideGap: LABEL_SIDE_GAP,
+    });
+    placed.push(labelBoxAt(at, half));
+    if (at.x !== me.label.x || at.y !== me.label.y) me.label = { ...me.label, x: at.x, y: at.y };
   }
 
   // Groups: with a member still at home, the box spans the engine's box

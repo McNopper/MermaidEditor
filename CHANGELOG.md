@@ -12,6 +12,18 @@ flowcharts can be styled from the properties panel.
 
 ### Added
 
+- **Label-collision refinement**: an edge label keeps its route's midpoint
+  when that is clear, and otherwise moves to the nearest clear point along
+  its own route - off the nodes and off the labels placed before it; only
+  when the whole route is covered does it step beside the route (a label
+  next to its edge still reads as its label, one under a node does not).
+  Applied by the canvas router during drags and by the pin-aware layout
+  (so the committed drawing and the output pane agree), which also covers
+  a pinned node landing on a stock-placed label. Labels are sized by what
+  is actually drawn (mermaid's label rect, the layout graph's measured
+  size). Proven headlessly (`placeLabel` unit tests; a node pinned onto an
+  edge label through real mermaid) and live (`tools/ui-run.mjs labeltest`:
+  two parallel labelled edges, lanes 18 apart and labels 24 tall).
 - **Styling panel for flowcharts**: a node's properties gained **Style**
   (its own `style` statement) and **Classes** (one toggle per class
   definition of the diagram). **Diagram ▸ Styles and classes…** lists the
@@ -44,6 +56,12 @@ flowcharts can be styled from the properties panel.
 
 ### Fixed
 
+- **An added element can no longer land outside the view**: a flowchart
+  node is pinned where it was dropped, but an element without a free
+  position (a sequence participant or frame, a class, ...) is appended at
+  the end of the layout - in a narrow canvas that put it off-screen with
+  nothing to show for the add. The editor now fits the diagram when
+  something just added is not fully visible.
 - **Every shipped executable reported version 0.1.0**: `tauri.conf.json`
   had kept the first release's version, and that literal is what
   tauri-build writes into the executable's FileVersion / ProductVersion -

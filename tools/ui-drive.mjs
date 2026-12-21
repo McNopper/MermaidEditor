@@ -511,6 +511,22 @@ if (phase === "phase3") {
   const seqIds2 = await canvasNodeIds();
   const secondP = seqIds2.find((id) => !seqIds.includes(id)) ?? null;
   assert(secondP !== null, "sequence: second participant present");
+  // It lands at the end of the layout, wider than the canvas: the editor
+  // fits, so what was just added is on screen (and clickable).
+  const onScreen = await evalJs(`(() => {
+    const c = window.__meCanvas;
+    const entry = [...c.hitInfo.entries()].find(([, i]) => i.kind === "node" && i.key === ${JSON.stringify(secondP)});
+    if (!entry) return null;
+    const r = entry[0].getBoundingClientRect();
+    const v = document.getElementById("me-canvas-scroll").getBoundingClientRect();
+    return {
+      inside: r.left >= v.left - 1 && r.right <= v.right + 1 && r.top >= v.top - 1 && r.bottom <= v.bottom + 1,
+      zoom: c.zoom,
+      node: [Math.round(r.left), Math.round(r.right)],
+      view: [Math.round(v.left), Math.round(v.right)],
+    };
+  })()`);
+  assert(onScreen !== null && onScreen.inside === true, "sequence: the added participant is kept in view", JSON.stringify(onScreen));
   assert(await clickNodeByKey(secondP), "sequence: second participant clicked");
   await settle();
   await sleep(300);
@@ -2694,6 +2710,115 @@ if (phase === "styletest") {
   assert(await evalJs("document.getElementById('me-props').hidden"), "S8: Close hides the class list");
 
   console.log("STYLETEST DONE");
+  process.exit(0);
+}
+
+if (phase === "labeltest") {
+  // Edge labels stay readable when their edge is re-routed. Two parallel
+  // labelled edges ride lanes 18 apart - closer than a label is tall - so
+  // as soon as one end moves, labels pinned to the route midpoints overlap.
+  // The second label moves along its own curve instead: live during the
+  // drag (the canvas router), after the commit, and in the rendered output
+  // (the pin-aware layout applies the same rule).
+  let booted = false;
+  for (let i = 0; i < 40; i++) {
+    booted = await evalJs(
+      "!!document.querySelector('#me-canvas svg') && document.readyState === 'complete'",
+    );
+    if (booted) break;
+    await sleep(250);
+  }
+  assert(booted, "boot: canvas rendered");
+  const clean = () => evalJs("document.getElementById('me-canvas-error').hidden");
+  /** Both labels' screen rects in a pane, whether they overlap, and how
+   *  far each label's centre is from its own edge path. */
+  const labelState = (pane) =>
+    evalJs(`(() => {
+      const svg = document.querySelector(${JSON.stringify(pane + " svg")});
+      if (!svg) return null;
+      const rect = (el) => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; };
+      // the labelled edges' label groups, in document order (the edges too)
+      const labels = [...svg.querySelectorAll("g.edgeLabel")].filter((el) => el.querySelector("text")).map(rect);
+      const paths = [...svg.querySelectorAll('g.edge[data-ast^="e:A"] path:not(.marker)')].filter((p) => (p.getAttribute("d") ?? "").length > 10);
+      const dist = [];
+      if (labels[0] && labels[1] && paths.length >= 2) {
+        labels.forEach((l, i) => {
+          const p = paths[i];
+          const len = p.getTotalLength();
+          const ctm = p.getScreenCTM();
+          const cx = l.x + l.w / 2;
+          const cy = l.y + l.h / 2;
+          let best = Infinity;
+          for (let k = 0; k <= 40; k++) {
+            const q = p.getPointAtLength((len * k) / 40);
+            const sx = ctm.a * q.x + ctm.e;
+            const sy = ctm.d * q.y + ctm.f;
+            best = Math.min(best, Math.hypot(sx - cx, sy - cy));
+          }
+          dist.push(Math.round(best));
+        });
+      }
+      const [a, b] = labels;
+      const overlap = !!a && !!b && a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+      return { a, b, overlap, dist };
+    })()`);
+  const laneGap = () =>
+    evalJs(`(() => {
+      const edges = [...window.__meCanvas.geom.edges.values()].filter((e) => e.from === "A" && e.to === "B");
+      if (edges.length < 2) return null;
+      const mid = (e) => {
+        const p = e.pathEl;
+        const q = p.getPointAtLength(p.getTotalLength() / 2);
+        const ctm = p.getScreenCTM();
+        return { x: ctm.a * q.x + ctm.e, y: ctm.d * q.y + ctm.f };
+      };
+      const [m0, m1] = edges.map(mid);
+      return Math.hypot(m1.x - m0.x, m1.y - m0.y);
+    })()`);
+
+  assert(await newDiagramViaMenu("Flowchart"), "new flowchart via menu");
+  await sleep(400);
+  await evalJs(`(() => {
+    const ta = document.getElementById("me-text");
+    ta.focus();
+    ta.value = ${JSON.stringify(["flowchart LR", "    A[Start] -- yes --> B[End]", "    A -- no --> B", ""].join("\n"))};
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    window.__meSync.textPane.flush();
+    return "typed";
+  })()`);
+  await settle();
+  await sleep(700);
+  await clickElement("#tb-fit");
+  await settle();
+  await sleep(400);
+  let s = await labelState("#me-canvas");
+  assert(s !== null && s.a && s.b, "L1: both labels drawn", JSON.stringify(s));
+  assert(s.overlap === false, "L1: the stock layout keeps the two labels apart");
+  const labelH = s.a.h;
+
+  // L2: the premise of the collision - lanes are closer than a label is tall
+  // - checked while the drag re-routes the edges live.
+  const live = await dragNode("A", 0, -150, {
+    steps: 10,
+    atStep: 10,
+    probe: async () => ({ state: await labelState("#me-canvas"), gap: await laneGap() }),
+  });
+  assert(live !== null && live.gap !== null, "L2: both edges re-route live", JSON.stringify(live));
+  assert(live.gap > 0 && live.gap < labelH, `L2: premise - the lanes are closer than a label is tall (${live.gap?.toFixed(1)} < ${labelH.toFixed(1)})`);
+  assert(live.state.overlap === false, "L2: live, during the drag, the labels do not overlap", JSON.stringify(live.state));
+  await screenshot("53-labels-live.png");
+
+  // L3: after the commit (pins written, layout re-run by the plugin)
+  s = await labelState("#me-canvas");
+  assert(await clean(), "L3: still renders");
+  assert(s.overlap === false, "L3: after the commit the labels do not overlap", JSON.stringify(s));
+  assert(s.dist.length === 2 && s.dist[0] <= 30 && s.dist[1] <= 60, "L3: each label stays with its own edge", JSON.stringify(s.dist));
+  // L4: and the rendered output - the layout plugin's own pass - agrees
+  const out = await labelState("#me-output");
+  assert(out !== null && out.a && out.b && out.overlap === false, "L4: the output pane's labels do not overlap either", JSON.stringify(out));
+  await screenshot("54-labels-committed.png");
+
+  console.log("LABELTEST DONE");
   process.exit(0);
 }
 

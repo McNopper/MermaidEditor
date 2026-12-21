@@ -162,8 +162,10 @@ below is in the shipped build; unchecked lines are open.
 - [x] Pin-aware layout plugin (v0.1.5): the editor's layout honours pins
       and routes edges to the moved boxes; edge avoidance between
       re-routed edges added in v0.1.6 (orthogonal detours around nodes,
-      live and in the layout) - still open beneath it: label-collision
-      refinement inside mermaid's own layout engine
+      live and in the layout); label-collision refinement added in v0.1.7
+      (`placeLabel`: a label keeps its route's midpoint when clear, else
+      the nearest clear point on its route, else beside it - applied by
+      the canvas router and the layout plugin alike; `labeltest`)
 - [ ] Group-relative pins (spec-conform `tala.pins` semantics) — absolute
       pins plus subgraph drag cover the use case; relative semantics open
 - [x] Drag for state/class/ER entities and mindmap nodes (v0.1.3, plus

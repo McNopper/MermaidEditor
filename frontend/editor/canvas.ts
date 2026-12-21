@@ -28,6 +28,7 @@ import {
   makeGhost,
   rootRect,
   type EdgeFacts,
+  type LabelAvoid,
 } from "./edges";
 import { applySequenceShifts, collectSequenceFacts, type SequenceFacts } from "./seqdom";
 import { ensureMermaid } from "./themes";
@@ -335,6 +336,9 @@ export class Canvas {
   private buildGeom(doc: MeDoc, svg: SVGSVGElement): void {
     const mapping = mapEntities(doc, svg);
     const modelEdges = modelEdgeEnds(doc);
+    const keys = new Set<string>([...mapping.nodes.keys(), ...mapping.groups.keys()]);
+    this.freshKeys = [...keys].filter((k) => !this.knownKeys.has(k));
+    this.knownKeys = keys;
     const nodes = new Map<string, NodeGeom>();
     const edges = new Map<string, EdgeFacts>();
     this.groupMap = mapping.groups;
@@ -483,6 +487,14 @@ export class Canvas {
       const sb = borderAnchor(boxCenter(a), b);
       return e.touched || e.avoided || liveBoxes.some((lb) => segmentHitsBox(sa, sb, lb, 8));
     };
+    // Labels stay off the nodes and off each other: every node box is an
+    // obstacle (at its live position), and each placed label joins the list
+    // the next one avoids.
+    const labelAvoid: LabelAvoid = { obstacles: [], placed: [] };
+    for (const key of geom.nodes.keys()) {
+      const ob = boxOf(key);
+      if (ob) labelAvoid.obstacles.push(ob);
+    }
     for (const e of geom.edges.values()) {
       // sequence messages (<line>) are shifted by the sequence logic
       if (!(e.pathEl instanceof SVGPathElement)) continue;
@@ -504,8 +516,8 @@ export class Canvas {
       // When another node sits on the straight route, detour around it
       // (orthogonal, over/under or around) instead of crossing it.
       const detour = detourFor(e);
-      if (detour) applyDetour(e, detour, { ghost });
-      else applyRoute(e, route, { ghost });
+      if (detour) applyDetour(e, detour, { ghost }, labelAvoid);
+      else applyRoute(e, route, { ghost }, labelAvoid);
     }
     if (!live) {
       // Remember which untouched edges the layout had to detour, so a
@@ -609,6 +621,10 @@ export class Canvas {
 
   /** Cluster rect boxes and label offsets at render (root user units). */
   private clusterBase = new Map<string, Box>();
+  /** Entity keys (nodes and groups) of the previous render; the ones new
+   *  since it are what a palette add brought in (see revealAdded). */
+  private knownKeys = new Set<string>();
+  private freshKeys: string[] = [];
   private clusterLabelBase = new Map<string, { yOff: number }>();
 
   // ----------------------------------------------------------- overlay
@@ -770,6 +786,37 @@ export class Canvas {
     this.panY = (ch - uh * this.zoom) / 2 - minY * this.zoom;
     this.applyTransform();
     this.handlers_onZoom?.(this.zoom);
+  }
+
+  /**
+   * Fit when something just added is not fully on screen. A flowchart node
+   * is pinned where it was dropped and is already in view; an element
+   * without a free position (a sequence participant or frame, ...) lands at
+   * the end of the layout - possibly outside it, with nothing to show for
+   * the add. Returns true when it fitted.
+   */
+  revealAdded(): boolean {
+    const view = this.scrollEl.getBoundingClientRect();
+    const onScreen = (r: DOMRect): boolean =>
+      r.left >= view.left - 1 && r.right <= view.right + 1 && r.top >= view.top - 1 && r.bottom <= view.bottom + 1;
+    const boxes: DOMRect[] = [];
+    for (const key of this.freshKeys) {
+      const el = this.geom?.nodes.get(key)?.el ?? this.groupMap?.get(key);
+      if (!el) continue;
+      try {
+        boxes.push(el.getBoundingClientRect());
+      } catch {
+        /* not rendered */
+      }
+    }
+    if (boxes.length === 0 || boxes.every(onScreen)) return false;
+    this.fitToContent();
+    return true;
+  }
+
+  /** A different document was loaded: nothing in it counts as "added". */
+  forgetKnown(): void {
+    this.knownKeys.clear();
   }
 
   private handlers_onZoom?: (z: number) => void;

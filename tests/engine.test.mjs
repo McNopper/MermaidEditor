@@ -14,7 +14,7 @@ import {
 import { findMermaidFence } from "../.gate/engine.mjs";
 import { parseAstId } from "../.gate/engine.mjs";
 import { routeEdge, borderAnchor, unionBox } from "../.gate/engine.mjs";
-import { FC_SHAPE_INFO, NAMED_SHAPES, DIAGRAM_TYPES, detourRoute, segmentHitsBox, polylinePath, polylineMid, docStats, CLASS_DEF_STARTER } from "../.gate/engine.mjs";
+import { FC_SHAPE_INFO, NAMED_SHAPES, DIAGRAM_TYPES, detourRoute, segmentHitsBox, polylinePath, polylineMid, docStats, CLASS_DEF_STARTER, placeLabel, boxesOverlap, labelBoxAt, cubicPoint, sampleCubic, samplePolyline } from "../.gate/engine.mjs";
 
 function stable(text) {
   const p1 = parseDiagram(text);
@@ -404,6 +404,74 @@ test("sequence: every arrow mermaid 13 accepts round-trips losslessly; rejected 
     assert.ok("line" in r.items[0], `${bad} stays a verbatim line`);
     assert.equal(r.participants.length, 0, `${bad} declares no participant`);
   }
+});
+
+test("placeLabel: the midpoint when clear, else the nearest clear point ON the route; labels keep clear of each other", () => {
+  const half = { w: 20, h: 8 };
+  const preferred = { x: 100, y: 100 };
+  const samples = [
+    { x: 40, y: 100 },
+    { x: 60, y: 100 },
+    { x: 130, y: 100 },
+    { x: 150, y: 100 },
+  ];
+  assert.deepEqual(placeLabel({ preferred, samples, half, obstacles: [] }), preferred, "clear: the midpoint");
+  // touching edges do not count as overlap
+  assert.equal(boxesOverlap({ x: 0, y: 0, w: 10, h: 10 }, { x: 10, y: 0, w: 10, h: 10 }), false);
+  assert.equal(boxesOverlap({ x: 5, y: 5, w: 10, h: 10 }, { x: 10, y: 0, w: 10, h: 10 }), true);
+  // a node under the midpoint: the label moves to the nearest clear sample
+  const node = { x: 80, y: 70, w: 40, h: 60 };
+  assert.equal(boxesOverlap(labelBoxAt(preferred, half), node), true);
+  assert.deepEqual(placeLabel({ preferred, samples, half, obstacles: [node] }), { x: 150, y: 100 });
+  // a label placed before: the next one moves off it
+  const placed = [labelBoxAt(preferred, half)];
+  assert.deepEqual(placeLabel({ preferred, samples, half, obstacles: [], placed }), { x: 150, y: 100 });
+  // nothing clear on the route and no licence to leave it: the label stays
+  // with its edge rather than leaving it
+  const line = [
+    { x: 100, y: 60 },
+    { x: 100, y: 140 },
+  ];
+  const thin = { x: 60, y: 40, w: 40, h: 120 }; // covers the route's left side up to x = 100
+  const besideInput = { preferred, samples: samplePolyline(line, 8), half: { w: 10, h: 5 }, obstacles: [thin] };
+  assert.deepEqual(placeLabel(besideInput), preferred, "without sideGap: the midpoint");
+  // with sideGap the label steps off the line, just clear of the obstacle
+  assert.deepEqual(placeLabel({ ...besideInput, sideGap: 6 }), { x: 116, y: 100 }, "beside the route: its half width + the gap");
+  // a cover too wide for that still leaves the label on its route
+  assert.deepEqual(
+    placeLabel({ ...besideInput, obstacles: [{ x: 0, y: 0, w: 400, h: 400 }], sideGap: 6 }),
+    preferred,
+  );
+  // curve and polyline sampling
+  const curve = [
+    { x: 0, y: 0 },
+    { x: 0, y: 100 },
+    { x: 200, y: 100 },
+    { x: 200, y: 0 },
+  ];
+  assert.deepEqual(cubicPoint(curve, 0.5), { x: 100, y: 75 });
+  const along = sampleCubic(curve, 4, 0, 1);
+  assert.equal(along.length, 5);
+  assert.deepEqual(along[0], { x: 0, y: 0 });
+  assert.deepEqual(along[4], { x: 200, y: 0 });
+  assert.deepEqual(
+    samplePolyline([
+      { x: 0, y: 0 },
+      { x: 10, y: 0 },
+      { x: 10, y: 10 },
+    ], 2),
+    [
+      { x: 0, y: 0 },
+      { x: 5, y: 0 },
+      { x: 10, y: 0 },
+      { x: 10, y: 5 },
+      { x: 10, y: 10 },
+    ],
+  );
+  // a router route exposes its curve, and the label midpoint lies on it
+  const route = routeEdge({ x: 0, y: 0, w: 40, h: 40 }, { x: 300, y: 200, w: 40, h: 40 }, {});
+  assert.equal(route.curve.length, 4);
+  assert.deepEqual(cubicPoint(route.curve, 0.5), route.mid);
 });
 
 test("flowchart styling ops: node style, node classes, class definitions", () => {

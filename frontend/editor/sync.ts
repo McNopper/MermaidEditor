@@ -233,9 +233,11 @@ export class Sync {
   /** Load a document from text (open / new / undo target). */
   loadText(text: string): void {
     const parsed = parseDiagram(text);
-    // Any previous selection points into the OLD document — clear it.
+    // Any previous selection points into the OLD document — clear it, and
+    // nothing in the new one counts as "just added".
     this.selection = null;
     this.canvas.setSelection(null);
+    this.canvas.forgetKnown();
     if (!parsed.ok) {
       // Keep the text even when unparseable; canvas will show the error.
       this.textPane.setValue(text);

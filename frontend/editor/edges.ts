@@ -6,9 +6,13 @@
 // so a route moves them by transform relative to their collected bases.
 
 import {
+  labelBoxAt,
+  placeLabel,
   polylineMid,
   polylinePath,
   routeEdge,
+  sampleCubic,
+  samplePolyline,
   shiftPathD,
   type Box,
   type DetourRoute,
@@ -44,6 +48,8 @@ export interface EdgeFacts {
   labelEl: SVGGElement | null;
   /** Label center in root user units at render (null: no label). */
   labelCenter: Pt | null;
+  /** Label size in root user units at render (0 x 0 without a label). */
+  labelSize: { w: number; h: number };
   /** Lane among parallel edges (assigned per render). */
   lane: number;
   /** True once a route/shift was applied (so labels/markers reset right). */
@@ -108,10 +114,20 @@ export function collectEdgeFacts(
     markers,
     labelEl,
     labelCenter: labelEl ? rectCenter(rootRect(labelEl, svg)) : null,
+    labelSize: labelEl ? labelSizeOf(labelEl, svg) : { w: 0, h: 0 },
     lane: 0,
     touched: false,
     avoided: false,
   };
+}
+
+/** A label's drawn size in root user units: its background rect when it has
+ *  one (mermaid draws `text + padding` - the box that actually collides),
+ *  else its text, else the whole group. */
+function labelSizeOf(labelEl: SVGGElement, svg: SVGSVGElement): { w: number; h: number } {
+  const drawn = labelEl.querySelector("rect, foreignObject, text");
+  const r = rootRect(drawn ?? labelEl, svg);
+  return { w: Math.max(0, r.w), h: Math.max(0, r.h) };
 }
 
 /** Start/end anchors and arrival directions of a drawn route element (a
@@ -198,22 +214,66 @@ function placeEnds(
   edge.touched = true;
 }
 
+/** What a routed edge's label must keep clear of during one routing pass. */
+export interface LabelAvoid {
+  /** Every node box (root user units, at its current position). */
+  obstacles: Box[];
+  /** Label boxes placed so far in this pass. */
+  placed: Box[];
+}
+
+/** How far a label that cannot sit on its route is placed beside it. */
+const LABEL_SIDE_GAP = 6;
+
+/**
+ * The label's position for a route: the preferred point, or the nearest
+ * clear point along the route's samples (off the nodes and the labels
+ * placed before it). The chosen box joins `avoid.placed`. No label, or no
+ * `avoid`: the preferred point.
+ */
+function labelPosition(edge: EdgeFacts, preferred: Pt, samples: Pt[], avoid?: LabelAvoid): Pt {
+  if (!edge.labelEl || !avoid) return preferred;
+  const half = { w: edge.labelSize.w / 2, h: edge.labelSize.h / 2 };
+  const at = placeLabel({
+    preferred,
+    samples,
+    half,
+    obstacles: avoid.obstacles,
+    placed: avoid.placed,
+    sideGap: LABEL_SIDE_GAP,
+  });
+  avoid.placed.push(labelBoxAt(at, half));
+  return at;
+}
+
 /** Apply a router route: path, ghost, markers (translate + rotate about
- *  their anchor) and label (moved to the curve midpoint). */
-export function applyRoute(edge: EdgeFacts, route: NonNullable<ReturnType<typeof routeEdge>>, target: RouteTarget): void {
-  placeEnds(edge, route.start, route.end, route.mid, route.d, target);
+ *  their anchor) and label (on the curve - its midpoint when clear). */
+export function applyRoute(
+  edge: EdgeFacts,
+  route: NonNullable<ReturnType<typeof routeEdge>>,
+  target: RouteTarget,
+  avoid?: LabelAvoid,
+): void {
+  const labelAt = labelPosition(edge, route.mid, sampleCubic(route.curve), avoid);
+  placeEnds(edge, route.start, route.end, labelAt, route.d, target);
 }
 
 /** Apply an avoidance detour (orthogonal polyline around obstacles). */
-export function applyDetour(edge: EdgeFacts, detour: DetourRoute, target: RouteTarget): void {
+export function applyDetour(
+  edge: EdgeFacts,
+  detour: DetourRoute,
+  target: RouteTarget,
+  avoid?: LabelAvoid,
+): void {
   const first = detour.points[0] ?? detour.points[detour.points.length - 1];
   const last = detour.points[detour.points.length - 1] ?? first;
   if (!first || !last) return;
+  const labelAt = labelPosition(edge, polylineMid(detour.points).mid, samplePolyline(detour.points), avoid);
   placeEnds(
     edge,
     { pt: first, dir: detour.startDir },
     { pt: last, dir: detour.endDir },
-    polylineMid(detour.points).mid,
+    labelAt,
     polylinePath(detour.points),
     target,
   );

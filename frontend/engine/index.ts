@@ -23,8 +23,8 @@ import { applyOp, docStats, classDefNameFor, CLASS_DEF_STARTER } from "./ops";
 
 export { applyOp, docStats, classDefNameFor, CLASS_DEF_STARTER };export { detectType, tierFor, templateFor, DIAGRAM_TYPES } from "./registry";
 export { shiftPathD, pointInBox, pathEndpoints } from "./pathsurgery";
-export { routeEdge, borderAnchor, boxCenter, unionBox, shiftBox, detourRoute, polylinePath, polylineMid, segmentHitsBox } from "./routing";
-export type { Box, RouteEnd, DetourPoint, DetourRoute, SideName } from "./routing";
+export { routeEdge, borderAnchor, boxCenter, unionBox, shiftBox, detourRoute, polylinePath, polylineMid, segmentHitsBox, cubicPoint, sampleCubic, samplePolyline, boxesOverlap, labelBoxAt, placeLabel } from "./routing";
+export type { Box, RouteEnd, DetourPoint, DetourRoute, SideName, LabelPlacement } from "./routing";
 export { applyPinsToModel } from "./pinlayout";
 export type {
   PinGraph,

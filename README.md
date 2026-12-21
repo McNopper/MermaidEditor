@@ -30,7 +30,10 @@ structured model behind the canvas:
   entities for ER, …) — every shape under its **mermaid v13
   name** (Rectangle, Rounded Rectangle, Framed Rectangle, Lean Right …,
   plus all named shapes such as Document, Notched Rectangle or Lightning
-  Bolt), one name per line; the palette collapses when you need the width
+  Bolt), one name per line; the palette collapses when you need the width.
+  Whatever you add is brought into view (a node appears where you drop it;
+  an element without a free position, like a sequence participant, lands in
+  the layout and the diagram fits to show it)
 - **Connect** tool: click source, then target — creates edges, messages,
   relations or transitions per diagram family
 - **Drag** elements freely in every visual family — flowchart and
@@ -40,7 +43,8 @@ structured model behind the canvas:
   re-routed (border anchors, mermaid-style curves, lane offsets for
   parallel edges, **detours around nodes that get in the way** — and back
   again when the way is clear), arrowheads and cardinality markers rotate
-  with their anchor, edge labels ride along, sequence lifelines take their
+  with their anchor, edge labels ride along and keep clear of nodes and of
+  each other, sequence lifelines take their
   messages and notes with them. Positions persist in the file — flowchart as
   **official mermaid v13 pin syntax** (`A@{ x: 40, y: 120 }`), every other
   family as plain mermaid comment lines (`%% me-pin Dog@{ x: 300, y: 40 }`)
@@ -128,7 +132,7 @@ npm run gate       # the verification gate (see below)
 ```
 
 The gate runs, in order: frontend build (which also regenerates the About
-credits) · `tsc --noEmit` · ESLint · the headless engine test suite (378
+credits) · `tsc --noEmit` · ESLint · the headless engine test suite (381
 tests: parse/serialize round-trips for every diagram family, visual ops,
 path surgery, edge routing and pin-layout math, comment pins, **render
 smoke tests** for every template, fixture and shape through mermaid 13 in
@@ -158,6 +162,7 @@ node tools/ui-run.mjs dragtest2  # class/state/ER/mindmap/sequence drags, subgra
 node tools/ui-run.mjs edittest   # unified undo, multi-select, align/distribute, snap, auto layout, palette
 node tools/ui-run.mjs frametest  # sequence frames: select, edit, grow, delete; messages and arrows
 node tools/ui-run.mjs styletest  # flowchart styling: node style, classes, class definitions
+node tools/ui-run.mjs labeltest  # edge labels stay readable when edges are re-routed
 node tools/ui-run.mjs renderall  # all 45 fixtures render; the editor canvas matches the plain mermaid render
 ```
 

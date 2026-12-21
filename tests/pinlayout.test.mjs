@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import mermaid from "mermaid";
 import { layered } from "@mermaid-js/core/layout";
-import { applyPinsToModel } from "../.gate/engine.mjs";
+import { applyPinsToModel, boxesOverlap } from "../.gate/engine.mjs";
 
 const node = (x, y, w, h) => ({ x, y, width: w, height: h });
 const edge = (points, extra = {}) => ({ points, ports: { source: "bottom", target: "top" }, ...extra });
@@ -183,6 +183,73 @@ mermaid.initialize({
   layout: "me-pin-test",
   securityLevel: "strict",
   flowchart: { useMaxWidth: false },
+});
+
+test("applyPinsToModel: a label never sits on a node - it moves along its own edge", () => {
+  const { graph, model } = synthetic();
+  // e2 (B -> C) is untouched by the pin; its label sits at its route's midpoint
+  model.edges.get("e2").label = { x: 100, y: 180 };
+  // ... and A is pinned right onto it (A is 100 x 40)
+  graph.nodes[0].pin = { x: 100, y: 180 };
+  applyPinsToModel(graph, model);
+  const label = model.edges.get("e2").label;
+  assert.ok(label.y < 160, `the label left A's box (y 160..200): ${JSON.stringify(label)}`);
+  assert.ok(label.y >= 150 && label.x === 100, `and stays on e2's route (x = 100, y 150..210): ${JSON.stringify(label)}`);
+  // the stock layout's label size survives a re-route, and a clear label
+  // keeps its position
+  const t = synthetic();
+  t.model.edges.get("e1").label = { x: 100, y: 80, width: 30, height: 16 };
+  t.graph.nodes[1].pin = { x: 400, y: 60 };
+  applyPinsToModel(t.graph, t.model);
+  assert.deepEqual(t.model.edges.get("e1").label, { x: 250, y: 45, width: 30, height: 16 });
+});
+
+test("a pinned node landing on an edge label pushes the label along its edge (through real mermaid)", async () => {
+  const base = "flowchart TD\n    A[Start] --> B{Choice}\n    B -- yes --> C[Ok]\n    B -- no --> D[Not ok]\n";
+  const r0 = await mermaid.render("pinlayout-label0", base);
+  // an edge label is a rect with absolute x/y/width/height
+  const labelRect = (svg, text) => {
+    const m = new RegExp(
+      `<g class="edgeLabel"[^>]*>\\s*<rect x="([\\d.]+)" y="([\\d.]+)" width="([\\d.]+)" height="([\\d.]+)"[^>]*/>\\s*<text[^>]*>${text}<`,
+    ).exec(svg);
+    assert.ok(m, `label "${text}" found`);
+    const [x, y, w, h] = m.slice(1).map(Number);
+    return { x, y, w, h, cx: x + w / 2, cy: y + h / 2 };
+  };
+  const nodeBox = (svg, ast) => {
+    const tag = new RegExp(`<g class="node[^"]*"[^>]*data-ast="n:${ast}"[^>]*>([\\s\\S]*?)</g>`).exec(svg);
+    assert.ok(tag, `node ${ast} found`);
+    const t = /translate\(([^)]+)\)/.exec(tag[0])?.[1]?.split(",").map(Number) ?? [];
+    const r = /<rect[^>]*width="([\d.]+)"[^>]*height="([\d.]+)"/.exec(tag[1] ?? "");
+    assert.ok(r, `node ${ast} rect`);
+    const w = Number(r[1]);
+    const h = Number(r[2]);
+    return { x: t[0] - w / 2, y: t[1] - h / 2, w, h, cx: t[0], cy: t[1] };
+  };
+  const yes = labelRect(r0.svg, "yes");
+  const no = labelRect(r0.svg, "no");
+  const a0 = nodeBox(r0.svg, "A");
+  // pin A's top-left corner so that A lands exactly on the "yes" label
+  const pinned = `${base}A@{ x: ${Math.round(yes.cx - a0.w / 2)}, y: ${Math.round(yes.cy - a0.h / 2)} }\n`;
+  const r1 = await mermaid.render("pinlayout-label1", pinned);
+  const a1 = nodeBox(r1.svg, "A");
+  assert.ok(
+    Math.abs(a1.cx - yes.cx) < 1 && Math.abs(a1.cy - yes.cy) < 1,
+    `A moved onto the label's spot: ${JSON.stringify(a1)} vs ${JSON.stringify(yes)}`,
+  );
+  const yes1 = labelRect(r1.svg, "yes");
+  assert.equal(boxesOverlap(yes1, a1), false, `the label got out of A's way: label ${JSON.stringify(yes1)}, A ${JSON.stringify(a1)}`);
+  // ... and it stayed with its own edge (B -> C): the whole route is covered
+  // by A, so the label sits beside it, close to the path
+  const path = [...r1.svg.matchAll(/<g class="edge[^"]*"[^>]*data-ast="e:([^"]+)"[^>]*>\s*<path[^>]*d="([^"]+)"/g)].find(
+    ([, ast]) => ast === "B&gt;C" || ast === "B>C",
+  );
+  assert.ok(path, "B -> C edge drawn");
+  const pts = [...path[2].matchAll(/[ML]\s*(-?[\d.]+)[ ,](-?[\d.]+)/g)].map((m) => ({ x: Number(m[1]), y: Number(m[2]) }));
+  const distance = Math.min(...pts.map((q) => Math.hypot(q.x - yes1.cx, q.y - yes1.cy)));
+  assert.ok(distance <= 45, `the label stayed with B -> C (distance ${distance.toFixed(1)}): ${JSON.stringify(yes1)}`);
+  // a label nothing collided with keeps its exact place
+  assert.deepEqual(labelRect(r1.svg, "no"), no);
 });
 
 test("the registered layout makes mermaid honour pins (stock mermaid ignores them)", async () => {

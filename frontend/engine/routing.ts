@@ -28,8 +28,11 @@ export interface Route {
   d: string;
   start: RouteEnd;
   end: RouteEnd;
-  /** Point on the curve at t = 0.5 (the label position). */
+  /** Point on the curve at t = 0.5 (the preferred label position). */
   mid: Pt;
+  /** The cubic's four points (start, control 1, control 2, end), to
+   *  sample the curve - for label placement. */
+  curve: [Pt, Pt, Pt, Pt];
 }
 
 export function boxCenter(b: Box): Pt {
@@ -116,13 +119,11 @@ export function routeEdge(
     `M${fmt(pa.x)} ${fmt(pa.y)}` +
     `C${fmt(c1.x)} ${fmt(c1.y)} ${fmt(c2.x)} ${fmt(c2.y)} ${fmt(pb.x)} ${fmt(pb.y)}`;
   // Cubic at t = 0.5.
-  const mid = {
-    x: (pa.x + 3 * c1.x + 3 * c2.x + pb.x) / 8,
-    y: (pa.y + 3 * c1.y + 3 * c2.y + pb.y) / 8,
-  };
+  const curve: [Pt, Pt, Pt, Pt] = [pa, c1, c2, pb];
+  const mid = cubicPoint(curve, 0.5);
   const startDir = unit({ x: pa.x - c1.x, y: pa.y - c1.y });
   const endDir = unit({ x: pb.x - c2.x, y: pb.y - c2.y });
-  return { d, start: { pt: pa, dir: startDir }, end: { pt: pb, dir: endDir }, mid };
+  return { d, start: { pt: pa, dir: startDir }, end: { pt: pb, dir: endDir }, mid, curve };
 }
 
 /** Merge two boxes into their bounding union. */
@@ -329,4 +330,128 @@ export function polylineMid(points: Pt[]): { mid: Pt; dir: Pt } {
   }
   const p = points[0]!;
   return { mid: { x: p.x, y: p.y }, dir: { x: 1, y: 0 } };
+}
+
+// ------------------------------------------------------ label placement
+
+/** Point on the cubic bezier `c` (start, control 1, control 2, end) at `t`. */
+export function cubicPoint(c: readonly [Pt, Pt, Pt, Pt], t: number): Pt {
+  const u = 1 - t;
+  const a = u * u * u;
+  const b = 3 * u * u * t;
+  const k = 3 * u * t * t;
+  const d = t * t * t;
+  return {
+    x: a * c[0].x + b * c[1].x + k * c[2].x + d * c[3].x,
+    y: a * c[0].y + b * c[1].y + k * c[2].y + d * c[3].y,
+  };
+}
+
+/** `steps` + 1 points along a cubic, from t = `from` to t = `to`. */
+export function sampleCubic(
+  c: readonly [Pt, Pt, Pt, Pt],
+  steps = 16,
+  from = 0.1,
+  to = 0.9,
+): Pt[] {
+  const out: Pt[] = [];
+  for (let i = 0; i <= steps; i += 1) {
+    out.push(cubicPoint(c, from + ((to - from) * i) / steps));
+  }
+  return out;
+}
+
+/** Points along a polyline: every segment in `perSegment` steps. */
+export function samplePolyline(points: Pt[], perSegment = 8): Pt[] {
+  const out: Pt[] = [];
+  for (let i = 0; i + 1 < points.length; i += 1) {
+    const a = points[i] as Pt;
+    const b = points[i + 1] as Pt;
+    for (let k = 0; k < perSegment; k += 1) {
+      out.push({ x: a.x + ((b.x - a.x) * k) / perSegment, y: a.y + ((b.y - a.y) * k) / perSegment });
+    }
+  }
+  const last = points[points.length - 1];
+  if (last) out.push({ x: last.x, y: last.y });
+  return out;
+}
+
+/** True when the two boxes share area (touching edges do not count). */
+export function boxesOverlap(a: Box, b: Box): boolean {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+/** The label box centred on `p` (`half` = half the label's size), `margin`
+ *  of clear space around it. */
+export function labelBoxAt(p: Pt, half: { w: number; h: number }, margin = 2): Box {
+  const w = half.w + margin;
+  const h = half.h + margin;
+  return { x: p.x - w, y: p.y - h, w: 2 * w, h: 2 * h };
+}
+
+export interface LabelPlacement {
+  /** Where the label belongs on its edge (the route's midpoint). */
+  preferred: Pt;
+  /** Points along the edge's route to try instead, in route order. */
+  samples: Pt[];
+  /** Half the label's size. */
+  half: { w: number; h: number };
+  /** Boxes a label must not touch (every node). */
+  obstacles: Box[];
+  /** Label boxes already placed (for other edges) - kept clear too. */
+  placed?: Box[];
+  /** When no point ON the route is clear, try beside it: the label centre
+   *  this far out from the line, beyond the label's own extent. (undefined:
+   *  never leave the route.) */
+  sideGap?: number;
+}
+
+/**
+ * Where an edge label goes: the preferred point when its box touches
+ * neither an obstacle nor a label already placed; otherwise the sampled
+ * route point nearest to it that is clear - the label stays ON its edge.
+ * When the whole route is covered and `sideGap` is given, the nearest clear
+ * point beside the route (a label next to its edge still reads as its
+ * label; one under a node does not). The preferred point when nothing is
+ * clear: better an overlapping label than one that leaves its edge.
+ */
+export function placeLabel(p: LabelPlacement): Pt {
+  const free = (at: Pt): boolean => {
+    const box = labelBoxAt(at, p.half);
+    if (p.obstacles.some((o) => boxesOverlap(box, o))) return false;
+    return !(p.placed ?? []).some((o) => boxesOverlap(box, o));
+  };
+  const nearest = (candidates: Pt[]): Pt | null => {
+    let best: Pt | null = null;
+    let bestDist = Infinity;
+    for (const s of candidates) {
+      if (!free(s)) continue;
+      const dist = Math.hypot(s.x - p.preferred.x, s.y - p.preferred.y);
+      if (dist < bestDist) {
+        best = s;
+        bestDist = dist;
+      }
+    }
+    return best;
+  };
+  if (free(p.preferred)) return p.preferred;
+  const onRoute = nearest(p.samples);
+  if (onRoute || p.sideGap === undefined) return onRoute ?? p.preferred;
+  // beside the route: at every sample, off the line on both sides
+  const beside: Pt[] = [];
+  for (let i = 0; i < p.samples.length; i += 1) {
+    const s = p.samples[i] as Pt;
+    const prev = p.samples[Math.max(0, i - 1)] as Pt;
+    const next = p.samples[Math.min(p.samples.length - 1, i + 1)] as Pt;
+    const len = Math.hypot(next.x - prev.x, next.y - prev.y);
+    if (len < 1e-6) continue;
+    const tx = (next.x - prev.x) / len;
+    const ty = (next.y - prev.y) / len;
+    // the label's extent across the route (its height on a horizontal
+    // leg, its width on a vertical one)
+    const across = Math.abs(tx) >= Math.abs(ty) ? p.half.h : p.half.w;
+    const d = across + p.sideGap;
+    beside.push({ x: s.x - ty * d, y: s.y + tx * d }, { x: s.x + ty * d, y: s.y - tx * d });
+  }
+  return nearest(beside) ?? p.preferred;
 }
