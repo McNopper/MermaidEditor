@@ -22,8 +22,8 @@ an element on the canvas highlights its source line in the text.
 
 ### Visual editing (tier "visual")
 
-Flowchart, sequence, class, state, ER, mindmap, pie and quadrant diagrams
-have a structured model behind the canvas:
+Flowchart, sequence, class, state, ER, mindmap, pie, quadrant and timeline
+diagrams have a structured model behind the canvas:
 
 - **Add** nodes/elements from a palette (shapes for flowcharts, participants
   and frames — Loop, Alt, Par, Opt, Break, Critical, Rect — for sequence,
@@ -75,6 +75,11 @@ have a structured model behind the canvas:
   rejects is never written), the title, both axis labels and the four
   quadrant labels edit in the properties panel, by double-click, or in one
   **Diagram ▸ Labels and axes** form
+- **Timelines**: a time period, its events, the section names and the
+  title are selectable and editable (palette: Period, Event, Section), each
+  written back in its own form (`2004 : A : B`, `section One`, `title T`);
+  a label the grammar cannot express (`A : B` — the statement splits on
+  ` : `) is refused rather than corrupted
 - **Rename** by double-click; **delete** with the Del key (deleting a node
   removes its edges)
 - A properties panel edits labels, shapes, arrowheads (the whole **mermaid
@@ -91,7 +96,7 @@ have a structured model behind the canvas:
 ### Everything else (tier "preview")
 
 All remaining mermaid 13 diagram families — agentflow, C4, architecture,
-block, kanban, timeline, gantt, gitGraph, journey, radar, sankey,
+block, kanban, gantt, gitGraph, journey, radar, sankey,
 xychart, treemap, packet, requirement, zenuml, usecase, cynefin and
 anything unrecognized — render live from the text and stay editable there.
 The New-diagram menu ships a render-tested template for each.
@@ -163,7 +168,7 @@ npm run gate       # the verification gate (see below)
 ```
 
 The gate runs, in order: frontend build (which also regenerates the About
-credits) · `tsc --noEmit` · ESLint · the headless engine test suite (517
+credits) · `tsc --noEmit` · ESLint · the headless engine test suite (541
 tests: parse/serialize round-trips for every diagram family, visual ops,
 path surgery, edge routing and pin-layout math, comment pins, **render
 smoke tests** for every template, fixture and shape through mermaid 13 in
@@ -206,8 +211,9 @@ node tools/ui-run.mjs styletest  # styling: node/class/state style, classes, cla
 node tools/ui-run.mjs labeltest  # edge labels stay readable when edges are re-routed
 node tools/ui-run.mjs linktest   # every link form survives the editor: open, labelled, combined links
 node tools/ui-run.mjs quadtest   # quadrant charts: a point dragged to its coordinates, labels, styles, palette drop, the chart form
+node tools/ui-run.mjs timelinetest  # timelines: periods, events, sections and the title edited in their own forms
 $env:ME_UI_LAUNCH_FILE = "diagram.mmd"; node tools/ui-run.mjs launchtest  # a file named on the command line; a second launch hands over its file
-node tools/ui-run.mjs renderall  # all 46 fixtures render; the editor canvas matches the plain mermaid render
+node tools/ui-run.mjs renderall  # all 47 fixtures render; the editor canvas matches the plain mermaid render
 ```
 
 Individual commands: `npm test` (engine), `npm run lint`, `npm run

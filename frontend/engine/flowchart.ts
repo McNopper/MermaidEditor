@@ -580,9 +580,9 @@ export function parseFlowchart(
       const className = classMatch[2] ?? "";
       for (const id of (classMatch[1] ?? "").split(",").map((s) => s.trim())) {
         const node = ctx.nodes.get(id);
-        if (node && !node.classes.includes(className)) {
-          node.classes.push(className);
-        }
+        // one push per statement and per `:::cls`: mermaid counts the
+        // applications (`rect:::x` + `class rect x` draws `x x`)
+        if (node) node.classes.push(className);
       }
       continue;
     }
@@ -779,7 +779,8 @@ function resolveIdPart(pieceT: string, ctx: Ctx, n: number): string | null {
   const bare = clsMatch ? (clsMatch[1] ?? "").trim() : pieceT;
   const classes = clsMatch ? [(clsMatch[2] ?? "")] : [];
   const attach = (node: FcNode): void => {
-    for (const c of classes) if (!node.classes.includes(c)) node.classes.push(c);
+    // one push per `:::cls` occurrence: mermaid counts the applications
+    for (const c of classes) node.classes.push(c);
   };
   const def = parseNodeDef(bare);
   if (def) {
@@ -968,26 +969,14 @@ export function serializeFlowchart(m: FlowchartModel): string[] {
   for (const def of m.classDefs) {
     out.push(`classDef ${def.name} ${def.styleText}`);
   }
-  // Canonical, order-independent emission: class assignments grouped per
-  // class with sorted ids, then styles by sorted node id. This keeps the
-  // serialized text stable no matter which order nodes were first seen in.
-  const classMembers = new Map<string, string[]>();
+  // Canonical, order-independent emission: one `class` statement per class
+  // application (mermaid counts them - `rect:::x` + `class rect x` draws
+  // `x x`), in each node's application order so the class attribute comes
+  // out identical. Styles follow by sorted node id: the text is stable no
+  // matter which order nodes were first seen in.
   for (const node of m.nodes) {
     for (const cls of node.classes) {
-      const list = classMembers.get(cls) ?? [];
-      list.push(node.id);
-      classMembers.set(cls, list);
-    }
-  }
-  for (const def of m.classDefs) {
-    const ids = classMembers.get(def.name);
-    if (ids && ids.length > 0) {
-      out.push(`class ${[...new Set(ids)].sort().join(",")} ${def.name}`);
-    }
-  }
-  for (const [cls, ids] of [...classMembers].sort(([a], [b]) => a.localeCompare(b))) {
-    if (!m.classDefs.some((d) => d.name === cls)) {
-      out.push(`class ${[...new Set(ids)].sort().join(",")} ${cls}`);
+      out.push(`class ${node.id} ${cls}`);
     }
   }
   for (const node of [...m.nodes].sort((a, b) => a.id.localeCompare(b.id))) {

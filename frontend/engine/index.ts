@@ -9,6 +9,7 @@ import { parseGeneric, serializeGeneric } from "./generic";
 import { parseMindmap, serializeMindmap } from "./mindmap";
 import { parsePie, serializePie } from "./pie";
 import { parseQuadrant, serializeQuadrant } from "./quadrant";
+import { parseTimeline, serializeTimeline } from "./timeline";
 import { parseSequence, serializeSequence } from "./sequence";
 import { parseStateDiagram, serializeStateDiagram } from "./statediagram";
 import { splitLines, maskComments } from "./text";
@@ -221,6 +222,13 @@ export function parseDiagram(text: string): ParseResult {
         degraded = r.model.statements.some((s) => s.kind === "raw");
         break;
       }
+      case "timeline": {
+        const r = parseTimeline(body);
+        if ("error" in r) return { ok: false, error: r.error };
+        model = r.model;
+        degraded = r.model.items.some((s) => s.kind === "raw");
+        break;
+      }
       default: {
         model = parseGeneric(body).model;
         break;
@@ -296,6 +304,9 @@ export function pinCommentLine(pin: PinComment): string {
       break;
     case "quadrant":
       out.push(...serializeQuadrant(doc.model));
+      break;
+    case "timeline":
+      out.push(...serializeTimeline(doc.model));
       break;
     case "text":
       out.push(...serializeGeneric(doc.model));

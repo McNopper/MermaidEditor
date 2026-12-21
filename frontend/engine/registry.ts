@@ -158,7 +158,7 @@ export const DIAGRAM_TYPES: DiagramMeta[] = [
   {
     type: "timeline",
     label: "Timeline",
-    tier: "preview",
+    tier: "visual",
     template: T(`timeline
     title History
     2020 : Idea

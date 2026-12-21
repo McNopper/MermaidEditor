@@ -17,7 +17,7 @@ const steps = [
   ["2-typecheck", "npx", ["tsc", "--noEmit"]],
   ["3-lint", "npx", ["eslint", ".", "--max-warnings=0"]],
   ["4-engine-tests", "node", ["tools/build-engine.mjs"]],
-  ["4-engine-tests", "node", ["--test", "tests/engine.test.mjs", "tests/templates.test.mjs", "tests/fixtures.test.mjs", "tests/pinlayout.test.mjs", "tests/parity.test.mjs", "tests/links.test.mjs", "tests/quadrant.test.mjs", "tests/elements.test.mjs"]],
+  ["4-engine-tests", "node", ["--test", "tests/engine.test.mjs", "tests/templates.test.mjs", "tests/fixtures.test.mjs", "tests/pinlayout.test.mjs", "tests/parity.test.mjs", "tests/links.test.mjs", "tests/quadrant.test.mjs", "tests/timeline.test.mjs", "tests/elements.test.mjs"]],
   ["5-rust-fmt", "cargo", ["fmt", "--all", "--", "--check"]],
   ["6-rust-clippy", "cargo", ["clippy", "--all-targets", "--", "-D", "warnings"]],
   ["7-cargo-deny", "cargo", ["deny", "check", "licenses", "bans", "sources"]],

@@ -161,7 +161,7 @@ test("class fixture uses every relation kind, cardinalities, members, notes and 
   assert.equal(m.classDefs.length, 1, "classDef structured");
   assert.equal(m.classDefs[0].name, "highlighted");
   assert.equal(m.entities.find((e) => e.id === "Dog")?.classes.join(","), "highlighted", "a class attached after a members block");
-  assert.equal(m.entities.find((e) => e.id === "Cat")?.classes.join(","), "highlighted", "a class attached on its own line");
+  assert.equal(m.entities.find((e) => e.id === "Cat")?.classes.join(","), "highlighted,highlighted", "every application is kept - mermaid counts them");
   assert.equal(m.entities.find((e) => e.id === "Food")?.styleText, "fill:#bbf", "an entity's own style");
   assert.equal(m.extras.some((l) => l.includes("classDef") || l.includes(":::")), false, "no styling line left verbatim");
 });
@@ -175,16 +175,24 @@ test("state fixture uses start/end, described, composite, fork, join, choice, no
   for (const s of ["fork", "join", "choice"]) assert.ok(stereotypes.has(s), `stereotype used: ${s}`);
   assert.ok(m.rels.some((r) => r.label), "transition labels used");
   assert.ok(m.rels.some((r) => r.from === r.to), "self transition used");
-  assert.ok(m.extras.some((l) => l.startsWith("note ")), "note kept");
+  assert.ok(m.extras.some((l) => l.text.startsWith("note ")), "note kept, in place (it counts as a statement to mermaid)");
+  assert.deepEqual(
+    m.extras.map((l) => l.text.trim()),
+    ["direction LR", "note right of Running : A note"],
+    "the unstructured lines are kept verbatim",
+  );
   // styling is structured, in both forms mermaid has: `class A,B name` and
-  // `:::name` on a transition's end
-  assert.equal(m.classDefs.length, 1, "classDef structured");
+  // `:::name` on a transition's end - and every application is kept (mermaid
+  // counts them in the class attribute)
+  assert.equal(m.classDefs.length, 2, "classDefs structured");
   assert.equal(m.classDefs[0].name, "hot");
   assert.equal(m.entities.find((e) => e.id === "Idle")?.classes.join(","), "hot", "`class Idle,Running hot` attached");
-  assert.equal(m.entities.find((e) => e.id === "Running")?.classes.join(","), "hot", "`class Idle,Running hot` attached");
+  assert.equal(m.entities.find((e) => e.id === "Running")?.classes.join(","), "hot,hot", "a second application is kept");
   assert.equal(m.entities.find((e) => e.id === "choice_state")?.classes.join(","), "hot", "`:::hot` on a transition end attached");
+  assert.equal(m.entities.find((e) => e.id === "C")?.classes.join(","), "warm,hot", "a statement before a marker keeps its order");
+  assert.equal(m.rels.find((r) => r.from === "C" && r.to === "join_state")?.fromClass, "hot", "the marker rides with its transition");
   assert.equal(m.entities.find((e) => e.id === "fork_state")?.styleText, "fill:#bbf", "a state's own style");
-  assert.equal(m.extras.some((l) => l.includes("classDef") || l.includes(":::") || l.startsWith("class ")), false, "no styling line left verbatim");
+  assert.equal(m.extras.some((l) => l.text.includes("classDef") || l.text.includes(":::") || l.text.startsWith("class ")), false, "no styling line left verbatim");
 });
 
 test("ER fixture uses every cardinality on both sides, both line kinds, keys and comments", () => {
@@ -200,6 +208,20 @@ test("ER fixture uses every cardinality on both sides, both line kinds, keys and
   for (const key of ["PK", "FK", "UK"]) assert.ok(attrs.some((a) => a.keys.includes(key)), `attribute key used: ${key}`);
   assert.ok(attrs.some((a) => a.comment), "attribute comment used");
   assert.ok(attrs.some((a) => a.type), "attribute type used");
+});
+
+test("timeline fixture uses every element: title, sections, periods and their events", () => {
+  const m = model("elements-timeline.mmd").model;
+  assert.ok(m.title !== null && m.accTitle !== null && m.accDescr !== null, "title and accessibility text used");
+  assert.equal(m.items.some((i) => i.kind === "period"), true, "a period outside every section used");
+  const sections = m.items.filter((i) => i.kind === "section");
+  assert.deepEqual(sections.map((s) => s.name), ["Early", "Growth"], "sections used");
+  const periods = sections.flatMap((s) => s.periods);
+  assert.equal(periods.some((p) => p.events.length === 3), true, "a period with several events used (the ` : ` split)");
+  assert.equal(periods.some((p) => p.events.length === 0), true, "a period without events used");
+  assert.equal(periods.some((p) => p.events.some((e) => e.text.includes(":"))), true, "an event with a colon used");
+  assert.equal(periods.some((p) => p.period === "v1.2"), true, "a period label as written used");
+  assert.equal(m.items.some((i) => i.kind === "raw"), false, "every statement is structured");
 });
 
 test("mindmap fixture uses every mermaid v13 shape; pie fixture uses every pie element", () => {

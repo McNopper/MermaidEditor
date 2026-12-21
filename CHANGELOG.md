@@ -5,6 +5,37 @@ All notable changes to MermaidEditor, newest first. Versions follow
 one-file build per platform, built by the verification gate (Tauri bundling
 is off by design - there is no installer).
 
+## [Unreleased]
+
+### Added
+
+- **Timelines edit visually**: the family moved from live preview to visual
+  editing. A time period, its events, the section names and the title are
+  selectable on the canvas and editable in the properties panel, inline, or
+  from the palette (Period, Event, Section). Each is written back in its
+  own form - `2004 : A : B`, `section One`, `title T` - and a label the
+  grammar cannot express (`A : B`: the statement splits on ` : `) is
+  refused rather than corrupted. The model keeps mermaid's statement order
+  (it numbers periods `per:N`, events `ev:N.M`, sections `sec:N` by it).
+  `tests/timeline.test.mjs` proves through stock mermaid that every
+  document of its corpus draws identically after the round trip - nothing
+  left verbatim - and that what mermaid rejects is kept as written;
+  `timelinetest` drives it with real pointer input (29 checks).
+
+### Fixed
+
+- **The render-parity comparison could not fail**: it compared two fresh
+  signature objects with `===`, which is always false, so every parity
+  check had been running the loose fallback (element counts and texts, no
+  geometry). A `timeline TD` document that draws a different layout from
+  `timeline` passed it. The comparison is field by field now, and the
+  fixes it demanded: a class applied twice is drawn twice (`rect:::x` +
+  `class rect x` draws `x x`), a `:::cls` marker stays on its state
+  transition (its statement is one mermaid counts edges by), and a state
+  diagram's unstructured lines (notes among them) keep their line - a note
+  moved to the end renumbers every edge after it. Every fixture and
+  template passes the exact comparison now.
+
 ## [0.1.9] - 2026-12-21
 
 Class and state diagrams are styled from the panel like flowcharts, and

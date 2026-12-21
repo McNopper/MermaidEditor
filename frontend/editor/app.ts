@@ -457,6 +457,23 @@ export async function startApp(): Promise<void> {
       } else if (kind === "quadrant") {
         menuItem(box, "Add point", () => sync.canvasOp({ op: "addPoint", label: "Point" }), "chart centre");
         menuItem(box, "Labels and axes…", () => sync.showStyles());
+      } else if (kind === "timeline") {
+        menuItem(box, "Add period", () => sync.canvasOp({ op: "addPeriod", label: "Period", event: "Event" }));
+        menuItem(box, "Add event to the last period", () => {
+          const m = sync.doc?.model;
+          const periods =
+            m?.kind === "timeline"
+              ? m.items.flatMap((i) => (i.kind === "section" ? i.periods : i.kind === "period" ? [i] : []))
+              : [];
+          const last = periods[periods.length - 1];
+          sync.canvasOp(
+            last
+              ? { op: "addEvent", period: last.key, text: "Event" }
+              : { op: "addPeriod", label: "Period", event: "Event" },
+          );
+        });
+        menuItem(box, "Add section", () => sync.canvasOp({ op: "addSection", name: "Section" }));
+        menuItem(box, "Add title", () => sync.canvasOp({ op: "rename", key: "title", label: "Timeline" }));
       } else {
         const head = document.createElement("div");
         head.className = "menu-head";
@@ -599,6 +616,13 @@ export async function startApp(): Promise<void> {
           item("Add point", () => sync.canvasOp({ op: "addPoint", label: "Point" })),
           // the chart's own text: title, both axes, the four quadrant labels
           item("Labels and axes…", () => sync.showStyles()),
+        ];
+        break;
+      case "timeline":
+        base = [
+          item("Add period", () => sync.canvasOp({ op: "addPeriod", label: "Period", event: "Event" })),
+          item("Add section", () => sync.canvasOp({ op: "addSection", name: "Section" })),
+          item("Add title", () => sync.canvasOp({ op: "rename", key: "title", label: "Timeline" })),
         ];
         break;
       default:

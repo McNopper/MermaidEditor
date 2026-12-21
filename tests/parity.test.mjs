@@ -40,6 +40,20 @@ const lf = (s) => s.replace(/\r\n?/g, "\n");
 
 mermaid.initialize({ startOnLoad: false, securityLevel: "strict", flowchart: { useMaxWidth: false } });
 
+test("the comparison itself: a known-different pair reports a difference (negative control)", async () => {
+  // The exact branch once compared two fresh objects with `===`, which is
+  // always false - every check below had been running the loose fallback.
+  // A gate that cannot fail is not a gate: prove both directions here.
+  const text = "timeline\n    2002 : A\n    2003 : B\n";
+  const a = await renderNormalized("neg-a", text);
+  const a2 = await renderNormalized("neg-a2", text);
+  assert.equal(compare(a.svg, a2.svg, a2.svg), "identical", "two renders of one text are identical");
+  const b = await renderNormalized("neg-b", `timeline TD\n${text.split("\n").slice(1).join("\n")}`);
+  const verdict = compare(a.svg, a2.svg, b.svg);
+  assert.notEqual(verdict, "identical", "a different layout must be reported");
+  assert.ok(verdict.startsWith("exact drawing differs"), `the exact branch reports it: ${verdict}`);
+});
+
 for (const file of fixtures) {
   const text = lf(readFileSync(join(dir, file), "utf8"));
   const slug = file.replace(/[^\w-]/g, "-");

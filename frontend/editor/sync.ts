@@ -402,6 +402,20 @@ function srcLineOf(doc: MeDoc, sel: Selection): number | null {
       return findMmLine(m.root as MmSrcLine, sel.key);
     case "pie":
       return m.slices.find((s) => s.key === sel.key)?.srcLine ?? null;
+    case "timeline": {
+      if (sel.key === "title") return m.titleLine;
+      for (const item of m.items) {
+        if (item.kind === "raw") continue;
+        if (item.key === sel.key) return item.srcLine;
+        const periods = item.kind === "section" ? item.periods : [item];
+        for (const p of periods) {
+          if (p.key === sel.key) return p.srcLine;
+          const event = p.events.find((e) => e.key === sel.key);
+          if (event) return event.srcLine;
+        }
+      }
+      return null;
+    }
     case "quadrant": {
       // points are nodes; the title, the quadrant labels and the axis labels
       // (an end label: `<axis>/end`) are groups
@@ -471,6 +485,19 @@ function keyAtLine(doc: MeDoc, line: number): Selection | null {
         return quadQuadrant(m, st.n) === st ? { kind: "group", key: `q${st.n}` } : null;
       }
       if (st.kind === "axis") return { kind: "group", key: `${st.axis}${st.end ? "/end" : ""}` };
+      return null;
+    }
+    case "timeline": {
+      for (const item of m.items) {
+        if (item.kind === "raw") continue;
+        const periods = item.kind === "section" ? item.periods : [item];
+        if (item.kind === "section" && item.srcLine === line) return { kind: "group", key: item.key };
+        for (const p of periods) {
+          if (p.srcLine === line) return { kind: "node", key: p.key };
+          const event = p.events.find((e) => e.srcLine === line);
+          if (event) return { kind: "node", key: event.key };
+        }
+      }
       return null;
     }
     default:

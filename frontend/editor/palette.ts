@@ -239,6 +239,45 @@ function categoriesFor(kind: string): CategoryDef[] {
           ],
         },
       ];
+    case "timeline":
+      return [
+        {
+          label: "Elements",
+          chips: [
+            {
+              kind: "period",
+              glyph: CHIP_ICONS.period,
+              label: "Period",
+              title: "a time period with its first event",
+              build: () => [{ op: "addPeriod", label: "Period", event: "Event" }],
+            },
+            {
+              kind: "event",
+              glyph: CHIP_ICONS.note,
+              label: "Event",
+              title: "an event of the last period",
+              build: (_pt, doc) => {
+                const m = doc?.model;
+                const periods =
+                  m?.kind === "timeline"
+                    ? m.items.flatMap((i) => (i.kind === "section" ? i.periods : i.kind === "period" ? [i] : []))
+                    : [];
+                const last = periods[periods.length - 1];
+                return last
+                  ? [{ op: "addEvent", period: last.key, text: "Event" }]
+                  : [{ op: "addPeriod", label: "Period", event: "Event" }];
+              },
+            },
+            {
+              kind: "section",
+              glyph: CHIP_ICONS.section,
+              label: "Section",
+              title: "a section, and the periods it groups",
+              build: () => [{ op: "addSection", name: "Section" }],
+            },
+          ],
+        },
+      ];
     default:
       return [];
   }

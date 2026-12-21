@@ -68,11 +68,14 @@ export function coarseSignature(svg) {
  * drawings compare: when two stock renders of the original are identical
  * the round-trip must be identical too; when mermaid itself jitters
  * (cynefin boundaries, state layouts) the structure must still match -
- * same elements, same texts.
+ * same elements, same texts. The signatures are plain data: compared
+ * field by field, never by object identity (which made the exact branch
+ * dead code once).
  */
 export function compare(originalA, originalB, roundTrip) {
   const sa = signature(originalA);
-  if (signature(originalB) === sa) {
+  const same = JSON.stringify(signature(originalB)) === JSON.stringify(sa);
+  if (same) {
     const diff = firstDifference(sa, signature(roundTrip));
     return diff === "identical" ? "identical" : `exact drawing differs - ${diff}`;
   }

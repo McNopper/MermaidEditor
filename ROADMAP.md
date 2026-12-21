@@ -218,8 +218,18 @@ below is in the shipped build; unchecked lines are open.
       identically, markup and warning set included, with nothing left
       verbatim; the coordinate math equals mermaid's own layout) and with
       real pointer input (`quadtest`, 79 checks)
-- [ ] Structured models for more families (timeline, gantt basics, block)
-      with palette ops. Block diagrams are the closest to a flowchart
+- [x] Timelines (v0.1.10): a structured model that is mermaid's statement
+      order (its `per:N`/`ev:N.M`/`sec:N` numbering is the drawing), a
+      period, its events, the sections and the title selectable and
+      editable (palette: Period, Event, Section), labels written in each
+      statement's own form with the grammar's ` : ` split refused rather
+      than corrupted. Proven through stock mermaid (`tests/timeline.test.mjs`,
+      19 checks: the corpus draws identically with nothing verbatim) and
+      with real pointer input (`timelinetest`, 29 checks). A probe of the
+      comparison helper caught its exact branch as dead code - see the
+      "a gate that cannot fail is not a gate" note in AGENTS.md
+- [ ] Structured models for more families (gantt basics, block) with
+      palette ops. Block diagrams are the closest to a flowchart
       (labelled blocks, arrows, composites; the renderer tags both
       `block:<id>` and `edge:<a>-><b>`), but they place everything on an
       author-controlled grid (`columns`, column spans, `space`) and label

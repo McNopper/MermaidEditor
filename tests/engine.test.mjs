@@ -489,7 +489,9 @@ test("flowchart styling ops: node style, node classes, class definitions", () =>
   // classes carried by a node: deduplicated, blanks dropped
   d = applyOp(base, { op: "setNodeClasses", id: "A", classes: ["y", "x", "x", " "] });
   assert.deepEqual(classesOf(d, "A"), ["y", "x"]);
-  assert.ok(serializeDiagram(d).includes("\nclass A x\nclass A y"), serializeDiagram(d));
+  // one `class` statement per application, in application order (mermaid
+  // counts them - `rect:::x` + `class rect x` draws `x x`)
+  assert.ok(serializeDiagram(d).includes("\nclass A y\nclass A x"), serializeDiagram(d));
   // class definitions: generated, sanitized, suffixed when taken
   d = applyOp(base, { op: "addClassDef" });
   assert.deepEqual(d.model.classDefs.map((x) => [x.name, x.styleText]), [["c1", CLASS_DEF_STARTER]]);
@@ -542,11 +544,11 @@ test("class and state styling ops: one classDef machinery, each family's own for
   s = applyOp(s, { op: "setNodeClasses", id: "A", classes: ["hot"] });
   s = applyOp(s, { op: "setNodeClasses", id: "B", classes: ["hot"] });
   text = serializeDiagram(s);
-  assert.ok(text.includes("\nclass A,B hot"), text);
+  assert.ok(text.includes("\nclass A hot\nclass B hot"), text, "one statement per application");
   assert.equal(serializeDiagram(parseDiagram(text).doc), text, "stable");
   // a rename follows the carriers in both families
   s = applyOp(s, { op: "renameClassDef", name: "hot", next: "warm" });
-  assert.ok(serializeDiagram(s).includes("\nclass A,B warm"), serializeDiagram(s));
+  assert.ok(serializeDiagram(s).includes("\nclass A warm\nclass B warm"), serializeDiagram(s));
   d = applyOp(d, { op: "renameClassDef", name: "hot", next: "warm" });
   assert.ok(serializeDiagram(d).includes("\nclass A:::warm"), serializeDiagram(d));
   // a delete takes the class off the carriers
@@ -573,7 +575,7 @@ test("class and state: what mermaid rejects or ignores stays as written", () => 
   // (mermaid warns and draws nothing for it) - kept as written
   const bare = parseDiagram("stateDiagram-v2\n    A --> B\n    A:::big\n    classDef big fill:#f00\n");
   assert.equal(bare.ok, true);
-  assert.deepEqual(bare.doc.model.extras, ["A:::big"]);
+  assert.deepEqual(bare.doc.model.extras.map((l) => l.text), ["A:::big"]);
   assert.equal(bare.doc.model.classDefs.length, 1, "the classDef beside it is structured");
   const bareText = serializeDiagram(bare.doc);
   assert.ok(bareText.includes("\nA:::big"), bareText);
@@ -581,7 +583,7 @@ test("class and state: what mermaid rejects or ignores stays as written", () => 
   // a marker on `[*]` is a no-op in mermaid too - the line stays verbatim
   const pseudo = parseDiagram("stateDiagram-v2\n    [*]:::big --> B\n    classDef big fill:#f00\n");
   assert.equal(pseudo.ok, true);
-  assert.deepEqual(pseudo.doc.model.extras, ["[*]:::big --> B"]);
+  assert.deepEqual(pseudo.doc.model.extras.map((l) => l.text), ["[*]:::big --> B"]);
 });
 
 test("class and state: class assignments reach the states they name, in either order", () => {
@@ -595,10 +597,14 @@ test("class and state: class assignments reach the states they name, in either o
   assert.deepEqual(carriers(after), carriers(before), "the same result either way");
   const unknown = stable("stateDiagram-v2\n    classDef hot fill:#f00\n    class Z hot\n    A --> B\n");
   assert.equal(serializeDiagram(unknown).includes("class Z"), false, "an unknown id is dropped with its assignment");
-  // both of mermaid's attachment forms land on the same model
+  // both of mermaid's attachment forms land on the same model - and the
+  // marker stays on its transition (its statement is one mermaid counts
+  // edges by)
   const marked = stable("stateDiagram-v2\n    classDef hot fill:#f00\n    [*] --> A:::hot\n    A --> B\n");
   assert.deepEqual(carriers(marked), [["A", "hot"], ["B", ""]]);
-  assert.ok(serializeDiagram(marked).includes("\nclass A hot"), serializeDiagram(marked));
+  const markedText = serializeDiagram(marked);
+  assert.ok(markedText.includes("[*] --> A:::hot"), markedText);
+  assert.equal(markedText.includes("class A hot"), false, "not rewritten as a class statement");
 });
 
 test("sequence: ops", () => {

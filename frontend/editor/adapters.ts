@@ -7,7 +7,7 @@ import { parseAstId } from "../engine/astmap";
 import { allItems, quadAxisEnd, quadAxisStart, quadPoints, quadQuadrant, quadTitle } from "../engine";
 import { unionBox } from "../engine/routing";
 import type { Box } from "../engine/routing";
-import type { MeDoc, QuadrantModel, SeqFrame } from "../engine/types";
+import type { MeDoc, QuadrantModel, SeqFrame, TlPeriod, TimelineModel } from "../engine/types";
 import { rootRect } from "./edges";
 
 export interface EdgeElements {
@@ -128,6 +128,19 @@ export function mapEntities(doc: MeDoc, svg: SVGSVGElement): EntityMap {
     // first (the first declared is drawn on top), so each name's points -
     // duplicates of a name share one token - queue in reverse order.
     for (const p of [...quadPoints(doc.model)].reverse()) queueEdge(`pt:${p.label.text}`, p.key);
+  } else if (doc.model.kind === "timeline") {
+    // Periods, events and sections are tagged `per:N`, `ev:N.M`, `sec:N` -
+    // mermaid's own numbering, which the model's keys mirror (pN, pN.M, sN).
+    const periods = timelinePeriods(doc.model);
+    for (const p of periods) queueEdge(`per:${p.key.slice(1)}`, p.key);
+    for (const p of periods) {
+      const index = p.key.slice(1);
+      p.events.forEach((e, i) => queueEdge(`ev:${index}.${i + 1}`, e.key));
+    }
+    let sections = 0;
+    for (const item of doc.model.items) {
+      if (item.kind === "section") queueEdge(`sec:${++sections}`, item.key);
+    }
   }
 
   for (const el of tagged) {
@@ -219,6 +232,16 @@ export function mapEntities(doc: MeDoc, svg: SVGSVGElement): EntityMap {
       if (ast.kind !== "pt" || !isG(el)) continue;
       const key = edgeQueues.get(`pt:${ast.name}`)?.shift();
       if (key && !map.nodes.has(key)) map.nodes.set(key, el as SVGGElement);
+    } else if (doc.model.kind === "timeline") {
+      // `per:N` is the period's wrapper, `ev:N.M` the event's, `sec:N` the
+      // section's - each one occurrence per model item.
+      const queue = edgeQueues.get(`${ast.kind}:${ast.name}`);
+      const key = queue?.shift();
+      if (key && ast.kind !== "sec" && isG(el) && !map.nodes.has(key)) {
+        map.nodes.set(key, el as SVGGElement);
+      } else if (key && ast.kind === "sec" && isG(el) && !map.groups.has(key)) {
+        map.groups.set(key, el as SVGGElement);
+      }
     }
   }
 
@@ -326,6 +349,8 @@ export function mapEntities(doc: MeDoc, svg: SVGSVGElement): EntityMap {
     }
   } else if (doc.model.kind === "quadrant") {
     mapQuadrantLabels(doc.model, svg, map);
+  } else if (doc.model.kind === "timeline") {
+    mapTimelineLabels(doc.model, svg, map);
   }
 
   // Edge labels: match by data-id where mermaid provides one, else zip the
@@ -377,6 +402,50 @@ function mapRoutedEdge(
   if (!id || out.has(id)) return;
   const path = el.querySelector(":scope > path:not(.marker)");
   if (path) out.set(id, { path: path as SVGPathElement, label: null });
+}
+
+/** Every period of a timeline, wherever the document groups it. */
+function timelinePeriods(m: TimelineModel): TlPeriod[] {
+  return m.items.flatMap((i) => (i.kind === "section" ? i.periods : i.kind === "period" ? [i] : []));
+}
+
+/**
+ * The labels of a timeline as selectable groups, hit by their drawn text:
+ * the title (a `text.timeline-title` - mermaid tags no id on it) and each
+ * section name. Periods and events are mapped as nodes.
+ */
+function mapTimelineLabels(m: TimelineModel, svg: SVGSVGElement, map: EntityMap): void {
+  const add = (key: string, el: Element | null): void => {
+    if (!el || !isG(el)) return;
+    try {
+      const box = rootRect(el.querySelector("text") ?? el, svg);
+      if (box.w <= 0 || box.h <= 0) return;
+      map.groups.set(key, el as SVGGElement);
+      map.groupHitBoxes.set(key, box);
+    } catch {
+      /* not measurable */
+    }
+  };
+  if (m.title !== null) {
+    const title = svg.querySelector("text.timeline-title");
+    if (title) {
+      try {
+        const box = rootRect(title, svg);
+        if (box.w > 0 && box.h > 0) {
+          map.groups.set("title", title as unknown as SVGGElement);
+          map.groupHitBoxes.set("title", box);
+        }
+      } catch {
+        /* not measurable */
+      }
+    }
+  }
+  let sections = 0;
+  for (const item of m.items) {
+    if (item.kind !== "section") continue;
+    sections += 1;
+    add(item.key, svg.querySelector(`[data-ast="sec:${sections}"]`));
+  }
 }
 
 /**

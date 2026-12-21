@@ -17,15 +17,17 @@ stateDiagram-v2
     fork_state --> C
     fork_state --> D
     state join_state <<join>>
-    C --> join_state
+    class C warm
+    C:::hot --> join_state
     D --> join_state
     state choice_state <<choice>>
-    join_state --> choice_state
+    join_state --> choice_state:::hot
     choice_state --> Idle : yes
     choice_state --> [*] : no
     note right of Running : A note
     Running --> [*] : stop
     classDef hot fill:#f9f,stroke:#333,stroke-width:4px
+    classDef warm fill:#bbf
     class Idle,Running hot
-    join_state --> choice_state:::hot
+    class Running hot
     style fork_state fill:#bbf

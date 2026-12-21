@@ -3511,5 +3511,178 @@ if (phase === "quadtest") {
   process.exit(0);
 }
 
+if (phase === "timelinetest") {
+  // Timelines edit visually: a time period, its events, the section names
+  // and the title are selectable and editable - each written back in its
+  // own form (`2004 : A : B`, `section One`, `title T`), never with the
+  // ` : ` the grammar splits on inside a label.
+  let booted = false;
+  for (let i = 0; i < 40; i++) {
+    booted = await evalJs(
+      "!!document.querySelector('#me-canvas svg') && document.readyState === 'complete'",
+    );
+    if (booted) break;
+    await sleep(250);
+  }
+  assert(booted, "boot: canvas rendered");
+  const clean = () => evalJs("document.getElementById('me-canvas-error').hidden");
+  const setField = async (selector, value) => {
+    await evalJs(`(() => {
+      const e = document.querySelector(${JSON.stringify(selector)});
+      if (!e) throw new Error("no field " + ${JSON.stringify(selector)});
+      e.value = ${JSON.stringify(value)};
+      e.dispatchEvent(new Event("change", { bubbles: true }));
+      return "set";
+    })()`);
+    await settle();
+    await sleep(450);
+  };
+  const hitKeys = () =>
+    evalJs(
+      "[...(window.__meCanvas?.hitInfo ?? new Map()).values()].map((i) => i.kind + ':' + i.key).sort()",
+    );
+  const hitCenter = (kind, key) =>
+    evalJs(`(() => {
+      const entry = [...(window.__meCanvas?.hitInfo ?? new Map()).entries()]
+        .find(([, i]) => i.kind === ${JSON.stringify(kind)} && i.key === ${JSON.stringify(key)});
+      if (!entry) return null;
+      const r = entry[0].getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    })()`);
+  const clickHit = async (kind, key) => {
+    const pos = await hitCenter(kind, key);
+    if (!pos) return false;
+    await clickAt(pos.x, pos.y);
+    await settle();
+    await sleep(250);
+    return true;
+  };
+  const fieldValue = (selector) => evalJs(`document.querySelector(${JSON.stringify(selector)})?.value ?? null`);
+  const panelText = () => evalJs("document.getElementById('me-props').innerText.replace(/\\s+/g, ' ')");
+  let text;
+
+  // T1: a visual family with the three palette elements
+  assert(await newDiagramViaMenu("Timeline"), "new timeline via menu");
+  await sleep(500);
+  assert(
+    (await evalJs("document.getElementById('st-tier').textContent")) === "visual editing",
+    "T1: a timeline opens as a visual-editing family",
+  );
+  assert(
+    (await evalJs("[...document.querySelectorAll('.pal-chip .pal-label')].map((e) => e.textContent).join(',')")) === "Period,Event,Section",
+    "T1: the palette offers Period, Event and Section",
+    String(await evalJs("[...document.querySelectorAll('.pal-chip .pal-label')].map((e) => e.textContent).join(',')")),
+  );
+
+  // T2: a document typed in the text pane; every element maps
+  await evalJs(`(() => {
+    const ta = document.getElementById("me-text");
+    ta.focus();
+    ta.value = ${JSON.stringify([
+      "timeline",
+      "    title History",
+      "    section Early",
+      "        2002 : A",
+      "                 : B",
+      "    2004 : C : D",
+      "",
+    ].join("\n"))};
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    window.__meSync.textPane.flush();
+    return "typed";
+  })()`);
+  await settle();
+  await sleep(900);
+  await clickElement("#tb-fit");
+  await settle();
+  await sleep(400);
+  assert(await clean(), "T2: the document renders");
+  const keys = await hitKeys();
+  assert(
+    keys.join(",") === "group:s1,group:title,node:e1.1,node:e1.2,node:e2.1,node:e2.2,node:p1,node:p2",
+    "T2: periods, events, the section and the title are selectable",
+    keys.join(","),
+  );
+
+  // T3: a period and its events
+  assert(await clickHit("node", "p1"), "T3: the period is selectable");
+  assert(
+    (await evalJs("document.querySelector('#me-props h3').textContent")) === "Time period" &&
+      (await fieldValue("#p-label")) === "2002",
+    "T3: the panel shows the period",
+    await panelText(),
+  );
+  await setField("#p-label", "2003");
+  assert(/^\s{8}2003 : A : B$/m.test(await textOf()), "T3: the period label is rewritten", JSON.stringify(await textOf()));
+  assert(await clickHit("node", "e1.2"), "T3: an event is selectable");
+  assert(
+    (await evalJs("document.querySelector('#me-props h3').textContent")) === "Event" &&
+      (await fieldValue("#p-label")) === "B",
+    "T3: the panel shows the event",
+    await panelText(),
+  );
+  await setField("#p-label", "B two");
+  assert(/^\s{8}2003 : A : B two$/m.test(await textOf()), "T3: the event keeps its place on the period line", JSON.stringify(await textOf()));
+
+  // T4: a name with ` : ` is refused - the grammar splits on it
+  await setField("#p-label", "a : b");
+  assert((await fieldValue("#p-label")) === "B two" && /2003 : A : B two/.test(await textOf()), "T4: an unrepresentable label is refused", await panelText());
+
+  // T5: the section and the title
+  assert(await clickHit("group", "s1"), "T5: the section is selectable");
+  assert(
+    (await evalJs("document.querySelector('#me-props h3').textContent")) === "Section" &&
+      (await fieldValue("#p-label")) === "Early",
+    "T5: the panel shows the section",
+    await panelText(),
+  );
+  await setField("#p-label", "Early days");
+  assert(/^\s{4}section Early days$/m.test(await textOf()), "T5: the section name is written", JSON.stringify(await textOf()));
+  assert(await clickHit("group", "title"), "T5: the title is selectable");
+  await setField("#p-label", "Our history");
+  assert(/^\s{4}title Our history$/m.test(await textOf()), "T5: the title is written", JSON.stringify(await textOf()));
+
+  // T6: the panel grows the timeline
+  assert(await clickHit("node", "p1"), "T6: the period again");
+  await evalJs("document.getElementById('p-addevent').click()");
+  await settle();
+  await sleep(400);
+  assert(/^\s{8}2003 : A : B two : Event$/m.test(await textOf()), "T6: an event is added to the period", JSON.stringify(await textOf()));
+  assert(await clickHit("group", "s1"), "T6: the section again");
+  await evalJs("document.getElementById('p-addperiod').click()");
+  await settle();
+  await sleep(400);
+  text = await textOf();
+  assert(/^ {8}Period : Event$/m.test(text), "T6: a period is added into the section (8 spaces in, where its periods are)", text);
+
+  // T7: delete an event and a period
+  assert(await clickHit("node", "e2.2"), "T7: the last event of the other period");
+  await deleteSelected();
+  text = await textOf();
+  assert(/2004 : C\n/.test(text) && !text.includes("D"), "T7: the event goes alone", text);
+  assert(await clickHit("node", "p2"), "T7: its period");
+  await deleteSelected();
+  assert(!(await textOf()).includes("2004"), "T7: the period goes with its events");
+
+  // T8: the palette adds where the family's grammar puts it
+  await clickElement(".pal-chip");
+  await settle();
+  await sleep(500);
+  assert(/Period : Event/.test(await textOf()), "T8: the Period chip adds a period with its event", JSON.stringify(await textOf()));
+  assert((await evalJs("document.querySelectorAll('.pal-chip').length")) === 3, "T8: three chips");
+
+  // T9: canvas, output and model agree
+  const counts = await evalJs(`(() => ({
+    canvas: document.querySelectorAll('#me-canvas svg g.taskWrapper').length,
+    output: document.querySelectorAll('#me-output svg g.taskWrapper').length,
+    periods: window.__meSync.doc.model.items.flatMap((i) => (i.kind === "section" ? i.periods : i.kind === "period" ? [i] : [])).length,
+  }))()`);
+  assert(counts.canvas === counts.output && counts.output === counts.periods, "T9: canvas, output and model draw the same periods", JSON.stringify(counts));
+  await screenshot("63-timeline.png");
+
+  console.log("TIMELINETEST DONE");
+  process.exit(0);
+}
+
 console.log(`unknown phase: ${phase}`);
 process.exit(5);

@@ -33,6 +33,10 @@ import type {
   SequenceModel,
   StateModel,
   StyleDef,
+  TlEvent,
+  TlPeriod,
+  TlSection,
+  TimelineModel,
 } from "./types";
 
 export const STATE_PSEUDO = "[*]";
@@ -175,6 +179,9 @@ export function applyOp(doc: MeDoc, op: MeOp): MeDoc {
       break;
     case "quadrant":
       applyQuadrant(d.model, op);
+      break;
+    case "timeline":
+      applyTimeline(d.model, op);
       break;
     case "text":
       break;
@@ -727,7 +734,19 @@ function applyClass(m: ClassModel, op: MeOp): void {
 // ---------------------------------------------------------------- state
 
 function applyState(m: StateModel, op: MeOp): void {
-  if (applyStyles(m.classDefs, m.entities, op, LEADING_KEYWORDS_CLASS_STATE)) return;
+  if (applyStyles(m.classDefs, m.entities, op, LEADING_KEYWORDS_CLASS_STATE)) {
+    // A class edit rewrites the text in canonical form: the `:::cls`
+    // markers go back to `class` statements (they stay on their
+    // transitions only for what the parser read).
+    if (op.op === "setNodeClasses" || op.op === "renameClassDef" || op.op === "removeClassDef") {
+      m.markerApps = [];
+      for (const r of m.rels) {
+        r.fromClass = null;
+        r.toClass = null;
+      }
+    }
+    return;
+  }
   switch (op.op) {
     case "addState": {
       const base = (op.label ?? "state").replace(/[^A-Za-z0-9_]/g, "") || "state";
@@ -751,6 +770,8 @@ function applyState(m: StateModel, op: MeOp): void {
         from: op.from,
         to: op.to,
         label: op.label ?? null,
+        fromClass: null,
+        toClass: null,
         srcLine: 0,
       });
       return;
@@ -1062,6 +1083,150 @@ function quadrantOf(key: string): 1 | 2 | 3 | 4 | null {
   return m ? (Number(m[1]) as 1 | 2 | 3 | 4) : null;
 }
 
+// ---------------------------------------------------------------- timeline
+
+/** Text that cannot be written as a timeline label: ` : ` separates the
+ *  statement's parts there, and an empty label is no statement. An event
+ *  text may hold colons (`a:b`), a period label or a section name may not. */
+function timelineText(text: string): string | null {
+  const t = text.trim();
+  return t.length > 0 && !t.includes(" : ") ? t : null;
+}
+
+/** A period label or a section name: never a colon at all. */
+function timelineLabel(text: string): string | null {
+  const t = text.trim();
+  return t.length > 0 && !t.includes(":") ? t : null;
+}
+
+function findPeriod(m: TimelineModel, key: string): TlPeriod | null {
+  for (const item of m.items) {
+    const periods = item.kind === "section" ? item.periods : item.kind === "period" ? [item] : [];
+    for (const period of periods) if (period.key === key) return period;
+  }
+  return null;
+}
+
+function findEvent(
+  m: TimelineModel,
+  key: string,
+): { period: TlPeriod; event: TlEvent } | null {
+  for (const item of m.items) {
+    const periods = item.kind === "section" ? item.periods : item.kind === "period" ? [item] : [];
+    for (const period of periods) {
+      const event = period.events.find((e) => e.key === key);
+      if (event) return { period, event };
+    }
+  }
+  return null;
+}
+
+function applyTimeline(m: TimelineModel, op: MeOp): void {
+  switch (op.op) {
+    case "rename": {
+      const text = op.label.trim();
+      if (op.key === "title") {
+        m.title = text;
+        return;
+      }
+      const event = findEvent(m, op.key);
+      if (event) {
+        const next = timelineText(text);
+        if (next !== null) event.event.text = next;
+        return;
+      }
+      const period = findPeriod(m, op.key);
+      if (period) {
+        const next = timelineLabel(text);
+        if (next !== null) period.period = next;
+        return;
+      }
+      const section = m.items.find((i): i is TlSection => i.kind === "section" && i.key === op.key);
+      if (section) {
+        const next = timelineLabel(text);
+        if (next !== null) section.name = next;
+        return;
+      }
+      return;
+    }
+    case "delete": {
+      if (op.key === "title") {
+        m.title = null;
+        return;
+      }
+      const event = findEvent(m, op.key);
+      if (event) {
+        event.period.events = event.period.events.filter((e) => e.key !== op.key);
+        return;
+      }
+      for (const item of m.items) {
+        if (item.kind === "section") {
+          const before = item.periods.length;
+          item.periods = item.periods.filter((p) => p.key !== op.key);
+          if (item.periods.length < before) return;
+        }
+      }
+      const at = m.items.findIndex((i) => i.kind !== "raw" && i.key === op.key);
+      if (at >= 0) m.items.splice(at, 1);
+      return;
+    }
+    case "addSection": {
+      const { sections } = timelineCounters(m);
+      m.items.push({
+        kind: "section",
+        key: `s${sections + 1}`,
+        name: timelineLabel(op.name ?? "") ?? "Section",
+        periods: [],
+        srcLine: 0,
+      });
+      return;
+    }
+    case "addPeriod": {
+      // A period after a section header belongs to that section in
+      // mermaid's grammar, so a new one without a target joins the last
+      // section - writing it outside would read back inside anyway.
+      const into = op.into ? m.items.find((i): i is TlSection => i.kind === "section" && i.key === op.into) : null;
+      const tail = m.items[m.items.length - 1];
+      const host = into ?? (tail && tail.kind === "section" ? tail : null);
+      const { periods } = timelineCounters(m);
+      const period: TlPeriod = {
+        kind: "period",
+        key: `p${periods + 1}`,
+        period: timelineLabel(op.label ?? "") ?? "Period",
+        events: [],
+        srcLine: 0,
+      };
+      const event = timelineText(op.event ?? "");
+      if (event !== null) period.events.push({ key: `e${periods + 1}.1`, text: event, srcLine: 0 });
+      if (host) host.periods.push(period);
+      else m.items.push(period);
+      return;
+    }
+    case "addEvent": {
+      const period = findPeriod(m, op.period);
+      if (!period) return;
+      const text = timelineText(op.text ?? "") ?? "Event";
+      period.events.push({ key: `e${period.key.replace(/^p/, "")}.${period.events.length + 1}`, text, srcLine: 0 });
+      return;
+    }
+    default:
+      return;
+  }
+}
+
+/** The keys a new item takes: the document's own counters (p1, s1, ...). */
+function timelineCounters(m: TimelineModel): { periods: number; sections: number } {
+  let periods = 0;
+  let sections = 0;
+  for (const item of m.items) {
+    if (item.kind === "section") {
+      sections += 1;
+      periods += item.periods.length;
+    } else if (item.kind === "period") periods += 1;
+  }
+  return { periods, sections };
+}
+
 // ---------------------------------------------------------------- stats
 
 export function docStats(doc: MeDoc): DocStats {
@@ -1093,6 +1258,14 @@ export function docStats(doc: MeDoc): DocStats {
         edges: 0,
         extra: m.statements.filter((s) => s.kind === "raw").length,
       };
+    case "timeline": {
+      const periods = m.items.flatMap((i) => (i.kind === "section" ? i.periods : i.kind === "period" ? [i] : []));
+      return {
+        nodes: periods.reduce((n, p) => n + p.events.length, 0),
+        edges: periods.length,
+        extra: m.items.filter((i) => i.kind === "raw").length,
+      };
+    }
     case "text":
       return { nodes: 0, edges: 0, extra: 0 };
   }

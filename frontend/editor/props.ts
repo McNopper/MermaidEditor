@@ -457,6 +457,41 @@ export class PropsPanel {
     }
 
     if (m.kind === "quadrant") return this.buildQuadrant(m, sel, deleteBtn);
+
+    if (m.kind === "timeline") {
+      const heading = (title: string): string => `<h3>${escapeHtml(title)}</h3>`;
+      if (sel.key === "title") {
+        return heading("Title") + this.field("p-label", "Title", m.title ?? "") + deleteBtn;
+      }
+      const section = m.items.find((i) => i.kind === "section" && i.key === sel.key);
+      if (section && section.kind === "section") {
+        return (
+          heading("Section") +
+          this.field("p-label", "Name", section.name) +
+          `<button id="p-addperiod">Add period</button>` +
+          deleteBtn
+        );
+      }
+      for (const item of m.items) {
+        const periods = item.kind === "section" ? item.periods : item.kind === "period" ? [item] : [];
+        const period = periods.find((p) => p.key === sel.key);
+        if (period) {
+          return (
+            heading("Time period") +
+            this.field("p-label", "Period", period.period) +
+            `<button id="p-addevent">Add event</button>` +
+            deleteBtn
+          );
+        }
+        for (const p of periods) {
+          const event = p.events.find((e) => e.key === sel.key);
+          if (event) {
+            return heading("Event") + this.field("p-label", "Event", event.text) + deleteBtn;
+          }
+        }
+      }
+      return null;
+    }
     return null;
   }
 
@@ -791,6 +826,15 @@ export class PropsPanel {
         this.handlers.onOp({ op: "delete", key: axis });
       });
     }
+
+    // A timeline grows through its panel: an event into the selected
+    // period, a period into the selected section.
+    document.getElementById("p-addevent")?.addEventListener("click", () => {
+      this.handlers.onOp({ op: "addEvent", period: sel.key, text: "Event" });
+    });
+    document.getElementById("p-addperiod")?.addEventListener("click", () => {
+      this.handlers.onOp({ op: "addPeriod", label: "Period", event: "Event", into: sel.key });
+    });
 
     deleteBtn?.addEventListener("click", () => {
       this.handlers.onOp({ op: "delete", key: sel.key });

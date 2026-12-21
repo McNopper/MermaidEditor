@@ -13,10 +13,12 @@
 import mermaid from "mermaid";
 import {
   Box,
+  Calendar,
   ChartPie,
   ChartScatter,
   ChevronDown,
   ChevronRight,
+  Clock,
   Frame,
   MessageSquare,
   Redo2,
@@ -61,6 +63,8 @@ export const CHIP_ICONS = {
   mindmap: ChevronRight,
   slice: ChartPie,
   point: ChartScatter,
+  period: Clock,
+  section: Calendar,
 } as const;
 export const CHEVRON = { open: ChevronDown, closed: ChevronRight } as const;
 

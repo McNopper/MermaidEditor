@@ -305,6 +305,10 @@ export interface StRel {
   from: string;
   to: string;
   label: string | null;
+  /** The `:::cls` marker on the transition's ends (null: none) - written
+   *  with the transition, whose statement mermaid counts edges by. */
+  fromClass: string | null;
+  toClass: string | null;
   srcLine: number;
 }
 
@@ -313,7 +317,15 @@ export interface StateModel {
   entities: StEntity[];
   rels: StRel[];
   classDefs: StyleDef[];
-  extras: string[];
+  /** The class applications a `:::cls` marker carries: their position in
+   *  the entity's `classes` list (the list is application order, which the
+   *  class attribute keeps). A class edit resets this and the markers -
+   *  the edited text is written in its canonical form. */
+  markerApps: Array<{ id: string; index: number }>;
+  /** Lines the engine does not structure (notes, ...), kept verbatim and
+   *  in place: mermaid counts edges by statement, so a moved note renumbers
+   *  every edge after it. */
+  extras: Array<{ text: string; srcLine: number }>;
 }
 
 // ---------------------------------------------------------------- er
@@ -464,6 +476,67 @@ export interface QuadrantModel {
   statements: QuadStatement[];
 }
 
+// ---------------------------------------------------------------- timeline
+
+/** One event of a time period (`: LinkedIn`). An event text can never
+ *  contain ` : ` - the grammar's separator - so a rename refuses one. */
+export interface TlEvent {
+  /** Stable key within its period: the period's key plus `.1`, `.2` ...
+   *  (mermaid's own ids, `ev:<period>.<n>`, count the same way). */
+  key: string;
+  text: string;
+  srcLine: number;
+}
+
+/** `<period> : <event> [: <event> ...]`: a time period and its events.
+ *  A period may have none (it draws its label alone). */
+export interface TlPeriod {
+  kind: "period";
+  /** Position-derived stable key: p1, p2, ... in document order. */
+  key: string;
+  /** The label as written (`2004`, `v1.2`, `Q1'24`); like the events it
+   *  cannot contain ` : `. */
+  period: string;
+  events: TlEvent[];
+  srcLine: number;
+}
+
+/** `section <name>`: the periods the document groups under it. */
+export interface TlSection {
+  kind: "section";
+  /** Position-derived stable key: s1, s2, ... in document order. */
+  key: string;
+  /** The name as written; quotes are drawn literally (as mermaid does). */
+  name: string;
+  periods: TlPeriod[];
+  srcLine: number;
+}
+
+/** A line the engine does not structure; kept verbatim, in place. */
+export interface TlRaw {
+  kind: "raw";
+  text: string;
+  srcLine: number;
+}
+
+/**
+ * A timeline: sections and top-level periods in document order. The order
+ * IS the drawing (mermaid numbers the periods and their events by it:
+ * `per:N`, `ev:N.M`, `sec:N`), so statements are never reordered. The
+ * title and the accessibility text are mermaid's own `title` / `accTitle:`
+ * / `accDescr:` statements.
+ */
+export interface TimelineModel {
+  kind: "timeline";
+  /** As written after `title`, trimmed (quotes are drawn, not delimiters). */
+  title: string | null;
+  /** The line the title statement sits on (null: no title). */
+  titleLine: number | null;
+  accTitle: string | null;
+  accDescr: string | null;
+  items: Array<TlSection | TlPeriod | TlRaw>;
+}
+
 // ---------------------------------------------------------------- fallback
 
 export interface TextModel {
@@ -480,6 +553,7 @@ export type DiagramModel =
   | MindmapModel
   | PieModel
   | QuadrantModel
+  | TimelineModel
   | TextModel;
 
 // ---------------------------------------------------------------- document
@@ -636,7 +710,13 @@ export type MeOp =
   /** Move a quadrant chart point to chart coordinates (clamped to 0…1). */
   | { op: "movePoint"; key: string; x: number; y: number }
   /** A quadrant chart point's inline styles; the class it carries is kept. */
-  | { op: "setPointStyle"; key: string; styles: QuadStyles };
+  | { op: "setPointStyle"; key: string; styles: QuadStyles }
+  /** Append a time period with its first event (a timeline). */
+  | { op: "addPeriod"; label?: string; event?: string; into?: string }
+  /** Append an event to a time period. */
+  | { op: "addEvent"; period: string; text?: string }
+  /** Append a section (`section <name>`). */
+  | { op: "addSection"; name?: string };
 
 // ---------------------------------------------------------------- stats
 

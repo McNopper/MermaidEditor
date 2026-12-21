@@ -95,6 +95,13 @@ exposes are experimental and may change in any release.
   by name), and where mermaid's drawing depends on statement order - a
   z-order, an id that is a statement ordinal - the model keeps that order
   instead of normalizing it.
+- **A gate that cannot fail is not a gate.** The render-parity comparison
+  once tested object identity (`signature(a) === signature(b)`), which is
+  always false - every parity check had been running the loose fallback
+  until a timeline probe compared two drawings that visibly differ and was
+  told "identical". Comparison helpers get a negative control: a known
+  different pair must report a difference, in the same run that asserts
+  the real cases.
 - Workflow/tracking is `ROADMAP.md` alone.
 
 ## The verification gate

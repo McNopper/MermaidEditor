@@ -33,15 +33,20 @@ export function parseStateDiagram(
   const byId = new Map<string, StEntity>();
   const rels: StRel[] = [];
   const classDefs: StyleDef[] = [];
-  const extras: string[] = [];
-  /** Class assignments and styles, applied at the end (both may name a
-   *  state the document declares later; mermaid reads them order-free). */
-  const classAssignments: Array<{ ids: string[]; cls: string; srcLine: number }> = [];
-  const pendingStyles = new Map<string, { styleText: string; raw: string }>();
+  const extras: Array<{ text: string; srcLine: number }> = [];
+  /** Class assignments, in document order; applied at the end (they may
+   *  name a state the document declares later, as in mermaid) but in this
+   *  order: the class attribute keeps the application order. */
+  const pendingApps: Array<{ id: string; cls: string; marker: boolean }> = [];
+  const pendingStyles = new Map<string, { styleText: string; raw: string; srcLine: number }>();
+  /** Where the `:::cls` marker applications sit in their entity's class
+   *  list (application order is part of the class attribute). */
+  const markerApps: Array<{ id: string; index: number }> = [];
   let counter = 0;
   let composite: StEntity | null = null;
   let embeddedLines: string[] | null = null;
   let embeddedDepth = 0;
+  let embeddedStart = 0;
 
   const ensure = (id: string, n: number): StEntity => {
     const existing = byId.get(id);
@@ -76,7 +81,7 @@ export function parseStateDiagram(
       if (t.startsWith("}")) {
         embeddedDepth -= 1;
         if (embeddedDepth <= 0) {
-          extras.push(embeddedLines.join("\n"));
+          extras.push({ text: embeddedLines.join("\n"), srcLine: embeddedStart });
           embeddedLines = null;
           embeddedDepth = 0;
         }
@@ -86,6 +91,7 @@ export function parseStateDiagram(
     if (/^mermaid\s+\S.*\{\s*$/.test(t)) {
       embeddedLines = [line.raw];
       embeddedDepth = 1;
+      embeddedStart = n;
       continue;
     }
 
@@ -149,7 +155,7 @@ export function parseStateDiagram(
       const ids = (marked.cls ? [marked.id] : (classAssignment[1] ?? "").split(","))
         .map((s) => s.trim())
         .filter((s) => s.length > 0);
-      if (cls.length > 0 && ids.length > 0) classAssignments.push({ ids, cls, srcLine: n });
+      if (cls.length > 0 && ids.length > 0) for (const id of ids) pendingApps.push({ id, cls, marker: false });
       continue;
     }
 
@@ -157,7 +163,7 @@ export function parseStateDiagram(
     // mermaid rejects; such a line stays verbatim).
     const style = /^style\s+(\S+)\s+(.+?)\s*$/.exec(t);
     if (style) {
-      pendingStyles.set(style[1] ?? "", { styleText: (style[2] ?? "").replace(/;\s*$/, ""), raw: t });
+      pendingStyles.set(style[1] ?? "", { styleText: (style[2] ?? "").replace(/;\s*$/, ""), raw: t, srcLine: n });
       continue;
     }
 
@@ -169,22 +175,26 @@ export function parseStateDiagram(
       const from = splitMarker(relMatch[1] ?? "");
       const to = splitMarker(relMatch[2] ?? "");
       // a `:::cls` on a transition end attaches the class to that state
-      // (on `[*]` it is a no-op in mermaid; such a line stays verbatim)
+      // (on `[*]` it is a no-op in mermaid; such a line stays verbatim);
+      // the marker rides with the transition, whose statement mermaid
+      // counts edges by
       const raw = relMatch[0];
       if ((from.cls && from.id === PSEUDO) || (to.cls && to.id === PSEUDO)) {
-        extras.push(raw);
+        extras.push({ text: raw, srcLine: n });
         continue;
       }
       if (from.id !== PSEUDO) ensure(from.id, n);
       if (to.id !== PSEUDO) ensure(to.id, n);
-      if (from.cls) classAssignments.push({ ids: [from.id], cls: from.cls, srcLine: n });
-      if (to.cls) classAssignments.push({ ids: [to.id], cls: to.cls, srcLine: n });
+      if (from.cls) pendingApps.push({ id: from.id, cls: from.cls, marker: true });
+      if (to.cls) pendingApps.push({ id: to.id, cls: to.cls, marker: true });
       counter += 1;
       rels.push({
         key: `R${counter}`,
         from: from.id,
         to: to.id,
         label: relMatch[3] ? unquote(relMatch[3].trim()) : null,
+        fromClass: from.cls,
+        toClass: to.cls,
         srcLine: n,
       });
       continue;
@@ -195,25 +205,28 @@ export function parseStateDiagram(
       continue;
     }
 
-    extras.push(t);
+    extras.push({ text: t, srcLine: n });
   }
 
-  // Class assignments and styles apply to the states the document declares,
-  // whichever side of them the statements came on (as in mermaid); an id
-  // that never becomes a state is ignored there, and its statement drops.
-  for (const { ids, cls } of classAssignments) {
-    for (const id of ids) {
-      const e = byId.get(id);
-      if (e && !e.classes.includes(cls)) e.classes.push(cls);
-    }
+  // Class applications reach the states the document declares, whichever
+  // side of them the statements came on (as in mermaid); an id that never
+  // becomes a state is ignored there, and its application drops. The
+  // order is kept - mermaid counts the applications in the class
+  // attribute - and a marker application's position among them is
+  // recorded, so its `:::cls` can be written back on its transition.
+  for (const app of pendingApps) {
+    const e = byId.get(app.id);
+    if (!e) continue;
+    if (app.marker) markerApps.push({ id: e.id, index: e.classes.length });
+    e.classes.push(app.cls);
   }
   for (const [id, style] of pendingStyles) {
     const e = byId.get(id);
     if (e) e.styleText = style.styleText;
-    else extras.push(style.raw);
+    else extras.push({ text: style.raw, srcLine: style.srcLine });
   }
 
-  return { model: { kind: "state", entities, rels, classDefs, extras } };
+  return { model: { kind: "state", entities, rels, classDefs, markerApps, extras } };
 }
 
 export function serializeStateDiagram(m: StateModel): string[] {
@@ -238,26 +251,40 @@ export function serializeStateDiagram(m: StateModel): string[] {
   }
   for (const r of m.rels) {
     const label = r.label ? ` : ${r.label}` : "";
-    statements.push({ n: r.srcLine, lines: [`${r.from} --> ${r.to}${label}`] });
+    // the `:::cls` markers ride with the transition - their statement is
+    // one mermaid counts edges by
+    const from = `${r.from}${r.fromClass ? `:::${r.fromClass}` : ""}`;
+    const to = `${r.to}${r.toClass ? `:::${r.toClass}` : ""}`;
+    statements.push({ n: r.srcLine, lines: [`${from} --> ${to}${label}`] });
+  }
+  // Unstructured lines (notes, ...) keep their line: mermaid counts edges
+  // by statement, so a moved note renumbers every edge after it.
+  for (const extra of m.extras) statements.push({ n: extra.srcLine, lines: [extra.text] });
+  // The class applications a marker does not carry are `class` statements,
+  // one per application. The class attribute keeps the application order,
+  // so those an entity applied before its first marker go before the
+  // transitions and the rest after (markers are on their transitions).
+  const markerIndex = new Map<string, number>();
+  for (const app of m.markerApps) {
+    const first = markerIndex.get(app.id);
+    if (first === undefined || app.index < first) markerIndex.set(app.id, app.index);
+  }
+  const covered = new Set(m.markerApps.map((app) => `${app.id}\u0000${app.index}`));
+  for (const e of m.entities) {
+    const first = markerIndex.get(e.id) ?? Infinity;
+    e.classes.forEach((cls, i) => {
+      if (covered.has(`${e.id}\u0000${i}`)) return;
+      const lines = [`class ${e.id} ${cls}`];
+      statements.push(i < first ? { n: -1, lines } : { n: Number.MAX_SAFE_INTEGER, lines });
+    });
   }
   statements.sort((a, b) => a.n - b.n);
   for (const s of statements) out.push(...s.lines);
-  // Styling last, in statement-kind order (deterministic): the definitions,
-  // then one `class` statement per class with the states carrying it (this
-  // family's documented form), then the states' own styles.
+  // Styling last (its position does not change the drawing, and the exact
+  // parity check says so): the definitions, then the states' own styles.
   for (const def of m.classDefs) out.push(`classDef ${def.name} ${def.styleText}`);
-  const byClass = new Map<string, string[]>();
-  for (const e of m.entities) {
-    for (const cls of e.classes) {
-      const ids = byClass.get(cls) ?? [];
-      ids.push(e.id);
-      byClass.set(cls, ids);
-    }
-  }
-  for (const [cls, ids] of byClass) out.push(`class ${ids.join(",")} ${cls}`);
   for (const e of m.entities) {
     if (e.styleText) out.push(`style ${e.id} ${e.styleText}`);
   }
-  for (const extra of m.extras) out.push(extra);
   return out;
 }

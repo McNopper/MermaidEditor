@@ -101,12 +101,13 @@ export function parseClassDiagram(
   };
 
   /** `class Name[:::cls]` as a declaration: the entity (created here - the
-   *  statement declares it) and the class the marker attaches. */
+   *  statement declares it) and the classes the markers attach. Each
+   *  application is kept (mermaid counts them). */
   const declare = (raw: string, n: number): ClsEntity => {
     const marked = splitMarker(raw);
     const g = splitGeneric(marked.name);
     const e = ensure(g.id, n, g.generic);
-    if (marked.cls && !e.classes.includes(marked.cls)) e.classes.push(marked.cls);
+    if (marked.cls) e.classes.push(marked.cls);
     return e;
   };
 

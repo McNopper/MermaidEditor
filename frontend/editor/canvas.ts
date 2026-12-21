@@ -1482,17 +1482,36 @@ export class Canvas {
         return m.slices.find((s) => s.key === key)?.label ?? null;
       case "quadrant":
         return quadPointByKey(m, key)?.label.text ?? null;
+      case "timeline": {
+        for (const item of m.items) {
+          if (item.kind === "raw") continue;
+          const periods = item.kind === "section" ? item.periods : [item];
+          for (const p of periods) {
+            if (p.key === key) return p.period;
+            const event = p.events.find((e) => e.key === key);
+            if (event) return event.text;
+          }
+        }
+        return null;
+      }
       default:
         return null;
     }
   }
 
   /** The text a double-click edits on a group: the labels of a quadrant
-   *  chart (its title, quadrant and axis labels). A sequence frame's
-   *  condition is edited through its properties, not inline. */
+   *  chart (its title, quadrant and axis labels) and of a timeline (its
+   *  title and section names). A sequence frame's condition is edited
+   *  through its properties, not inline. */
   private labelOfGroup(key: string): string | null {
     const m = this.doc?.model;
-    if (!m || m.kind !== "quadrant") return null;
+    if (!m) return null;
+    if (m.kind === "timeline") {
+      if (key === "title") return m.title;
+      const section = m.items.find((i) => i.kind === "section" && i.key === key);
+      return section && section.kind === "section" ? section.name : null;
+    }
+    if (m.kind !== "quadrant") return null;
     if (key === "title") return quadTitle(m)?.text ?? null;
     const quadrant = /^q([1-4])$/.exec(key);
     if (quadrant) return quadQuadrant(m, Number(quadrant[1]) as 1 | 2 | 3 | 4)?.label.text ?? null;
