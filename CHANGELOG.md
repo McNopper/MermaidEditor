@@ -5,10 +5,12 @@ All notable changes to MermaidEditor, newest first. Versions follow
 one-file build per platform, built by the verification gate (Tauri bundling
 is off by design - there is no installer).
 
-## [Unreleased]
+## [0.1.13] - 2026-12-24
 
-Arrow connection and graphical connect, from the owner's report to improve
-the detailed graphical editing so arrows are correctly connected.
+Arrow connection and graphical connect: arrowheads land on their named
+boxes instead of inside them, parallel lanes and self-loops stay attached
+when elements move, block arrows follow live drags, and connect mode
+connects by drag.
 
 ### Added
 

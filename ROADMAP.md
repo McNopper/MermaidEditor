@@ -1,7 +1,7 @@
 # ROADMAP — MermaidEditor
 
 The tracker for decided work. Done lines carry the evidence (gate run,
-tests). No ticket store. **Current release: v0.1.7** — every checked line
+tests). No ticket store. **Current release: v0.1.13** - every checked line
 below is in the shipped build; unchecked lines are open.
 
 ## v0.1.0 — the working editor
@@ -338,11 +338,11 @@ below is in the shipped build; unchecked lines are open.
       three executables published with SHA-256 sums. Portable one-file
       builds stay the deliverable - no installer (`bundle.active` false)
 
-## Unreleased - arrow connection and connect gestures
+## v0.1.13 - arrow connection and connect gestures
 
 Owner request: "Imrove the detailed graphical editing features, that e.g.
-arrows are correctly connected." Worked in the checkout without a release
-bump (version stays `0.1.12`) and left uncommitted for owner review.
+arrows are correctly connected." Shipped in `v0.1.13` (`CHANGELOG.md`
+`[0.1.13]`, gated locally and in CI on the three platforms).
 
 - [x] Arrow tips land outside their target's border, never buried under
       its fill: measured base path-to-border clearance (Euclidean distance
@@ -402,7 +402,6 @@ bump (version stays `0.1.12`) and left uncommitted for owner review.
       own instance. Two older assertions that had enshrined off-border
       lane anchors (`y = -5` on a `0..30` box, `y = 82` on a `90..110`
       side) were updated to assert on-border placement.
-- [ ] Not done here: version bump, commit, tag, release (awaiting owner's
-      word); arrow-endpoint re-targeting of an existing edge by dragging
-      its head to another box (connect creates new edges; re-targeting is
-      still a delete + new connect)
+- [ ] Open follow-up (not in v0.1.13): arrow-endpoint re-targeting of an
+      existing edge by dragging its head to another box (connect creates
+      new edges; re-targeting is still a delete + new connect)
