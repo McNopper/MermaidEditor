@@ -27,8 +27,8 @@ import type {
 import { applyOp, docStats, classDefNameFor, classDefNameForModel, styleDefNameFor, CLASS_DEF_STARTER } from "./ops";
 
 export { applyOp, docStats, classDefNameFor, classDefNameForModel, styleDefNameFor, CLASS_DEF_STARTER, headAllowedForLine };export { detectType, tierFor, templateFor, DIAGRAM_TYPES } from "./registry";
-export { shiftPathD, pointInBox, pathEndpoints } from "./pathsurgery";
-export { routeEdge, borderAnchor, boxCenter, unionBox, shiftBox, detourRoute, polylinePath, polylineMid, segmentHitsBox, cubicPoint, sampleCubic, samplePolyline, boxesOverlap, labelBoxAt, placeLabel } from "./routing";
+export { shiftPathD, translatePathD, pointInBox, pathEndpoints } from "./pathsurgery";
+export { routeEdge, borderAnchor, borderGapToBox, slideOnSide, laneStepFor, sideNormalOut, sideOfPoint, boxCenter, unionBox, shiftBox, detourRoute, polylinePath, polylineMid, segmentHitsBox, cubicPoint, sampleCubic, samplePolyline, boxesOverlap, labelBoxAt, placeLabel } from "./routing";
 export type { Box, RouteEnd, DetourPoint, DetourRoute, SideName, LabelPlacement } from "./routing";
 export { applyPinsToModel } from "./pinlayout";
 export type {

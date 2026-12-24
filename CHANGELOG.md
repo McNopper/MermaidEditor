@@ -5,6 +5,82 @@ All notable changes to MermaidEditor, newest first. Versions follow
 one-file build per platform, built by the verification gate (Tauri bundling
 is off by design - there is no installer).
 
+## [Unreleased]
+
+Arrow connection and graphical connect, from the owner's report to improve
+the detailed graphical editing so arrows are correctly connected.
+
+### Added
+
+- **Drag-to-connect in connect mode** (flowchart, class, state, ER,
+  sequence, block - every family the existing connect mode supports):
+  press a box and drag to draw a live rubber-band arrow from the source's
+  border to the hovered target's border (with a target highlight ring), and
+  release on the target to connect. Releasing on empty canvas or pressing
+  `Esc` mid-drag cancels without writing an edge or leaving preview marks;
+  the existing click-source-then-click-target gesture works unchanged, and
+  source selection rings remain pin-aware. New real-pointer phase
+  `npm run ui:arrowtest` (`tools/ui-run.mjs arrowtest`).
+
+### Fixed
+
+- **Arrowheads buried inside boxes on re-route**: mermaid stops a path
+  short of its box border (about 13.5 units for flowchart arrowheads) and
+  extends the marker tip past the path end. The canvas router and detour
+  router placed the *path* end on the border, which drove arrow tips inside
+  the target's fill (hidden under the node). Re-routes now measure each
+  end's base path-to-border clearance on the un-wrapped auto-layout box and
+  pull path endpoints out along the border normal by that clearance, so
+  arrow tips land at mermaid's own gap outside the new border.
+- **Parallel lanes detached from narrow boxes and stacked on corners**:
+  lateral lane shifts pushed endpoints off box sides into empty space on
+  both the live canvas (`routeEdge`/`detourRoute`) and the pin-aware layout
+  plugin (`pinlayout.ts`), and independently clamped lanes piled onto the
+  same corner point. Lane offsets now slide along each box's own side
+  border and compress evenly via `laneMax` on short sides so distinct lanes
+  keep distinct, on-border anchors; detour legs also separate at both ends.
+- **Self-loops torn apart when their node moves**: mermaid self-loops are
+  `L`/`A` rounded polylines, but path surgery moved only the first and last
+  vertices (plus nonexistent bezier neighbours) and emitted stale arc
+  endpoints - the loop body stayed behind while its endpoints and arrowhead
+  moved. Equal end shifts now rigidly translate the whole path
+  (`translatePathD`), and `pathsurgery` normalizes arc endpoints to
+  absolute coordinates so partial shifts update arc ends too.
+- **Block links frozen during a live cell drag**: block edges had
+  `from`/`to` unset on the canvas (`modelEdgeEnds` omitted `block`), so
+  re-routing never treated them as displaced and arrows stayed at their old
+  positions while a block was dragged. Block chain links now carry their
+  model `from`/`to`, so incident arrows re-route live during a cell drag.
+- **Connect-source highlight disappearing while the source stayed armed**:
+  `drawSelection` removed the source ring on every render and selection
+  change without re-drawing it, and `buildOverlay` left `connectFrom` armed
+  without a ring - so the next click connected from an invisible source.
+  Both paths now call `drawConnectSourceRing()`, which keeps one ring on
+  the live armed source, clears it once connected or disarmed, clears an
+  armed source whose node no longer exists, and gives the ring
+  `pointer-events: none` so it never eats a click.
+- **Path surgery corrupting `H`/`V` path segments**: `absolutize` kept `H`/`V`
+  segments with `{x, y}` point pairs (which `emit` then wrote as `H x y`,
+  invalid SVG coordinate arity) and never advanced the current point across
+  multi-value `H`/`V` commands. `H`/`V` are now normalized to absolute
+  single-point `L` segments, so `shiftPathD` and `translatePathD` preserve
+  every vertex.
+- **UI battery phases exiting 0 on failed checks**: every phase in
+  `tools/ui-drive.mjs` ended in `process.exit(0)` even when its checks had
+  printed `FAIL` lines, and `tools/ui-run.mjs` forwarded only that exit
+  code. Every phase now exits through `exitPhase()` (non-zero if any check
+  failed), and `ui-run.mjs` also tees and captures driver output and fails
+  on any `FAIL  ` line via `tools/ui-verdict.mjs` (negative-control tested
+  in `tests/uigate.test.mjs`).
+- **`ui-run.mjs` WebView2 cache wipe races (`EPERM` / phantom runs)**:
+  `.webview2-data` was deleted *before* stale port-9223 test instances were
+  stopped and without retry, and `child.kill()` was fire-and-forget with an
+  immediate `process.exit()`. The runner now stops only its own provable
+  stale port-9223 instances first, retries the `rmSync` wipe for transient
+  lock release (`maxRetries`/`retryDelay`), and on every non-`phase1` exit
+  (including driver failure or unknown phase) terminates only its own
+  spawned child handle and awaits its close before exiting.
+
 ## [0.1.12] - 2026-12-21
 
 Multi-document tabs and a CodeMirror 6 text pane with mermaid's own

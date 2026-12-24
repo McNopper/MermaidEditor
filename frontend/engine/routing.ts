@@ -68,57 +68,182 @@ function unit(v: Pt): Pt {
   return len > 1e-9 ? { x: v.x / len, y: v.y / len } : { x: 1, y: 0 };
 }
 
-/** Unit vector perpendicular to a -> b (rotated +90 degrees). */
-function perp(a: Pt, b: Pt): Pt {
-  const u = unit({ x: b.x - a.x, y: b.y - a.y });
-  return { x: -u.y, y: u.x };
-}
-
 function fmt(n: number): string {
   const r = Math.round(n * 100) / 100;
   return String(r);
+}
+
+/** Outward unit normal of a box side (pointing into free space). */
+export function sideNormalOut(side: SideName): Pt {
+  switch (side) {
+    case "top":
+      return { x: 0, y: -1 };
+    case "bottom":
+      return { x: 0, y: 1 };
+    case "left":
+      return { x: -1, y: 0 };
+    default:
+      return { x: 1, y: 0 };
+  }
+}
+
+/** Which side of `box` a border point `p` lies on (nearest side as tie-break). */
+export function sideOfPoint(box: Box, p: Pt): SideName {
+  const dLeft = Math.abs(p.x - box.x);
+  const dRight = Math.abs(p.x - (box.x + box.w));
+  const dTop = Math.abs(p.y - box.y);
+  const dBottom = Math.abs(p.y - (box.y + box.h));
+  const m = Math.min(dLeft, dRight, dTop, dBottom);
+  if (m === dLeft) return "left";
+  if (m === dRight) return "right";
+  if (m === dTop) return "top";
+  return "bottom";
+}
+
+/**
+ * Slide a point on one side of `box` along that side by `lateral` (in the
+ * direction of `sideTangent`), clamped inside the side's own span inset
+ * from the corners, and offset outward along the side normal by `pad`.
+ * Unlike shifting perpendicular to the route (which pushes anchors off
+ * narrow boxes into space), the result ALWAYS sits on the box's side line.
+ */
+export function slideOnSide(
+  box: Box,
+  side: SideName,
+  lateral: number,
+  pad = 0,
+  inset = 4,
+  base?: Pt,
+): { pt: Pt; side: SideName } {
+  const n = sideNormalOut(side);
+  const verticalSide = n.x !== 0;
+  const lo = verticalSide ? box.y : box.x;
+  const hi = verticalSide ? box.y + box.h : box.x + box.w;
+  const ins = Math.min(inset, Math.max(0, (hi - lo) / 4));
+  const baseAlong =
+    base !== undefined
+      ? verticalSide
+        ? base.y
+        : base.x
+      : (lo + hi) / 2;
+  const along = Math.min(hi - ins, Math.max(lo + ins, baseAlong + lateral));
+  const pt: Pt = verticalSide
+    ? { x: n.x > 0 ? box.x + box.w + pad : box.x - pad, y: along }
+    : { x: along, y: n.y > 0 ? box.y + box.h + pad : box.y - pad };
+  return { pt, side };
+}
+
+/**
+ * Lateral spacing per lane unit on a side of length `sideLen`. Uses
+ * `laneGap` when the side is long enough; when a narrow side cannot fit
+ * `2 * laneMax + 1` lane offsets at `laneGap` it compresses the step so
+ * lanes spread EVENLY inside the side's inset span instead of clamping
+ * onto the same corner point and stacking their arrowheads on each other.
+ */
+export function laneStepFor(sideLen: number, laneGap: number, laneMax = 0, inset = 4): number {
+  if (!laneMax || laneMax <= 0) return laneGap;
+  const usable = Math.max(0, sideLen - 2 * Math.min(inset, sideLen / 4));
+  return Math.min(laneGap, usable / (2 * laneMax));
+}
+
+/**
+ * How far outside `box`'s border a base path endpoint `from` sits, measured
+ * as Euclidean distance to the rectangle (`0` on or inside the border),
+ * clamped to [0, 24]. Deliberately NOT the distance along the curve tangent
+ * to enter the box: on a curve leaving at a shallow angle that ray travels
+ * 40+ units sideways before entering, which would push the re-routed anchor
+ * 40 units out into space. Euclidean clearance keeps on-border starts at 0
+ * and mermaid's arrowhead path ends at their real ~13.5px clearance.
+ */
+export function borderGapToBox(from: Pt, box: Box): number {
+  const dx = Math.max(box.x - from.x, 0, from.x - (box.x + box.w));
+  const dy = Math.max(box.y - from.y, 0, from.y - (box.y + box.h));
+  return Math.min(24, Math.hypot(dx, dy));
 }
 
 /**
  * Route an edge from `a` to `b`. Either end may be a Box (a node: the
  * anchor sits on its border) or a fixed Pt (an end without a node box,
  * e.g. a transition to `[*]` or a subgraph boundary: the original anchor
- * point is kept). `lane` shifts both anchors perpendicular to the route
- * by `lane * laneGap` user units (parallel edges). Returns null for a
- * degenerate route (both ends the same point).
+ * point is kept). `lane` slides box anchors ALONG their side border by
+ * `lane * laneGap` (clamped inside the side span) so parallel edges stay
+ * attached to their boxes. `startGap`/`endGap` pull the path endpoints
+ * that far outside the box border along its normal (mermaid's own paths
+ * stop short of the border and their arrowhead tips extend past the path
+ * end - pull the path end back by the measured gap so the arrow tip lands
+ * right outside the new border instead of inside the box). Returns null
+ * for a degenerate route (both ends the same point).
  */
 export function routeEdge(
   a: Box | Pt,
   b: Box | Pt,
-  opts: { lane?: number; laneGap?: number } = {},
+  opts: {
+    lane?: number;
+    laneGap?: number;
+    /** Largest |lane| among this edge's parallel siblings: lets narrow
+     *  sides compress lane spacing evenly instead of piling lanes onto
+     *  the clamped corner. */
+    laneMax?: number;
+    startGap?: number;
+    endGap?: number;
+  } = {},
 ): Route | null {
   const ca = "w" in a ? boxCenter(a) : a;
   const cb = "w" in b ? boxCenter(b) : b;
   if (Math.abs(cb.x - ca.x) < 1e-6 && Math.abs(cb.y - ca.y) < 1e-6) return null;
-  let pa = "w" in a ? borderAnchor(cb, a) : a;
-  let pb = "w" in b ? borderAnchor(ca, b) : b;
   const laneGap = opts.laneGap ?? 18;
+  const laneMax = opts.laneMax ?? 0;
   const lane = opts.lane ?? 0;
-  if (lane !== 0) {
-    const p = perp(ca, cb);
-    pa = { x: pa.x + p.x * lane * laneGap, y: pa.y + p.y * lane * laneGap };
-    pb = { x: pb.x + p.x * lane * laneGap, y: pb.y + p.y * lane * laneGap };
-  }
-  const dx = pb.x - pa.x;
-  const dy = pb.y - pa.y;
-  let c1: Pt;
-  let c2: Pt;
-  if (Math.abs(dx) >= Math.abs(dy)) {
-    c1 = { x: pa.x + dx / 2, y: pa.y };
-    c2 = { x: pb.x - dx / 2, y: pb.y };
+  let paBorder: Pt;
+  let pbBorder: Pt;
+  let outA: Pt;
+  let outB: Pt;
+  if ("w" in a) {
+    const baseA = borderAnchor(cb, a);
+    const sideA = sideOfPoint(a, baseA);
+    const nA = sideNormalOut(sideA);
+    const sideLenA = nA.x !== 0 ? a.h : a.w;
+    const stepA = laneStepFor(sideLenA, laneGap, laneMax, 4);
+    // Slide directly by lane * step along the side's own axis (no projection
+    // onto perp, which shrinks lane spacing to ~0 on diagonal approaches).
+    const latA = lane * stepA;
+    // When lanes compress on a narrow side, centre the fan-out on the
+    // side's midpoint so offsets stay symmetric inside the side span.
+    const anchorBaseA = laneMax > 0 && stepA < laneGap ? undefined : baseA;
+    paBorder = slideOnSide(a, sideA, latA, 0, 4, anchorBaseA).pt;
+    outA = nA;
   } else {
-    c1 = { x: pa.x, y: pa.y + dy / 2 };
-    c2 = { x: pb.x, y: pb.y - dy / 2 };
+    paBorder = a;
+    outA = unit({ x: cb.x - a.x, y: cb.y - a.y });
   }
+  if ("w" in b) {
+    const baseB = borderAnchor(ca, b);
+    const sideB = sideOfPoint(b, baseB);
+    const nB = sideNormalOut(sideB);
+    const sideLenB = nB.x !== 0 ? b.h : b.w;
+    const stepB = laneStepFor(sideLenB, laneGap, laneMax, 4);
+    const latB = lane * stepB;
+    const anchorBaseB = laneMax > 0 && stepB < laneGap ? undefined : baseB;
+    pbBorder = slideOnSide(b, sideB, latB, 0, 4, anchorBaseB).pt;
+    outB = nB;
+  } else {
+    pbBorder = b;
+    outB = unit({ x: cb.x - a.x, y: cb.y - a.y });
+  }
+  const startGap = "w" in a ? (opts.startGap ?? 0) : 0;
+  const endGap = "w" in b ? (opts.endGap ?? 0) : 0;
+  // Path endpoints sit `gap` outside the side border along its normal;
+  // direction `dir` points INTO the box (opposite `out`), matching
+  // collectEdgeFacts' pathEnds convention for marker rotation.
+  const pa = { x: paBorder.x + outA.x * startGap, y: paBorder.y + outA.y * startGap };
+  const pb = { x: pbBorder.x + outB.x * endGap, y: pbBorder.y + outB.y * endGap };
+  const dist = Math.hypot(pb.x - pa.x, pb.y - pa.y);
+  const handle = Math.max(4, dist / 2);
+  const c1 = { x: pa.x + outA.x * handle, y: pa.y + outA.y * handle };
+  const c2 = { x: pb.x + outB.x * handle, y: pb.y + outB.y * handle };
   const d =
     `M${fmt(pa.x)} ${fmt(pa.y)}` +
     `C${fmt(c1.x)} ${fmt(c1.y)} ${fmt(c2.x)} ${fmt(c2.y)} ${fmt(pb.x)} ${fmt(pb.y)}`;
-  // Cubic at t = 0.5.
   const curve: [Pt, Pt, Pt, Pt] = [pa, c1, c2, pb];
   const mid = cubicPoint(curve, 0.5);
   const startDir = unit({ x: pa.x - c1.x, y: pa.y - c1.y });
@@ -194,19 +319,6 @@ export function segmentHitsBox(p: Pt, q: Pt, b: Box, pad = 0): boolean {
   );
 }
 
-function sidePoint(box: Box, side: SideName, gap: number): Pt {
-  switch (side) {
-    case "top":
-      return { x: box.x + box.w / 2, y: box.y - gap };
-    case "bottom":
-      return { x: box.x + box.w / 2, y: box.y + box.h + gap };
-    case "left":
-      return { x: box.x - gap, y: box.y + box.h / 2 };
-    default:
-      return { x: box.x + box.w + gap, y: box.y + box.h / 2 };
-  }
-}
-
 /**
  * An orthogonal detour for an edge whose straight route is blocked: over
  * the top or under the bottom (around the left/right for mostly vertical
@@ -217,10 +329,20 @@ export function detourRoute(
   a: Box,
   b: Box,
   obstacles: Box[],
-  opts: { lane?: number; laneGap?: number; margin?: number; gap?: number } = {},
+  opts: {
+    lane?: number;
+    laneGap?: number;
+    laneMax?: number;
+    margin?: number;
+    gap?: number;
+    startGap?: number;
+    endGap?: number;
+  } = {},
 ): DetourRoute | null {
   const margin = opts.margin ?? 8;
   const gap = opts.gap ?? 1;
+  const startGap = opts.startGap ?? gap;
+  const endGap = opts.endGap ?? gap;
   const ca = boxCenter(a);
   const cb = boxCenter(b);
   const horizontal = Math.abs(cb.x - ca.x) >= Math.abs(cb.y - ca.y);
@@ -230,7 +352,9 @@ export function detourRoute(
   if (blocked.length === 0) return null;
 
   const u = blocked.reduce((acc, o) => unionBox(acc, o));
-  const laneShift = (opts.lane ?? 0) * (opts.laneGap ?? 18);
+  const laneGap = opts.laneGap ?? 18;
+  const laneNum = opts.lane ?? 0;
+  const laneShift = laneNum * laneGap;
   // A polyline through the waypoints; reject a candidate whose detour
   // segments cross yet another obstacle when the alternative is clear.
   const blockersOf = (pts: Pt[]): number => {
@@ -243,8 +367,18 @@ export function detourRoute(
   const build = (side: "top" | "bottom" | "left" | "right"): DetourRoute => {
     const verticalLegs = side === "top" || side === "bottom";
     const sign = side === "top" || side === "left" ? -1 : 1;
-    const p0 = sidePoint(a, side, gap);
-    const p3 = sidePoint(b, side, gap);
+    // Lane offsets slide the end anchors ALONG the box side (clamped inside
+    // its span) so parallel detours neither leave their boxes nor overlap
+    // on a single shared exit leg. Detour sides run perpendicular to the
+    // center line (top/bottom for a horizontal route), so their tangent is
+    // along the route direction: slide monotonically by lane * step on each.
+    const nSide = sideNormalOut(side);
+    const verticalSide = nSide.x !== 0;
+    const laneMax = opts.laneMax ?? 0;
+    const stepA = laneStepFor(verticalSide ? a.h : a.w, laneGap, laneMax, 4);
+    const stepB = laneStepFor(verticalSide ? b.h : b.w, laneGap, laneMax, 4);
+    const p0 = slideOnSide(a, side, (opts.lane ?? 0) * stepA, startGap).pt;
+    const p3 = slideOnSide(b, side, (opts.lane ?? 0) * stepB, endGap).pt;
     let across: number;
     if (side === "top") across = u.y - margin + laneShift;
     else if (side === "bottom") across = u.y + u.h + margin + laneShift;

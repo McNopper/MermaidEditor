@@ -15,6 +15,9 @@
 //   renderall  loads every testdata/diagrams fixture through the UI
 //   astfc      flowchart data-ast dump (diagnostic)
 //   probe      canvas state dump (diagnostic)
+//   arrowtest  live arrow attachment oracle (tips outside target boxes, no
+//              closer foreign box), self-loop congruence, block live follow,
+//              and drag-to-connect / click-click / Esc gestures
 
 import { writeFileSync, readFileSync, readdirSync, mkdirSync } from "node:fs";
 import { spawn } from "node:child_process";
@@ -36,6 +39,12 @@ const pass = (name, detail) => {
   console.log(`PASS  ${name}${detail ? " — " + detail : ""}`);
 };
 const assert = (cond, name, detail) => (cond ? pass(name) : fail(name, detail));
+/** Exit non-zero when ANY check in results failed: a phase that prints
+ *  FAIL lines must never exit 0 (a gate that cannot fail is not a gate). */
+const exitPhase = () => {
+  const failed = results.filter(([status]) => status === "FAIL").length;
+  process.exit(failed > 0 ? 1 : 0);
+};
 
 // ---------------------------------------------------------------- CDP
 
@@ -413,7 +422,7 @@ if (phase === "phase1") {
   await screenshot("06-recovered.png");
 
   console.log("PHASE1 DONE — app left open with a dirty document");
-  process.exit(0);
+  exitPhase();
 }
 
 if (phase === "phase3") {
@@ -569,7 +578,7 @@ if (phase === "phase3") {
   await screenshot("16-class-connect.png");
 
   console.log("PHASE3 DONE");
-  process.exit(0);
+  exitPhase();
 }
 
 async function exitConnect2() {
@@ -658,7 +667,7 @@ if (phase === "deltest") {
   await screenshot("22-del-seq.png");
 
   console.log("DELTEST DONE");
-  process.exit(0);
+  exitPhase();
 }
 
 if (phase === "renderall") {
@@ -775,7 +784,7 @@ if (phase === "renderall") {
   assert(mismatches.length === 0, "editor canvas matches the plain mermaid render for every fixture", mismatches.join(", "));
   assert(compared > 2000, "canvas/output geometry compared (tags)", String(compared));
   console.log("RENDERALL DONE");
-  process.exit(0);
+  exitPhase();
 }
 
 if (phase === "astfc") {
@@ -888,7 +897,7 @@ if (phase === "astfc") {
     };
   })()`);
   console.log("AST-FC", JSON.stringify(r2, null, 1));
-  process.exit(0);
+  exitPhase();
 }
 
 if (phase === "probe") {
@@ -989,7 +998,7 @@ if (phase === "probe") {
     };
   })()`);
   console.log("DUMP-C " + JSON.stringify(dumpC, null, 1));
-  process.exit(0);
+  exitPhase();
 }
 
 // ---------------------------------------------------------------- dragtest
@@ -1039,7 +1048,9 @@ async function endpointsInside(edgeKey, nodeKey) {
     const inB = (p) => p.x >= b.x - s && p.x <= b.x + b.w + s && p.y >= b.y - s && p.y <= b.y + b.h + s;
     return { firstIn: inB(p1), lastIn: inB(p2),
       p1: { x: Math.round(p1.x), y: Math.round(p1.y) },
-      p2: { x: Math.round(p2.x), y: Math.round(p2.y) } };
+      p2: { x: Math.round(p2.x), y: Math.round(p2.y) },
+      box: { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.w), h: Math.round(b.h) },
+      gaps: [Math.round((e.startGap ?? 0) * 10) / 10, Math.round((e.endGap ?? 0) * 10) / 10] };
   })()`);
 }
 
@@ -1475,7 +1486,7 @@ if (phase === "dragtest") {
   await screenshot("31-drag-subgraph.png");
 
   console.log("DRAGTEST DONE");
-  process.exit(0);
+  exitPhase();
 }
 
 if (phase === "domprobe") {
@@ -1561,7 +1572,7 @@ if (phase === "domprobe") {
   })()`);
   console.log(`DOM-PROBE flowchart-subgraph\n${subOutline}\n`);
   console.log("DOMPROBE DONE");
-  process.exit(0);
+  exitPhase();
 }
 
 if (phase === "commentprobe") {
@@ -1597,7 +1608,7 @@ if (phase === "commentprobe") {
     if (!kept) console.log("  text: " + JSON.stringify(r.text));
   }
   console.log("COMMENTPROBE DONE");
-  process.exit(0);
+  exitPhase();
 }
 
 if (phase === "dragtest2") {
@@ -1879,7 +1890,7 @@ if (phase === "dragtest2") {
   await screenshot("46-group-drag.png");
 
   console.log("DRAGTEST2 DONE");
-  process.exit(0);
+  exitPhase();
 }
 
 if (phase === "edittest") {
@@ -2240,7 +2251,7 @@ if (phase === "edittest") {
   assert(chipsBack >= 30, "P3: palette expands again with every chip", String(chipsBack));
 
   console.log("EDITTEST DONE");
-  process.exit(0);
+  exitPhase();
 }
 
 if (phase === "paneset" || phase === "panecheck") {
@@ -2286,7 +2297,7 @@ if (phase === "paneset" || phase === "panecheck") {
     console.log(`PANECHECK restored ${now} (expected ${expected})`);
   }
   console.log(phase.toUpperCase() + " DONE");
-  process.exit(0);
+  exitPhase();
 }
 
 if (phase === "frametest") {
@@ -2561,7 +2572,7 @@ if (phase === "frametest") {
   await screenshot("42-frame-added.png");
 
   console.log("FRAMETEST DONE");
-  process.exit(0);
+  exitPhase();
 }
 if (phase === "styletest") {
   // The styling panel: a node's own `style` statement and the classes it
@@ -2839,7 +2850,7 @@ if (phase === "styletest") {
   await screenshot("62-style-state.png");
 
   console.log("STYLETEST DONE");
-  process.exit(0);
+  exitPhase();
 }
 
 if (phase === "labeltest") {
@@ -2945,7 +2956,7 @@ if (phase === "labeltest") {
   await screenshot("54-labels-committed.png");
 
   console.log("LABELTEST DONE");
-  process.exit(0);
+  exitPhase();
 }
 
 if (phase === "launchtest") {
@@ -3009,7 +3020,7 @@ if (phase === "launchtest") {
   await screenshot("56-launch-handover.png");
 
   console.log("LAUNCHTEST DONE");
-  process.exit(0);
+  exitPhase();
 }
 
 if (phase === "linktest") {
@@ -3101,7 +3112,7 @@ if (phase === "linktest") {
   assert(await evalJs("document.getElementById('me-canvas-error').hidden"), "L5: still renders");
 
   console.log("LINKTEST DONE");
-  process.exit(0);
+  exitPhase();
 }
 
 if (phase === "quadtest") {
@@ -3477,7 +3488,7 @@ if (phase === "quadtest") {
   assert(await clean(), "Q16: still renders");
 
   console.log("QUADTEST DONE");
-  process.exit(0);
+  exitPhase();
 }
 
 if (phase === "timelinetest") {
@@ -3647,7 +3658,7 @@ if (phase === "timelinetest") {
   await screenshot("63-timeline.png");
 
   console.log("TIMELINETEST DONE");
-  process.exit(0);
+  exitPhase();
 }
 
 if (phase === "gantttest") {
@@ -3806,7 +3817,7 @@ if (phase === "gantttest") {
   await screenshot("64-gantt.png");
 
   console.log("GANTTTEST DONE");
-  process.exit(0);
+  exitPhase();
 }
 
 if (phase === "blocktest") {
@@ -4097,7 +4108,7 @@ if (phase === "blocktest") {
   await screenshot("65-block.png");
 
   console.log("BLOCKTEST DONE");
-  process.exit(0);
+  exitPhase();
 }
 
 if (phase === "tabtest") {
@@ -4238,7 +4249,514 @@ if (phase === "tabtest") {
   await screenshot("66-tabs.png");
 
   console.log("TABTEST DONE");
-  process.exit(0);
+  exitPhase();
+}
+
+if (phase === "arrowtest") {
+  // Arrow-connection gate on the live canvas with real CDP pointer input:
+  // arrowheads must land just OUTSIDE their named target box (never buried
+  // inside its fill, never floating away, no other box closer), self-loops
+  // must travel congruently with their node, block links must follow a live
+  // cell drag, and connect mode supports drag-to-connect, click-click and Esc.
+  let booted = false;
+  for (let i = 0; i < 40; i++) {
+    booted = await evalJs(
+      "!!document.querySelector('#me-canvas svg') && document.readyState === 'complete'",
+    );
+    if (booted) break;
+    await sleep(250);
+  }
+  assert(booted, "boot: canvas rendered");
+
+  // Install the measurement oracle on the isolated test instance.
+  await evalJs(`window.__arrowProbe = (() => {
+    const svg = () => document.querySelector('#me-canvas svg');
+    const scaleOf = () => { const s = svg()?.getScreenCTM(); return s ? Math.hypot(s.a, s.b) : 1; };
+    const toScreen = (el, p) => {
+      const ctm = el.getScreenCTM();
+      if (!ctm) return { x: p.x, y: p.y };
+      const q = new DOMPoint(p.x, p.y).matrixTransform(ctm);
+      return { x: q.x, y: q.y };
+    };
+    const distRect = (p, r) => Math.hypot(Math.max(r.left - p.x, 0, p.x - r.right), Math.max(r.top - p.y, 0, p.y - r.bottom));
+    const insideStrict = (p, r) => p.x > r.left + 0.5 && p.x < r.right - 0.5 && p.y > r.top + 0.5 && p.y < r.bottom - 0.5;
+    const markerTip = (m) => {
+      const el = m.el;
+      if (el.tagName.toLowerCase() === 'path') return toScreen(el, el.getPointAtLength(0));
+      const r = el.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    };
+    const checkEdge = (edgeKey) => {
+      const c = window.__meCanvas;
+      const geom = c?.geom;
+      const s = scaleOf();
+      const e = geom?.edges.get(edgeKey);
+      if (!e) return { ok: false, why: 'edge ' + edgeKey + ' not in geom.edges' };
+      const fromN = e.from ? geom.nodes.get(e.from) : null;
+      const toN = e.to ? geom.nodes.get(e.to) : null;
+      if (!fromN || !toN) return { ok: false, why: 'missing end node from=' + e.from + ' to=' + e.to };
+      const fromR = fromN.el.getBoundingClientRect();
+      const toR = toN.el.getBoundingClientRect();
+      const p = e.pathEl;
+      const len = p.getTotalLength();
+      const startPt = toScreen(p, p.getPointAtLength(0));
+      const endPt = toScreen(p, p.getPointAtLength(len));
+      const sm = e.markers.find((m) => m.end === 'start');
+      const em = e.markers.find((m) => m.end === 'end');
+      if (sm) {
+        const tip = markerTip(sm);
+        if (insideStrict(tip, fromR)) return { ok: false, why: 'start marker tip inside from box' };
+        const d = distRect(tip, fromR) / s;
+        if (d > 14) return { ok: false, why: 'start marker tip ' + d.toFixed(1) + 'u from source' };
+      } else {
+        if (insideStrict(startPt, fromR)) return { ok: false, why: 'path start inside from box' };
+        const d = distRect(startPt, fromR) / s;
+        if (d > 4) return { ok: false, why: 'path start ' + d.toFixed(1) + 'u from source' };
+      }
+      if (em) {
+        const tip = markerTip(em);
+        if (insideStrict(tip, toR)) return { ok: false, why: 'arrow tip buried inside to box ' + e.to };
+        const d = distRect(tip, toR) / s;
+        if (d < 0.5 || d > 12) return { ok: false, why: 'arrow tip ' + d.toFixed(2) + 'u from target ' + e.to + ' (want 0.5..12)' };
+        for (const [k, n] of geom.nodes) {
+          if (k === e.to) continue;
+          const r = n.el.getBoundingClientRect();
+          if (distRect(tip, r) / s < d - 0.01) return { ok: false, why: 'another box ' + k + ' is closer to arrow tip' };
+        }
+        return { ok: true, tipDist: d, tip, start: startPt, end: endPt };
+      }
+      return { ok: true, tipDist: null, tip: endPt, start: startPt, end: endPt };
+    };
+    const loopStats = (edgeKey) => {
+      const c = window.__meCanvas;
+      const e = c?.geom?.edges.get(edgeKey);
+      const fromN = e?.from ? c.geom.nodes.get(e.from) : null;
+      if (!e || !fromN) return null;
+      const p = e.pathEl;
+      const len = p.getTotalLength();
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (let i = 0; i <= 24; i++) {
+        const q = toScreen(p, p.getPointAtLength((len * i) / 24));
+        minX = Math.min(minX, q.x); maxX = Math.max(maxX, q.x);
+        minY = Math.min(minY, q.y); maxY = Math.max(maxY, q.y);
+      }
+      const em = e.markers.find((m) => m.end === 'end');
+      const r = fromN.el.getBoundingClientRect();
+      return {
+        w: maxX - minX, h: maxY - minY,
+        cx: (minX + maxX) / 2, cy: (minY + maxY) / 2,
+        tip: em ? markerTip(em) : null,
+        nodeCx: r.left + r.width / 2, nodeCy: r.top + r.height / 2,
+      };
+    };
+    const labelsOffNodes = () => {
+      const c = window.__meCanvas;
+      for (const [k, e] of c.geom.edges) {
+        if (!e.labelEl) continue;
+        const lr = e.labelEl.getBoundingClientRect();
+        for (const [nk, n] of c.geom.nodes) {
+          const r = n.el.getBoundingClientRect();
+          const overlap = lr.left < r.right - 2 && lr.right > r.left + 2 && lr.top < r.bottom - 2 && lr.bottom > r.top + 2;
+          if (overlap) return 'label of ' + k + ' overlaps node ' + nk;
+        }
+      }
+      return null;
+    };
+    return { checkEdge, loopStats, labelsOffNodes, scaleOf };
+  })(); "installed"`);
+
+  const loadDoc = async (text) => {
+    await evalJs(`window.__meSync.loadText(${JSON.stringify(text)}); "loaded"`);
+    await settle();
+    await sleep(500);
+    await clickElement("#tb-fit");
+    await settle();
+    await sleep(300);
+  };
+  const clean = () => evalJs("document.getElementById('me-canvas-error').hidden");
+  const keysForPair = (from, to) =>
+    evalJs(`[...window.__meCanvas.geom.edges.entries()]
+      .filter(([, e]) => e.from === ${JSON.stringify(from)} && e.to === ${JSON.stringify(to)})
+      .map(([k]) => k)`);
+  const runChecks = (keys) =>
+    evalJs(`(${JSON.stringify(keys)}).map((k) => ({ k, ...window.__arrowProbe.checkEdge(k) }))`);
+  const allOk = (list) => list.every((r) => r.ok === true);
+  const summarize = (list) => list.map((r) => `${r.k}:${r.ok ? "ok" : r.why}`).join(" | ");
+  const hitCenter = (kind, key) =>
+    evalJs(`(() => {
+      const entry = [...(window.__meCanvas?.hitInfo ?? new Map()).entries()]
+        .find(([, i]) => i.kind === ${JSON.stringify(kind)} && i.key === ${JSON.stringify(key)});
+      if (!entry) return null;
+      const r = entry[0].getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    })()`);
+  const mouseMoveTo = async (x, y) => {
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "left" });
+  };
+  const mouseDownAt = async (x, y) => {
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
+  };
+  const mouseUpAt = async (x, y) => {
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
+  };
+
+  // ---------------------------------------------------------------- A: flowchart parallel + detour drag
+  await loadDoc([
+    "flowchart LR",
+    "  A[Alpha] -->|one| B[Beta]",
+    "  A --> B",
+    "  A <-->|both| B",
+    "  S[Loop] --> S",
+    "  A --> S",
+  ].join("\n") + "\n");
+  assert(await clean(), "A0: flowchart renders cleanly");
+  const abKeys = await keysForPair("A", "B");
+  assert(abKeys.length === 3, "A1: three parallel A-B edges mapped", abKeys.join(","));
+
+  // Negative controls on the LIVE canvas oracle before trusting its passes:
+  // (1) an arrow tip shifted sideways by 90 user units must fail the oracle,
+  // (2) a path end moved inside the target box must fail the oracle.
+  const neg = await evalJs(`(() => {
+    const e = [...window.__meCanvas.geom.edges.values()].find((x) => x.from === 'A' && x.to === 'B');
+    const m = e.markers.find((mk) => mk.end === 'end');
+    const prev = m.el.getAttribute('transform');
+    const s = window.__arrowProbe.scaleOf();
+    const base = window.__arrowProbe.checkEdge(e.key);
+    m.el.setAttribute('transform', (prev ? prev + ' ' : '') + 'translate(' + (90 * s) + ' 0)');
+    const afterShift = window.__arrowProbe.checkEdge(e.key);
+    if (prev === null) m.el.removeAttribute('transform'); else m.el.setAttribute('transform', prev);
+    const restored = window.__arrowProbe.checkEdge(e.key);
+    return { baseOk: base.ok, shiftedOk: afterShift.ok, shiftedWhy: afterShift.why ?? '', restoredOk: restored.ok };
+  })()`);
+  assert(
+    neg.baseOk === true && neg.shiftedOk === false && neg.restoredOk === true,
+    "A2 negative controls: displaced arrow tip fails oracle; untouched and restored edges pass",
+    JSON.stringify(neg),
+  );
+
+  // Untouched baseline: all three A-B edges attach cleanly as mermaid drew them.
+  const untouched = await runChecks(abKeys);
+  assert(allOk(untouched), "A3: untouched parallel edges pass attachment oracle", summarize(untouched));
+
+  // Live drag of B mid-gesture (pointer still down).
+  const midAb = await dragNode("B", 240, -150, {
+    atStep: 5,
+    probe: async () => runChecks(abKeys),
+  });
+  assert(Array.isArray(midAb) && allOk(midAb), "A4 mid-drag: every parallel arrow lands outside B and on B", summarize(midAb ?? []));
+  // Parallel lane tips are distinct in user units (no two lanes stacked on
+  // one point, independent of the fit zoom level).
+  const tipSpread = (list, scale) => {
+    const tips = list.filter((r) => r.tipDist !== null).map((r) => r.tip);
+    let minD = Infinity;
+    for (let i = 0; i < tips.length; i++) {
+      for (let j = i + 1; j < tips.length; j++) {
+        minD = Math.min(minD, Math.hypot(tips[i].x - tips[j].x, tips[i].y - tips[j].y) / scale);
+      }
+    }
+    return minD;
+  };
+  const fitScale = await evalJs("window.__arrowProbe.scaleOf()");
+  const minTipUser = tipSpread(midAb ?? [], fitScale || 1);
+  assert(Number.isFinite(minTipUser) && minTipUser >= 10, "A5 mid-drag: parallel arrowheads are distinct points", `min tip spacing ${minTipUser?.toFixed?.(1)}u (tips ${JSON.stringify((midAb ?? []).map((r) => r.tip))})`);
+
+  await settle();
+  await sleep(500);
+  const committedAb = await runChecks(abKeys);
+  assert(allOk(committedAb), "A6 after commit: parallel arrows stay attached to A and B", summarize(committedAb));
+
+  // Second re-drag of B (idempotency: markers must not accumulate drift).
+  await dragNode("B", -120, 180);
+  await settle();
+  await sleep(400);
+  const reDragged = await runChecks(abKeys);
+  assert(allOk(reDragged), "A7 re-drag: arrows re-anchor cleanly a second time (no drift)", summarize(reDragged));
+  const labelIssue = await evalJs("window.__arrowProbe.labelsOffNodes()");
+  assert(labelIssue === null, "A8: edge labels stay off node boxes after drags", labelIssue ?? "");
+
+  // ---------------------------------------------------------------- B: self-loop congruence
+  const loopKeys = await evalJs(`[...window.__meCanvas.geom.edges.entries()]
+    .filter(([, e]) => e.selfLoop).map(([k]) => k)`);
+  assert(loopKeys.length === 1, "B1: self-loop mapped", loopKeys.join(","));
+  const loopKey = loopKeys[0] ?? "";
+  const beforeLoop = await evalJs(`window.__arrowProbe.loopStats(${JSON.stringify(loopKey)})`);
+  const midLoop = await dragNode("S", 170, 120, {
+    atStep: 5,
+    probe: async () => evalJs(`window.__arrowProbe.loopStats(${JSON.stringify(loopKey)})`),
+  });
+  assert(beforeLoop && midLoop, "B2: self-loop measured before and mid-drag");
+  const loopWDiff = midLoop && beforeLoop ? Math.abs(midLoop.w - beforeLoop.w) : Infinity;
+  const loopHDiff = midLoop && beforeLoop ? Math.abs(midLoop.h - beforeLoop.h) : Infinity;
+  const nodeDx = midLoop && beforeLoop ? midLoop.nodeCx - beforeLoop.nodeCx : 0;
+  const nodeDy = midLoop && beforeLoop ? midLoop.nodeCy - beforeLoop.nodeCy : 0;
+  const loopFollowErr =
+    midLoop && beforeLoop
+      ? Math.hypot((midLoop.cx - beforeLoop.cx) - nodeDx, (midLoop.cy - beforeLoop.cy) - nodeDy)
+      : Infinity;
+  const tipFollowErr =
+    midLoop?.tip && beforeLoop?.tip
+      ? Math.hypot((midLoop.tip.x - beforeLoop.tip.x) - nodeDx, (midLoop.tip.y - beforeLoop.tip.y) - nodeDy)
+      : Infinity;
+  assert(
+    loopWDiff < 3 && loopHDiff < 3 && loopFollowErr < 5 && tipFollowErr < 5,
+    "B3 mid-drag: self-loop translates rigidly with its node (shape congruent, arrowhead rides with it)",
+    JSON.stringify({ loopWDiff, loopHDiff, loopFollowErr, tipFollowErr, nodeDx, nodeDy }),
+  );
+  await settle();
+  await sleep(450);
+  const postLoop = await evalJs(`(() => {
+    const c = window.__meCanvas;
+    const e = [...c.geom.edges.values()].find((x) => x.selfLoop);
+    const n = c.geom.nodes.get('S');
+    if (!e || !n) return { ok: false };
+    const r = n.el.getBoundingClientRect();
+    const p = e.pathEl;
+    const ctm = p.getScreenCTM();
+    let near = 0;
+    for (let i = 0; i <= 20; i++) {
+      const q = p.getPointAtLength((p.getTotalLength() * i) / 20);
+      const sx = ctm.a * q.x + ctm.e, sy = ctm.d * q.y + ctm.f;
+      const d = Math.hypot(Math.max(r.left - sx, 0, sx - r.right), Math.max(r.top - sy, 0, sy - r.bottom));
+      if (d <= 45 * window.__arrowProbe.scaleOf()) near++;
+    }
+    return { ok: near >= 15, near };
+  })()`);
+  assert(postLoop.ok === true, "B4 after commit: re-rendered self-loop sits on its node S", JSON.stringify(postLoop));
+
+  // ---------------------------------------------------------------- C: block diagram live arrow follow
+  await loadDoc([
+    "block-beta",
+    "    columns 3",
+    '    a["A"]',
+    "    space",
+    '    b["B"]',
+    "    a --> b",
+    '    c["C"]',
+  ].join("\n") + "\n");
+  assert(await clean(), "C1: block diagram renders cleanly");
+  const blockEnds = await evalJs(`[...window.__meCanvas.geom.edges.values()].map((e) => [e.from, e.to])`);
+  assert(
+    blockEnds.some(([f, t]) => f === "a" && t === "b"),
+    "C2: block links carry model from/to on the canvas",
+    JSON.stringify(blockEnds),
+  );
+  const blockEdgeKeys = await keysForPair("a", "b");
+  const midBlock = await dragNode("a", 90, 170, {
+    atStep: 4,
+    probe: async () =>
+      evalJs(`(() => {
+        const c = window.__meCanvas;
+        const na = c.geom.nodes.get('a').el.getBoundingClientRect();
+        const nb = c.geom.nodes.get('b').el.getBoundingClientRect();
+        return (${JSON.stringify(blockEdgeKeys)}).map((k) => {
+          const e = c.geom.edges.get(k);
+          const p = e.pathEl;
+          const ctm = p.getScreenCTM();
+          const len = p.getTotalLength();
+          const q0 = p.getPointAtLength(0), qn = p.getPointAtLength(len);
+          const s0 = { x: ctm.a * q0.x + ctm.e, y: ctm.d * q0.y + ctm.f };
+          const sn = { x: ctm.a * qn.x + ctm.e, y: ctm.d * qn.y + ctm.f };
+          const dist = (pt, r) => Math.hypot(Math.max(r.left - pt.x, 0, pt.x - r.right), Math.max(r.top - pt.y, 0, pt.y - r.bottom));
+          // Either end of the drawn route is near the live-dragged block a, the other near b.
+          const nearStartA = dist(s0, na), nearEndA = dist(sn, na);
+          const nearStartB = dist(s0, nb), nearEndB = dist(sn, nb);
+          const s = window.__arrowProbe.scaleOf();
+          return { k, ok: Math.min(nearStartA, nearEndA) <= 25 * s && Math.min(nearStartB, nearEndB) <= 35 * s,
+            nearStartA: nearStartA / s, nearEndA: nearEndA / s };
+        });
+      })()`),
+  });
+  assert(
+    Array.isArray(midBlock) && midBlock.length > 0 && midBlock.every((r) => r.ok),
+    "C3 mid-drag: block arrow follows the dragged block live (not frozen at old position)",
+    JSON.stringify(midBlock),
+  );
+  await settle();
+  await sleep(600);
+
+  // ---------------------------------------------------------------- D: connect gestures
+  await loadDoc(["flowchart LR", "  A[One]", "  B[Two]", "  C[Three]", "  A --> C"].join("\n") + "\n");
+  assert(await clean(), "D1: connect test flowchart renders");
+  if (await evalJs("window.__meCanvas.connectMode === true")) await clickElement("#tb-connect");
+  assert(await connectModeOn(), "D2: connect mode on");
+
+  // D3: drag from A to B with real pointer -> one edge A --> B, live preview shown mid-drag.
+  const aPos = await hitCenter("node", "A");
+  const bPos = await hitCenter("node", "B");
+  await mouseDownAt(aPos.x, aPos.y);
+  let previewMid = null;
+  for (let i = 1; i <= 8; i++) {
+    await mouseMoveTo(aPos.x + ((bPos.x - aPos.x) * i) / 8, aPos.y + ((bPos.y - aPos.y) * i) / 8);
+    await sleep(20);
+    if (i === 5 || i === 8) {
+      const snap = await evalJs(`({
+        paths: document.querySelectorAll('#me-canvas svg .me-connect-preview').length,
+        hasD: ((document.querySelector('#me-canvas svg .me-connect-preview')?.getAttribute('d')) ?? '').length > 5,
+        targetRing: document.querySelectorAll('#me-canvas svg .me-connect-target:not([display="none"])').length,
+      })`);
+      if (i === 5) previewMid = { ...(previewMid ?? {}), flightPaths: snap.paths, flightD: snap.hasD };
+      else previewMid = { ...previewMid, ...snap };
+    }
+  }
+  await mouseUpAt(bPos.x, bPos.y);
+  await settle();
+  await sleep(600);
+  const textAfterDragConnect = await textOf();
+  assert(/A\s*-->\s*B/.test(textAfterDragConnect), "D3: drag-to-connect A -> B writes the edge in text", textAfterDragConnect);
+  assert(
+    previewMid?.flightPaths === 1 && previewMid?.flightD === true && previewMid?.targetRing === 1,
+    "D4 mid-drag: live rubber-band arrow preview in flight and target highlight on hover",
+    JSON.stringify(previewMid),
+  );
+  const leftoverPreview = await evalJs(
+    `document.querySelectorAll('#me-canvas svg .me-connect-preview, #me-canvas svg .me-connect-head, #me-canvas svg .me-connect-target').length`,
+  );
+  assert(leftoverPreview === 0, "D5: connect preview cleaned up after drop", String(leftoverPreview));
+  const abNewKeys = await keysForPair("A", "B");
+  const abNewCheck = await runChecks(abNewKeys);
+  assert(abNewKeys.length === 1 && allOk(abNewCheck), "D6: newly connected A -> B arrow lands on A and B", summarize(abNewCheck));
+
+  // D7 negative control: drag from B to EMPTY canvas writes nothing and leaves no preview.
+  const beforeEmptyDrag = await textOf();
+  const bPos2 = await hitCenter("node", "B");
+  const emptyPt = await evalJs(`(() => {
+    const c = window.__meCanvas;
+    const pane = document.getElementById('me-canvas-scroll').getBoundingClientRect();
+    for (let y = pane.top + 25; y < pane.bottom - 25; y += 23) {
+      for (let x = pane.left + 25; x < pane.right - 25; x += 23) {
+        if (!c.hitFromEvent({ clientX: x, clientY: y })) return { x, y };
+      }
+    }
+    return null;
+  })()`);
+  assert(emptyPt !== null, "D7 prep: found empty canvas point for negative control");
+  if (emptyPt && bPos2) {
+    await mouseDownAt(bPos2.x, bPos2.y);
+    for (let i = 1; i <= 6; i++) {
+      await mouseMoveTo(bPos2.x + ((emptyPt.x - bPos2.x) * i) / 6, bPos2.y + ((emptyPt.y - bPos2.y) * i) / 6);
+      await sleep(15);
+    }
+    await mouseUpAt(emptyPt.x, emptyPt.y);
+    await settle();
+    await sleep(450);
+    const afterEmpty = await textOf();
+    const leftAfterEmpty = await evalJs(`document.querySelectorAll('#me-canvas svg .me-connect-preview, #me-canvas svg .me-connect-target').length`);
+    assert(afterEmpty === beforeEmptyDrag && leftAfterEmpty === 0, "D7 negative control: drag to empty canvas connects nothing, cleans preview", afterEmpty);
+  }
+
+  // D8: Escape mid-drag cancels the gesture and leaves connect mode without an edge.
+  if (await evalJs("window.__meCanvas.connectMode !== true")) await connectModeOn();
+  const cPos = await hitCenter("node", "C");
+  const aPos2 = await hitCenter("node", "A");
+  await mouseDownAt(cPos.x, cPos.y);
+  await mouseMoveTo((cPos.x + aPos2.x) / 2, (cPos.y + aPos2.y) / 2 - 40);
+  await sleep(40);
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await mouseUpAt((cPos.x + aPos2.x) / 2, (cPos.y + aPos2.y) / 2 - 40);
+  await settle();
+  await sleep(350);
+  const afterEsc = await evalJs(`({
+    text: window.__meTextPane.getValue(),
+    mode: window.__meCanvas.connectMode,
+    preview: document.querySelectorAll('#me-canvas svg .me-connect-preview').length,
+  })`);
+  assert(
+    afterEsc.mode === false && afterEsc.preview === 0 && afterEsc.text === beforeEmptyDrag,
+    "D8: Escape mid-drag cancels connect without writing an edge or leaking preview",
+    JSON.stringify(afterEsc),
+  );
+
+  // D9: click-A then click-B still works.
+  assert(await connectModeOn(), "D9: connect mode back on");
+  assert(await clickNodeByKey("B"), "D9: source B clicked");
+  assert(await clickNodeByKey("C"), "D10: target C clicked");
+  await settle();
+  await sleep(450);
+  const textClickConnect = await textOf();
+  assert(/B\s*-->\s*C/.test(textClickConnect), "D10: click-click connect still writes B --> C", textClickConnect);
+  if (await evalJs("window.__meCanvas.connectMode === true")) await clickElement("#tb-connect");
+  await settle();
+  await sleep(300);
+
+  // D11: an armed click-source ring survives a canvas re-render (was removed
+  // while connectFrom stayed armed - an invisible source connected next click).
+  assert(await connectModeOn(), "D11a: connect mode on for source-ring persistence");
+  // Fit first so A, B and C are all inside the visible canvas pane (D10's new
+  // edge grew the layout past the unfitted pan extent - a user clicks visible
+  // boxes, never clipped ones behind the output pane).
+  await clickElement("#tb-fit");
+  await settle();
+  await sleep(300);
+  const visibleCheck = await evalJs(`(() => {
+    const pr = document.getElementById('me-canvas-pane').getBoundingClientRect();
+    const out = {};
+    for (const key of ['A', 'C']) {
+      const entry = [...(window.__meCanvas?.hitInfo ?? new Map()).entries()]
+        .find(([, i]) => i.kind === "node" && i.key === key);
+      const r = entry?.[0].getBoundingClientRect();
+      const x = r.left + r.width / 2, y = r.top + r.height / 2;
+      const insidePane = x >= pr.left && x <= pr.right && y >= pr.top && y <= pr.bottom;
+      const hit = window.__meCanvas.hitFromEvent({ clientX: x, clientY: y });
+      out[key] = insidePane && hit?.kind === "node" && hit?.key === key;
+    }
+    return out;
+  })()`);
+  assert(visibleCheck.A === true && visibleCheck.C === true, "D11 fit: source C and target A visibly clickable in canvas pane", JSON.stringify(visibleCheck));
+  assert(await clickNodeByKey("C"), "D11b: source C clicked to arm");
+  const ringBefore = await evalJs(`({
+    from: window.__meCanvas.connectFrom,
+    rings: document.querySelectorAll('#me-canvas svg .me-connect-src').length,
+  })`);
+  assert(ringBefore.from === "C" && ringBefore.rings === 1, "D11c: source C armed with one ring", JSON.stringify(ringBefore));
+  await evalJs(`window.__meCanvas.render(window.__meTextPane.getValue(), window.__meSync.doc).then(() => "rendered")`);
+  await settle();
+  await sleep(350);
+  const ringAfter = await evalJs(`(() => {
+    const rings = [...document.querySelectorAll('#me-canvas svg .me-connect-src')].map((el) => {
+      const r = el.getBoundingClientRect();
+      return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
+    });
+    const centerOf = (key) => {
+      const entry = [...(window.__meCanvas?.hitInfo ?? new Map()).entries()]
+        .find(([, i]) => i.kind === "node" && i.key === key);
+      const r = entry?.[0].getBoundingClientRect();
+      return r ? { cx: r.left + r.width / 2, cy: r.top + r.height / 2 } : null;
+    };
+    return { from: window.__meCanvas.connectFrom, mode: window.__meCanvas.connectMode, rings, c: centerOf('C'), a: centerOf('A') };
+  })()`);
+  const ringDistC = ringAfter.rings[0] && ringAfter.c
+    ? Math.hypot(ringAfter.rings[0].cx - ringAfter.c.cx, ringAfter.rings[0].cy - ringAfter.c.cy)
+    : Infinity;
+  const ringDistA = ringAfter.rings[0] && ringAfter.a
+    ? Math.hypot(ringAfter.rings[0].cx - ringAfter.a.cx, ringAfter.rings[0].cy - ringAfter.a.cy)
+    : 0;
+  assert(
+    ringAfter.from === "C" && ringAfter.mode === true && ringAfter.rings.length === 1 && ringDistC < 3 && ringDistA > 20,
+    "D11: armed source ring re-drawn on source C after re-render (not invisible, not duplicated)",
+    JSON.stringify({ ringAfter, ringDistC, ringDistA }),
+  );
+  // Clicking target A now completes C -> A from the visible ring's source.
+  assert(await clickNodeByKey("A"), "D11d: target A clicked after re-render");
+  await settle();
+  await sleep(500);
+  const textAfterReRenderConnect = await textOf();
+  const leftoverSrcRings = await evalJs(`document.querySelectorAll('#me-canvas svg .me-connect-src').length`);
+  assert(/C\s*-->\s*A/.test(textAfterReRenderConnect), "D11e: re-rendered source connects C --> A on target click", textAfterReRenderConnect);
+  assert(leftoverSrcRings === 0, "D11f: source ring cleared once connected", String(leftoverSrcRings));
+  if (await evalJs("window.__meCanvas.connectMode === true")) await clickElement("#tb-connect");
+  await settle();
+  await sleep(300);
+
+  // Every drawn edge in the final diagram attaches to the boxes its model names.
+  const finalEdgeKeys = await evalJs("[...window.__meCanvas.geom.edges.keys()]");
+  const finalChecks = await runChecks(finalEdgeKeys);
+  assert(allOk(finalChecks), "D12: every edge in the final diagram passes the attachment oracle", summarize(finalChecks));
+
+  await screenshot("67-arrows.png");
+  const failed = results.filter(([status]) => status === "FAIL");
+  console.log(`ARROWTEST ${failed.length === 0 ? "PASS" : "FAIL"} (${results.length - failed.length}/${results.length})`);
+  exitPhase();
 }
 
 console.log(`unknown phase: ${phase}`);

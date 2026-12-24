@@ -109,7 +109,12 @@ test("applyPinsToModel: labels follow, parallel edges get lanes, self-loops tran
   const p1 = m2.edges.get("p1").points;
   const p2 = m2.edges.get("p2").points;
   assert.equal(p1[0].y, 100, "first parallel edge rides the center line");
-  assert.equal(p2[0].y, 100 - 18, "second parallel edge takes a lane");
+  // A's box spans y 90..110 (20 high): lane -1 would shift to y = 82 (8px
+  // outside the box); it slides along the side and clamps inside it instead.
+  assert.equal(p2[0].y, 94, "second parallel edge takes a lane along the side, clamped inside it");
+  assert.ok(p2[0].y >= 90 && p2[0].y <= 110, "lane anchor stays on A's side span");
+  assert.equal(p2[0].x, 121, "lane anchor stays on A's right border (+END_GAP)");
+  assert.equal(p2[1].x, 179, "lane target stays on B's left border (-END_GAP)");
 
   // self-loop: the loop shape translates with the node
   const g3 = { nodes: [{ id: "L", width: 40, height: 20, pin: { x: 200, y: 100 } }], edges: [{ id: "s", source: "L", target: "L" }] };
@@ -308,4 +313,86 @@ test("the registered layout detours an edge around a node on its way (through re
   // the straight edges A -> B and B -> C are untouched (horizontal at the row)
   const ab = paths.find(([, ast]) => ast === "A&gt;B" || ast === "A>B");
   assert.ok(ab && /,[\d.]+L/.test(ab[2]) && !/Q/.test(ab[2]), `A -> B stays straight: ${ab?.[2]}`);
+});
+
+test("pinned parallel edges land their arrowheads on their own boxes (attachment oracle + negative controls)", async () => {
+  const text =
+    "flowchart LR\n" +
+    "    A[x] --> B[y]\n" +
+    "    A --> B\n" +
+    "    A --> B\n" +
+    "    A --> B\n" +
+    "    C[nearby] \n" +
+    "    A@{ x: 40, y: 300 }\n" +
+    "    B@{ x: 420, y: 40 }\n" +
+    "    C@{ x: 420, y: 180 }\n";
+  const r = await mermaid.render("pinlayout-arrow-attach", text);
+  const boxOf = (ast) => {
+    const tag = new RegExp(`<g class="node[^"]*"[^>]*data-ast="n:${ast}"[^>]*>([\\s\\S]*?)</g>`).exec(r.svg);
+    assert.ok(tag, `node ${ast} found`);
+    const t = /translate\(([^)]+)\)/.exec(tag[0])?.[1]?.split(",").map(Number) ?? [];
+    const rectTag = /<rect[^>]*>/.exec(tag[1])?.[0] ?? "";
+    const num = (name, dflt) => Number(new RegExp(` ${name}="([\\d.-]+)"`).exec(rectTag)?.[1] ?? dflt);
+    const w = num("width", 0);
+    const h = num("height", 0);
+    return { x: t[0] + num("x", -w / 2), y: t[1] + num("y", -h / 2), w, h };
+  };
+  const boxes = { A: boxOf("A"), B: boxOf("B"), C: boxOf("C") };
+  const dist = (p, b) =>
+    Math.hypot(Math.max(b.x - p.x, 0, p.x - (b.x + b.w)), Math.max(b.y - p.y, 0, p.y - (b.y + b.h)));
+  const inside = (p, b) => p.x > b.x && p.x < b.x + b.w && p.y > b.y && p.y < b.y + b.h;
+
+  /** Oracle: path start touches fromBox, arrow tip sits just outside toBox
+   *  (never inside it) and no other box is closer. */
+  const checkEdge = (startPt, tipPt, fromBox, toBox, otherBoxes) => {
+    if (dist(startPt, fromBox) > 4) return { ok: false, why: `start ${dist(startPt, fromBox).toFixed(1)}px from source` };
+    if (inside(tipPt, toBox)) return { ok: false, why: "arrow tip buried inside target box" };
+    const dTarget = dist(tipPt, toBox);
+    if (dTarget < 1 || dTarget > 10) return { ok: false, why: `tip ${dTarget.toFixed(2)}px from target (want 1..10)` };
+    for (const o of otherBoxes) {
+      if (dist(tipPt, o) < dTarget) return { ok: false, why: "another box is closer to the arrow tip" };
+    }
+    return { ok: true };
+  };
+
+  // Positive sanity check + negative controls for every oracle branch.
+  const b = boxes.B;
+  const srcFake = { x: b.x - 50, y: b.y + 10, w: 40, h: 20 };
+  const startOk = { x: b.x - 10, y: b.y + 20 };
+  assert.equal(checkEdge(startOk, { x: b.x - 4, y: b.y + 20 }, srcFake, b, []).ok, true, "oracle passes a clean 4px arrow");
+  const badInside = checkEdge(startOk, { x: b.x + 12, y: b.y + 20 }, srcFake, b, []);
+  assert.equal(badInside.ok, false);
+  assert.match(badInside.why, /inside target/, `negative control (buried tip): ${badInside.why}`);
+  const badFloating = checkEdge(startOk, { x: b.x - 30, y: b.y + 20 }, srcFake, b, []);
+  assert.equal(badFloating.ok, false);
+  assert.match(badFloating.why, /from target/, `negative control (floating tip): ${badFloating.why}`);
+  const badCloser = checkEdge(startOk, { x: b.x - 4, y: b.y + 20 }, srcFake, b, [
+    { x: b.x - 6.5, y: b.y + 16, w: 2, h: 8 },
+  ]);
+  assert.equal(badCloser.ok, false);
+  assert.match(badCloser.why, /closer/, `negative control (closer foreign box): ${badCloser.why}`);
+
+  const groups = [...r.svg.matchAll(/<g class="edge[^"]*"[^>]*data-ast="e:([^"]+)"[^>]*>([\s\S]*?)<\/g>/g)];
+  const abEdges = groups.filter(([, ast]) => ast.replace(/&gt;/g, ">").replace(/#\d+$/, "") === "A>B");
+  assert.equal(abEdges.length, 4, "four parallel A -> B edges drawn");
+  const tips = [];
+  for (const [, , body] of abEdges) {
+    const d = /<path[^>]*d="([^"]+)"/.exec(body)?.[1] ?? "";
+    const mk = /<path class="marker"[^>]*d="([^"]+)"/.exec(body)?.[1] ?? "";
+    assert.ok(d && mk, `edge has path and arrowhead: ${body.slice(0, 160)}`);
+    const s = d.match(/M(-?[\d.]+),(-?[\d.]+)/).slice(1).map(Number);
+    const t = mk.match(/M(-?[\d.]+),(-?[\d.]+)/).slice(1).map(Number);
+    const startPt = { x: s[0], y: s[1] };
+    const tipPt = { x: t[0], y: t[1] };
+    const verdict = checkEdge(startPt, tipPt, boxes.A, boxes.B, [boxes.C]);
+    assert.equal(verdict.ok, true, `arrow attaches A -> B: ${verdict.why ?? ""} tip=${JSON.stringify(tipPt)}`);
+    tips.push(tipPt);
+  }
+  // Distinct lanes must not stack their arrowheads on one point.
+  for (let i = 0; i < tips.length; i++) {
+    for (let j = i + 1; j < tips.length; j++) {
+      const d = Math.hypot(tips[i].x - tips[j].x, tips[i].y - tips[j].y);
+      assert.ok(d >= 4, `arrow tips ${i} and ${j} separated (${d.toFixed(2)}px): ${JSON.stringify(tips)}`);
+    }
+  }
 });

@@ -337,3 +337,72 @@ below is in the shipped build; unchecked lines are open.
       version tag a release: the same gate on three platforms, then the
       three executables published with SHA-256 sums. Portable one-file
       builds stay the deliverable - no installer (`bundle.active` false)
+
+## Unreleased - arrow connection and connect gestures
+
+Owner request: "Imrove the detailed graphical editing features, that e.g.
+arrows are correctly connected." Worked in the checkout without a release
+bump (version stays `0.1.12`) and left uncommitted for owner review.
+
+- [x] Arrow tips land outside their target's border, never buried under
+      its fill: measured base path-to-border clearance (Euclidean distance
+      on the un-wrapped auto-layout box, capped at 24 so shallow tangents
+      never push anchors 40px away) is passed as `startGap`/`endGap` to
+      `routeEdge` and `detourRoute`, pulling path ends out along the side
+      normal while markers ride their base offset from the path end
+- [x] Parallel lanes stay on box borders on the canvas AND in the layout
+      plugin (`routeEdge`, `detourRoute`, `pinlayout.ts`): side-tangent
+      slide clamped inside the side's span (`slideOnSide`), plus even
+      compression by `laneMax` (`laneStepFor`) so narrow sides spread
+      lanes instead of piling arrowheads onto one clamped point; slide
+      uses `lane * step` directly (no `perp` projection shrinking diagonal
+      lanes on horizontal sides)
+- [x] Self-loops translate congruently with their node (`translatePathD`
+      + absolute arc endpoint normalization in `pathsurgery.ts`;
+      `applyShift` uses whole-path translation for equal deltas)
+- [x] Block diagram links carry model `from`/`to` on the canvas
+      (`modelEdgeEnds` block branch), so live cell drags re-route incident
+      arrows instead of leaving them frozen behind
+- [x] Connect by drag with live rubber-band arrow preview and hover
+      target highlight, plus empty-drop cancel, `Esc` mid-drag cancel,
+      and unchanged click-A-then-click-B (`beginConnectGesture`); pure
+      routing math stays in `engine/routing.ts`, DOM application in
+      `editor/edges.ts`, no new dependency (extends the in-house gesture
+      and overlay layer decided in v0.1.7's library evaluation)
+- [x] Further found issues fixed first (owner: "if you found issues, fix
+      them first"):
+      - connect-source ring disappearing on `drawSelection` / re-render
+        while `connectFrom` stayed armed (invisible source) - both paths
+        re-draw via `drawConnectSourceRing()`, `pointer-events: none`,
+        stale `connectFrom` cleared when source node vanished
+      - `H`/`V` path surgery emitting invalid `H x y` pairs and reusing
+        stale `cx`/`cy` - normalized to absolute single-point `L` segments
+      - UI phases exiting 0 on FAIL (`process.exit(0)` in every phase) -
+        `exitPhase()` exits 1 on any failed check AND `ui-run.mjs` tees and
+        captures driver output, failing on `FAIL  ` lines too via pure
+        `tools/ui-verdict.mjs` (negative controls in `tests/uigate.test.mjs`)
+      - `ui-run.mjs` `.webview2-data` EPERM races - wipe AFTER stale
+        port-9223 test instance stop with `maxRetries`/`retryDelay`, and
+        `stopOwnChild()` awaits our own spawned child's close (never by
+        name/title) before `ui-run.mjs` exits
+- [x] Proven: `npm run gate` PASS (all 11 steps, counted-clean lint and
+      typecheck, 592 headless tests pass / 0 fail including attachment
+      oracles, per-branch negative controls and `uigate.test.mjs`; 4000-case
+      random-box fuzz probe during development gave arrow tips exactly
+      4.0px outside target borders). Real-pointer UI legs (isolated
+      `uitest` instance via `tools/ui-run.mjs`, run STRICTLY back-to-back
+      with zero sleeps and zero retries, asserting each runner exit code
+      directly): new `arrowtest` 39/39 exit 0, `dragtest` 34/0 exit 0,
+      `dragtest2` 35/0 exit 0, `labeltest` 11/0 exit 0, `blocktest` 34/0
+      exit 0, `phase3` 29/0 exit 0, `edittest` 58/0 exit 0, `deltest` 10/0
+      exit 0, `renderall` exit 0 (every fixture renders and canvas matches
+      stock mermaid over >2000 compared tags); port 9223 clean afterwards.
+      Negative control on the runner itself: `ui-run.mjs
+      nonexistent-phase-negative-control` exited `5` and cleaned up its
+      own instance. Two older assertions that had enshrined off-border
+      lane anchors (`y = -5` on a `0..30` box, `y = 82` on a `90..110`
+      side) were updated to assert on-border placement.
+- [ ] Not done here: version bump, commit, tag, release (awaiting owner's
+      word); arrow-endpoint re-targeting of an existing edge by dragging
+      its head to another box (connect creates new edges; re-targeting is
+      still a delete + new connect)

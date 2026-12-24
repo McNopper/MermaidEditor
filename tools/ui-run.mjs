@@ -12,6 +12,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { rmSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { uiPhaseFailed } from "./ui-verdict.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const phase = process.argv[2] ?? "phase1";
@@ -27,9 +28,6 @@ if (!existsSync(exe)) {
   console.log(`FAIL  exe not found: ${exe}`);
   process.exit(3);
 }
-
-const userDataDir = join(root, ".webview2-data");
-rmSync(userDataDir, { recursive: true, force: true });
 
 // A previous test instance holds the CDP port and pollutes the test state.
 // Only THAT one is stopped, and only when it is provably ours (AGENTS.md:
@@ -85,6 +83,17 @@ try {
   process.exit(3);
 }
 
+// Wipe AFTER stale port-9223 test instances were stopped, and retry EPERM/
+// EBUSY/ENOTEMPTY while WebView2's own child processes finish closing their
+// handles. Retries never kill anything - they only wait out handle release.
+const userDataDir = join(root, ".webview2-data");
+try {
+  rmSync(userDataDir, { recursive: true, force: true, maxRetries: 25, retryDelay: 200 });
+} catch (e) {
+  console.log(`FAIL  could not clear test WebView2 cache: ${String(e.message).split("\n")[0]}`);
+  process.exit(3);
+}
+
 const launchFile = process.env.ME_UI_LAUNCH_FILE ?? "";
 // A test instance runs under its own identity (MERMAID_EDITOR_INSTANCE):
 // its own single-instance key and its own settings directory. It can so
@@ -116,24 +125,53 @@ for (let i = 0; i < 60; i++) {
     /* not up yet */
   }
 }
+/** Terminate only the child handle THIS runner spawned and wait for it to
+ *  close (so its WebView2 processes release .webview2-data before the next
+ *  run starts). Never signals by name, title or unrelated PID. */
+async function stopOwnChild() {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const closed = new Promise((resolve) => {
+    child.once("close", () => resolve());
+    child.once("error", () => resolve());
+  });
+  child.kill();
+  await Promise.race([closed, sleep(5000)]);
+}
+
 if (!ready) {
   console.log("FAIL  CDP endpoint never came up");
-  child.kill();
+  await stopOwnChild();
   process.exit(3);
 }
 await sleep(2000); // first render
 
 // The driver inherits the instance key: a phase that starts a second
 // launch (launchtest) must target the test identity, never the user's.
+// Output is tee'd to the console AND captured so `FAIL  ` lines gate the
+// run alongside the driver's exit code ("close" waits for stdio flush).
 const driver = spawn(process.execPath, [join(root, "tools", "ui-drive.mjs"), phase], {
-  stdio: "inherit",
+  stdio: ["ignore", "pipe", "pipe"],
   cwd: root,
   env: { ...process.env, MERMAID_EDITOR_INSTANCE: instanceKey },
 });
-driver.on("exit", (code) => {
-  // Leave the app RUNNING for interactive inspection unless the phase is
-  // a quick one; tests that need a closed app handle it themselves.
-  console.log(`driver exit: ${code}`);
-  if (phase !== "phase1") child.kill();
-  process.exit(code ?? 0);
+let driverOutput = "";
+driver.stdout.on("data", (chunk) => {
+  const s = chunk.toString();
+  driverOutput += s;
+  process.stdout.write(s);
+});
+driver.stderr.on("data", (chunk) => {
+  const s = chunk.toString();
+  driverOutput += s;
+  process.stderr.write(s);
+});
+driver.on("close", (code) => {
+  // Leave the app RUNNING for interactive inspection on phase1; every
+  // other phase stops our own spawned child and awaits its close.
+  void (async () => {
+    const failed = uiPhaseFailed(code, driverOutput);
+    console.log(`driver exit: ${code}${failed && code === 0 ? " (FAIL lines present)" : ""}`);
+    if (phase !== "phase1") await stopOwnChild();
+    process.exit(failed ? code || 1 : 0);
+  })();
 });

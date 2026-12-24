@@ -13,7 +13,7 @@ import {
 } from "../.gate/engine.mjs";
 import { findMermaidFence } from "../.gate/engine.mjs";
 import { parseAstId } from "../.gate/engine.mjs";
-import { routeEdge, borderAnchor, unionBox } from "../.gate/engine.mjs";
+import { routeEdge, borderAnchor, unionBox, borderGapToBox, translatePathD, laneStepFor } from "../.gate/engine.mjs";
 import { FC_SHAPE_INFO, NAMED_SHAPES, DIAGRAM_TYPES, detourRoute, segmentHitsBox, polylinePath, polylineMid, docStats, CLASS_DEF_STARTER, placeLabel, boxesOverlap, labelBoxAt, cubicPoint, sampleCubic, samplePolyline } from "../.gate/engine.mjs";
 
 function stable(text) {
@@ -829,9 +829,13 @@ test("routeEdge: horizontal and vertical cubics, midpoint, lanes", () => {
   const lane = routeEdge(a, b, { lane: 1, laneGap: 10 });
   assert.ok(lane);
   assert.equal(lane.d, "M50 25C125 25 125 25 200 25");
+  // a lane beyond the side's span slides ALONG the border and clamps inside
+  // it (never off into space at y = -5 on a box spanning y 0..30)
   const laneNeg = routeEdge(a, b, { lane: -2, laneGap: 10 });
   assert.ok(laneNeg);
-  assert.equal(laneNeg.start.pt.y, -5);
+  assert.equal(laneNeg.start.pt.x, 50, "lane anchor stays on A's right border x = 50");
+  assert.equal(laneNeg.start.pt.y, 4, "lane offset clamps to the side span with corner inset");
+  assert.ok(laneNeg.start.pt.y >= 0 && laneNeg.start.pt.y <= 30, "lane anchor never leaves the box side");
   // fixed point ends keep their anchor
   const toPt = routeEdge(a, { x: 200, y: 90 });
   assert.ok(toPt);
@@ -897,6 +901,233 @@ test("detourRoute: clear route is null; a blocking node gets an orthogonal detou
   const v = detourRoute(top, bottom, [mid]);
   assert.ok(["left", "right"].includes(v.startSide), `vertical detour side ${v.startSide}`);
   assert.equal(v.points.length, 4);
+});
+
+// ------------------------------------------------- arrow attachment on re-route
+
+const distToBox = (p, b) =>
+  Math.hypot(Math.max(b.x - p.x, 0, p.x - (b.x + b.w)), Math.max(b.y - p.y, 0, p.y - (b.y + b.h)));
+const strictlyInsideBox = (p, b) =>
+  p.x > b.x + 1e-6 && p.x < b.x + b.w - 1e-6 && p.y > b.y + 1e-6 && p.y < b.y + b.h - 1e-6;
+const onBoxBorder = (p, b, eps = 0.05) => {
+  const inX = p.x >= b.x - eps && p.x <= b.x + b.w + eps;
+  const inY = p.y >= b.y - eps && p.y <= b.y + b.h + eps;
+  const onSide =
+    Math.abs(p.x - b.x) <= eps ||
+    Math.abs(p.x - (b.x + b.w)) <= eps ||
+    Math.abs(p.y - b.y) <= eps ||
+    Math.abs(p.y - (b.y + b.h)) <= eps;
+  return onSide && inX && inY;
+};
+
+/**
+ * The attachment oracle for an arrowhead: its TIP sits just outside `target`
+ * (never buried inside its fill, never floating away) and no other box is
+ * closer to the tip. `tipOffset` is the marker's tip offset beyond the path
+ * end (flowchart's arrowhead: +9.5 along the arrival direction).
+ */
+function arrowTipVerdict(pathEnd, dir, target, others, tipOffset = 9.5) {
+  const tip = { x: pathEnd.x + tipOffset * dir.x, y: pathEnd.y + tipOffset * dir.y };
+  if (strictlyInsideBox(tip, target)) return { ok: false, why: "tip buried inside target box", tip };
+  const dTarget = distToBox(tip, target);
+  if (dTarget < 1 || dTarget > 12) return { ok: false, why: `tip ${dTarget.toFixed(2)}px from target (want 1..12)`, tip };
+  for (const o of others) {
+    if (distToBox(tip, o) < dTarget) return { ok: false, why: "another box is closer to the tip", tip };
+  }
+  return { ok: true, tip };
+}
+
+test("borderGapToBox measures Euclidean path-to-border clearance without tangent blowup", () => {
+  const b = { x: 200, y: 0, w: 100, h: 40 };
+  // flowchart arrow end: path stops 13.5px left of the border
+  assert.equal(borderGapToBox({ x: 186.5, y: 20 }, b), 13.5);
+  // path on the border: gap 0
+  assert.equal(borderGapToBox({ x: 200, y: 20 }, b), 0);
+  // path point inside the box: gap 0 (never a negative or huge pullback)
+  assert.equal(borderGapToBox({ x: 220, y: 20 }, b), 0);
+  // shallow-tangent regression: a path point just 2px outside the border stays 2px
+  // (a ray along a near-tangent direction used to travel 39-40 units here)
+  assert.equal(borderGapToBox({ x: 198, y: 0.5 }, b), 2);
+  // extreme stray endpoints are capped at 24 so anchors never float far away
+  assert.equal(borderGapToBox({ x: 0, y: 20 }, b), 24);
+  // class extension start above bottom border (84.1): path at 100.35
+  assert.ok(Math.abs(borderGapToBox({ x: 43.34, y: 100.35 }, { x: 8, y: 8, w: 70.68, h: 76.1 }) - 16.25) < 1e-6);
+});
+
+test("re-routed arrowheads land just outside the target border (never inside it), across lanes and sizes", () => {
+  // Negative control FIRST: the old placement (path end on the border, gap 0)
+  // puts a mermaid arrowhead (+9.5 beyond path end) INSIDE the target box -
+  // the oracle must reject it.
+  const target = { x: 200, y: 0, w: 100, h: 40 };
+  const oldTip = arrowTipVerdict({ x: 200, y: 20 }, { x: 1, y: 0 }, target, [], 9.5);
+  assert.equal(oldTip.ok, false, "negative control: burying the tip inside the box fails the oracle");
+  assert.ok(strictlyInsideBox(oldTip.tip, target), "old placement really was inside the box");
+
+  // Deterministic random non-overlapping box pairs, narrow and wide, lanes -4..4.
+  let seed = 20261224;
+  const rnd = () => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    return seed / 0x7fffffff;
+  };
+  let checked = 0;
+  for (let i = 0; i < 600; i++) {
+    const wa = 30 + rnd() * 120, ha = 20 + rnd() * 60;
+    const wb = 30 + rnd() * 120, hb = 20 + rnd() * 60;
+    const a = { x: 0, y: 0, w: wa, h: ha };
+    const ang = rnd() * Math.PI * 2;
+    const sep = Math.max(wa, wb) + 80 + rnd() * 400;
+    const b = { x: Math.cos(ang) * sep, y: Math.sin(ang) * sep, w: wb, h: hb };
+    if (distToBox({ x: b.x + wb / 2, y: b.y + hb / 2 }, a) < Math.hypot(wa, ha) / 2 + 25) continue;
+    // Distractor box well away from the route so "no other box closer" is checked.
+    const other = { x: -900, y: 700, w: 90, h: 40 };
+    const lane = [-4, -3, -2, -1, 0, 1, 2, 3, 4][Math.floor(rnd() * 9)];
+    const laneMax = 4;
+    // Measured flowchart-style gaps (arrowheads at both ends: <-->).
+    const r = routeEdge(a, b, { lane, laneMax, startGap: 13.5, endGap: 13.5 });
+    assert.ok(r);
+    // Un-pulled border anchors sit on their box borders.
+    const rb = routeEdge(a, b, { lane, laneMax });
+    assert.ok(onBoxBorder(rb.start.pt, a), `start on A border: ${JSON.stringify(rb.start.pt)} for ${JSON.stringify(a)} lane ${lane}`);
+    assert.ok(onBoxBorder(rb.end.pt, b), `end on B border: ${JSON.stringify(rb.end.pt)} for ${JSON.stringify(b)} lane ${lane}`);
+    // Path ends themselves are outside (never inside) their boxes.
+    assert.equal(strictlyInsideBox(r.start.pt, a), false, "path start not inside A");
+    assert.equal(strictlyInsideBox(r.end.pt, b), false, "path end not inside B");
+    const vEnd = arrowTipVerdict(r.end.pt, r.end.dir, b, [a, other]);
+    assert.equal(vEnd.ok, true, `${vEnd.why ?? ""} (lane ${lane})`);
+    // Start arrowhead (e.g. `<` of `<-->`): mermaid's tip is also p0 + 9.5*start.dir
+    // (p0 y=61.6, tip y=52.1 with start.dir (0,-1) on mermaid's own render).
+    const vStart = arrowTipVerdict(r.start.pt, r.start.dir, a, [b, other]);
+    assert.equal(vStart.ok, true, `start arrow tip attached: ${vStart.why ?? ""} (lane ${lane})`);
+    checked++;
+  }
+  assert.ok(checked > 500, `enough random routes checked (${checked})`);
+});
+
+test("parallel lanes on a narrow side get distinct border anchors (never piled on one clamped point)", () => {
+  const a = { x: 0, y: 0, w: 60, h: 40 }; // 40px side with 4 lanes -> compressed step
+  const b = { x: 400, y: 0, w: 60, h: 40 };
+  const lanes = [-2, -1, 0, 1];
+  const pts = lanes.map((lane) => {
+    const r = routeEdge(a, b, { lane, laneMax: 2 });
+    assert.ok(r);
+    assert.ok(onBoxBorder(r.start.pt, a), `lane ${lane} on border`);
+    return r.start.pt;
+  });
+  for (let i = 0; i < pts.length; i++) {
+    for (let j = i + 1; j < pts.length; j++) {
+      assert.ok(Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y) >= 4, `lanes ${lanes[i]} and ${lanes[j]} distinct: ${JSON.stringify(pts)}`);
+    }
+  }
+  // laneStepFor never returns a negative or non-finite spacing
+  assert.ok(laneStepFor(20, 18, 3, 4) > 0);
+
+  // Regression (caught by real-UI arrowtest): when a diagonal route anchors
+  // on a HORIZONTAL side (top/bottom), lane slide must not shrink by a dot
+  // product with perp - lanes must separate by full step along the side.
+  const da = { x: 0, y: 100, w: 152, h: 40 };
+  const db = { x: 300, y: -180, w: 152, h: 40 }; // above-right: ray exits A's top border
+  const seq = [-2, -1, 0, 1, 2].map((lane) => routeEdge(da, db, { lane, laneMax: 2 }));
+  for (const r of seq) {
+    assert.ok(r);
+    assert.ok(onBoxBorder(r.start.pt, da), `diagonal lane start on A border: ${JSON.stringify(r.start.pt)}`);
+  }
+  for (let i = 0; i + 1 < seq.length; i++) {
+    const p = seq[i].start.pt, q = seq[i + 1].start.pt;
+    assert.ok(Math.abs(q.x - p.x) >= 17.9, `adjacent lanes on horizontal side spaced by full step: dx=${(q.x - p.x).toFixed(2)}`);
+  }
+});
+
+test("detourRoute with measured gaps places arrow tips outside the target and keeps parallel detours apart", () => {
+  const a = { x: 0, y: 0, w: 40, h: 24 }; // narrow 24-high side
+  const b = { x: 300, y: 0, w: 40, h: 24 };
+  const blocker = { x: 140, y: -20, w: 60, h: 60 };
+  const endAnchors = new Set();
+  for (const lane of [-2, -1, 0, 1, 2]) {
+    const d = detourRoute(a, b, [blocker], { lane, laneMax: 2, startGap: 0, endGap: 13.5 });
+    assert.ok(d);
+    const last = d.points[d.points.length - 1];
+    const v = arrowTipVerdict({ x: last.x, y: last.y }, d.endDir, b, [a, blocker]);
+    assert.equal(v.ok, true, `lane ${lane} detour arrow tip: ${v.why ?? ""}`);
+    assert.equal(strictlyInsideBox(d.points[0], a), false, "detour start outside A");
+    // Lateral coordinate on the end side stays inside the side's span, and
+    // the point sits endGap out along the side's outward normal.
+    const side = d.endSide;
+    if (side === "top" || side === "bottom") {
+      assert.ok(last.x >= b.x - 1 && last.x <= b.x + b.w + 1, `detour end x ${last.x} within B side ${b.x}..${b.x + b.w}`);
+      const expectedY = side === "top" ? b.y - 13.5 : b.y + b.h + 13.5;
+      assert.ok(Math.abs(last.y - expectedY) < 1e-6, `detour end y ${last.y} is endGap outside ${side} border`);
+    } else {
+      assert.ok(last.y >= b.y - 1 && last.y <= b.y + b.h + 1, `detour end y ${last.y} within B side 0..24`);
+      const expectedX = side === "left" ? b.x - 13.5 : b.x + b.w + 13.5;
+      assert.ok(Math.abs(last.x - expectedX) < 1e-6, `detour end x ${last.x} is endGap outside ${side} border`);
+    }
+    endAnchors.add(`${last.x.toFixed(1)},${last.y.toFixed(1)}`);
+  }
+  assert.ok(endAnchors.size >= 4, `parallel detours exit at distinct points (got ${endAnchors.size}/5)`);
+});
+
+test("translatePathD keeps real mermaid self-loops congruent (L and A segments, absolute and relative)", () => {
+  // Real mermaid 13 flowchart self-loop `d` (L + A rounded loop, no C curves).
+  const real = "M160,18.02L181,18.02A5,5 0 0,1 186,23.03L186,33.08A5,5 0 0,1 181,38.08L173.5,38.08";
+  const rel = "m160,18.02 l21,0 a5,5 0 0 1 5,5.01 l0,10.05 a5,5 0 0 1 -5,5 l-7.5,0";
+
+  /** Absolute endpoint list of M/L/A path data (normalized M/L/A output). */
+  const pointsOf = (d) => {
+    const out = [];
+    for (const m of d.matchAll(/([MLA])\s*((?:-?[\d.]+[ ,]*)+)/g)) {
+      const cmd = m[1];
+      const nums = m[2].match(/-?[\d.]+/g).map(Number);
+      if (cmd === "A") {
+        for (let i = 0; i + 6 < nums.length; i += 7) out.push({ x: nums[i + 5], y: nums[i + 6] });
+      } else {
+        for (let i = 0; i + 1 < nums.length; i += 2) out.push({ x: nums[i], y: nums[i + 1] });
+      }
+    }
+    return out;
+  };
+  /** Congruence check: same point count, every point moved by (dx, dy). */
+  const congruent = (before, after, dx, dy) => {
+    const p0 = pointsOf(before);
+    const p1 = pointsOf(after);
+    if (p0.length !== p1.length || p0.length === 0) return false;
+    return p0.every((q, i) => Math.abs(p1[i].x - (q.x + dx)) < 0.02 && Math.abs(p1[i].y - (q.y + dy)) < 0.02);
+  };
+
+  // Negative control: the congruence comparator rejects a non-rigid loop.
+  const torn = translatePathD(real, 50, 30).replace(/L(\d+(?:\.\d+)?) /, (_, x) => `L${Number(x) + 15} `);
+  assert.equal(congruent(real, torn, 50, 30), false, "negative control: a stretched loop fails congruence");
+
+  for (const src of [real, rel]) {
+    // Normalize to absolute M/L/A via shiftPathD so relative inputs compare too.
+    const absSrc = shiftPathD(src, { start: { x: 0, y: 0 }, end: { x: 0, y: 0 } });
+    const moved = translatePathD(src, 73, -41);
+    assert.equal(congruent(absSrc, moved, 73, -41), true, `self-loop translated rigidly: ${moved}`);
+    // Zero delta is exact identity.
+    assert.equal(translatePathD(src, 0, 0), src);
+  }
+  // Arc radii and flags survive unchanged (only endpoint coordinates move).
+  const movedArc = translatePathD(real, 10, 20);
+  assert.ok(movedArc.includes("A5 5 0 0 1 "), `arc params kept: ${movedArc}`);
+  // Partial shiftPathD on an arc-ending path also updates the arc's endpoint.
+  const sh = shiftPathD("M0 0 L10 0 A5 5 0 0 1 20 0", { end: { x: 0, y: 30 } });
+  assert.ok(sh.endsWith("20 30"), `shiftPathD moves arc endpoint: ${sh}`);
+});
+
+test("path surgery normalizes H/V to valid L pairs without stale current-point reuse", () => {
+  // Absolute multi-value H/V and relative multi-value h/v:
+  // M(0,0) H10->(10,0) 20->(20,0) V5->(20,5) 15->(20,15)
+  //       h10->(30,15) 20->(50,15) v5->(50,20) 15->(50,35)
+  const src = "M0 0 H10 20 V5 15 h10 20 v5 15";
+  const out = translatePathD(src, 100, 200);
+  assert.equal(/[HVhv]/.test(out), false, `no H/V tokens left to be written as pairs: ${out}`);
+  const pts = [...out.matchAll(/[ML]\s*(-?[\d.]+)\s+(-?[\d.]+)/g)].map((m) => [Number(m[1]), Number(m[2])]);
+  assert.deepEqual(pts, [
+    [100, 200], [110, 200], [120, 200], [120, 205], [120, 215],
+    [130, 215], [150, 215], [150, 220], [150, 235],
+  ]);
+  // Negative control: omitting the second H value's advance produces wrong coordinates
+  // (stale cx would give (10,0) twice instead of (10,0) then (20,0)).
+  assert.notDeepEqual(pts.slice(0, 3), [[100, 200], [110, 200], [110, 200]]);
 });
 
 test("polylinePath rounds corners; polylineMid finds the length midpoint", () => {

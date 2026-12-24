@@ -6,6 +6,7 @@
 // so a route moves them by transform relative to their collected bases.
 
 import {
+  borderGapToBox,
   labelBoxAt,
   placeLabel,
   polylineMid,
@@ -14,6 +15,7 @@ import {
   sampleCubic,
   samplePolyline,
   shiftPathD,
+  translatePathD,
   type Box,
   type DetourRoute,
   type Pt,
@@ -44,6 +46,14 @@ export interface EdgeFacts {
   baseD: string;
   baseStart: RouteEnd;
   baseEnd: RouteEnd;
+  /** How far outside each end's box border the base PATH endpoint sits
+   *  (mermaid stops paths short of the border and extends arrowheads past
+   *  the path end). Re-routes pull path endpoints back by this gap along
+   *  the side normal so arrowhead tips land at mermaid's own clearance
+   *  outside the new border instead of inside the box. 0 for ends without
+   *  a node box or for self-loops. */
+  startGap: number;
+  endGap: number;
   markers: MarkerGeom[];
   labelEl: SVGGElement | null;
   /** Label center in root user units at render (null: no label). */
@@ -52,6 +62,10 @@ export interface EdgeFacts {
   labelSize: { w: number; h: number };
   /** Lane among parallel edges (assigned per render). */
   lane: number;
+  /** Largest |lane| among this edge's parallel siblings (0 when alone):
+   *  lets narrow box sides spread lanes evenly instead of piling them up
+   *  at a clamped corner. */
+  laneMax: number;
   /** True once a route/shift was applied (so labels/markers reset right). */
   touched: boolean;
   /** True when, at render, another node sits on the straight route (the
@@ -87,10 +101,16 @@ export function collectEdgeFacts(
   labelEl: SVGGElement | null,
   from: string | null,
   to: string | null,
+  boxOf?: (id: string | null) => Box | null,
 ): EdgeFacts {
   const baseD = pathEl.getAttribute("d") ?? lineD(pathEl);
   // Sample the original arrival directions from the rendered path.
   const ends = pathEnds(pathEl, svg);
+  const selfLoop = from !== null && from === to;
+  const fromBox = !selfLoop && boxOf ? boxOf(from) : null;
+  const toBox = !selfLoop && boxOf ? boxOf(to) : null;
+  const startGap = fromBox ? borderGapToBox(ends.start.pt, fromBox) : 0;
+  const endGap = toBox ? borderGapToBox(ends.end.pt, toBox) : 0;
   const markers: MarkerGeom[] = [];
   if (container) {
     for (const el of container.querySelectorAll("path.marker, g.marker")) {
@@ -106,16 +126,19 @@ export function collectEdgeFacts(
     key,
     from,
     to,
-    selfLoop: from !== null && from === to,
+    selfLoop,
     pathEl,
     baseD,
     baseStart: ends.start,
     baseEnd: ends.end,
+    startGap,
+    endGap,
     markers,
     labelEl,
     labelCenter: labelEl ? rectCenter(rootRect(labelEl, svg)) : null,
     labelSize: labelEl ? labelSizeOf(labelEl, svg) : { w: 0, h: 0 },
     lane: 0,
+    laneMax: 0,
     touched: false,
     avoided: false,
   };
@@ -156,12 +179,15 @@ function pathEnds(pathEl: SVGGeometryElement, svg: SVGSVGElement): { start: Rout
 }
 
 /** Lanes for parallel edges: edges sharing an undirected node pair zigzag
- *  around the center line (0, -1, +1, -2, ...). */
+ *  around the center line (0, -1, +1, -2, ...). Also records each group's
+ *  largest |lane| so narrow sides can spread lanes without clamping two
+ *  lanes onto the same point. */
 export function assignLanes(edges: Iterable<EdgeFacts>): void {
   const groups = new Map<string, EdgeFacts[]>();
   for (const e of edges) {
     if (!e.from || !e.to || e.selfLoop) {
       e.lane = 0;
+      e.laneMax = 0;
       continue;
     }
     const k = e.from < e.to ? `${e.from}|${e.to}` : `${e.to}|${e.from}`;
@@ -170,8 +196,10 @@ export function assignLanes(edges: Iterable<EdgeFacts>): void {
     groups.set(k, list);
   }
   for (const list of groups.values()) {
+    const lMax = list.length > 1 ? Math.ceil((list.length - 1) / 2) : 0;
     list.forEach((e, i) => {
       e.lane = i === 0 ? 0 : (i % 2 === 1 ? -1 : 1) * Math.ceil(i / 2);
+      e.laneMax = lMax;
     });
   }
 }
@@ -282,7 +310,12 @@ export function applyDetour(
 /** Shift an edge's anchors (self-loops, fixed ends): path via path surgery,
  *  markers and label by the matching offsets. */
 export function applyShift(edge: EdgeFacts, start: Pt, end: Pt, target: RouteTarget): void {
-  const d = shiftPathD(edge.baseD, { start, end });
+  // Equal deltas on both ends mean a rigid translation (a self-loop riding
+  // its node): move EVERY point, not just the end vertices - mermaid's
+  // self-loops are L/A polylines, so moving only the endpoints tears the
+  // loop away from its own arrowhead.
+  const whole = Math.abs(start.x - end.x) < 1e-6 && Math.abs(start.y - end.y) < 1e-6;
+  const d = whole ? translatePathD(edge.baseD, start.x, start.y) : shiftPathD(edge.baseD, { start, end });
   edge.pathEl.setAttribute("d", d);
   if (target.ghost) target.ghost.setAttribute("d", d);
   for (const m of edge.markers) {

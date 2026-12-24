@@ -95,7 +95,9 @@ interface Geom {
 }
 
 /** Model node ends of every routed edge, keyed by the adapter's edge key
- *  (flowchart edges, class/state/ER relations, mindmap parent links). */
+ *  (flowchart edges, class/state/ER relations, mindmap parent links, block
+ *  chain links - block keys must be here or a live block cell drag has no
+ *  from/to boxes and leaves its arrows frozen behind). */
 function modelEdgeEnds(doc: MeDoc): Map<string, { from: string | null; to: string | null }> {
   const out = new Map<string, { from: string | null; to: string | null }>();
   const m = doc.model;
@@ -111,6 +113,15 @@ function modelEdgeEnds(doc: MeDoc): Map<string, { from: string | null; to: strin
       }
     };
     walk(m.root);
+  } else if (m.kind === "block") {
+    for (const s of blockStatements(m.items)) {
+      if (s.kind !== "chain") continue;
+      let from = s.first.id;
+      for (const l of s.links) {
+        out.set(l.key, { from, to: l.node.id });
+        from = l.node.id;
+      }
+    }
   }
   return out;
 }
@@ -458,6 +469,17 @@ export class Canvas {
           entry.label,
           ends.from,
           ends.to,
+          (id) => {
+            const n = id !== null ? nodes.get(id) : undefined;
+            // Measure against the box position the BASE path was drawn to:
+            // applyPins has already shifted node wraps by baseDelta, while
+            // non-flowchart paths are still at their auto-layout positions
+            // until routeEdges runs after buildGeom. Using n.bbox here would
+            // measure the pin displacement as if it were marker clearance.
+            return n
+              ? { x: n.bbox.x - n.baseDelta.x, y: n.bbox.y - n.baseDelta.y, w: n.bbox.w, h: n.bbox.h }
+              : null;
+          },
         ),
       );
     }
@@ -511,7 +533,12 @@ export class Canvas {
         const ob = boxOf(key);
         if (ob) obstacles.push(ob);
       }
-      return detourRoute(a, b, obstacles, { lane: e.lane });
+      return detourRoute(a, b, obstacles, {
+        lane: e.lane,
+        laneMax: e.laneMax,
+        startGap: e.startGap,
+        endGap: e.endGap,
+      });
     };
     const inTheWay = (e: EdgeFacts): boolean => {
       if (liveBoxes.length === 0) return false;
@@ -544,8 +571,13 @@ export class Canvas {
         applyShift(e, off, off, { ghost });
         continue;
       }
-      const route = routeEdge(boxOf(e.from) ?? e.baseStart.pt, boxOf(e.to) ?? e.baseEnd.pt, {
+      const aBox = boxOf(e.from);
+      const bBox = boxOf(e.to);
+      const route = routeEdge(aBox ?? e.baseStart.pt, bBox ?? e.baseEnd.pt, {
         lane: e.lane,
+        laneMax: e.laneMax,
+        startGap: aBox ? e.startGap : 0,
+        endGap: bBox ? e.endGap : 0,
       });
       if (!route) continue;
       // When another node sits on the straight route, detour around it
@@ -672,9 +704,14 @@ export class Canvas {
   private buildOverlay(svg: SVGSVGElement): void {
     this.svgHost = svg;
     svg.style.overflow = "visible";
+    // A re-render mid-gesture invalidates the gesture's overlay elements and
+    // coordinate snapshot: drop its window listeners before clearing marks.
+    this.connectDragCleanup?.();
     // Remove marks from the previous render.
     for (const old of [
-      ...svg.querySelectorAll(".me-hit, .me-sel-rect, .me-connect-src, .me-marquee"),
+      ...svg.querySelectorAll(
+        ".me-hit, .me-sel-rect, .me-connect-src, .me-marquee, .me-connect-preview, .me-connect-head, .me-connect-target",
+      ),
     ]) {
       old.remove();
     }
@@ -762,6 +799,9 @@ export class Canvas {
         }
       }
     }
+    // Restore the armed connect-source ring on the new overlay (buildOverlay
+    // cleared the old ring; connectFrom is still armed until connect/cancel).
+    this.drawConnectSourceRing();
   }
 
   /** Box (root user units) around a sequence message's line and text. */
@@ -943,10 +983,10 @@ export class Canvas {
 
   private drawSelection(): void {
     this.clearSelRects();
-    if (this.connectFromEl) {
-      this.connectFromEl.remove();
-      this.connectFromEl = null;
-    }
+    // Re-draw the armed source ring rather than removing it outright:
+    // drawSelection runs after buildOverlay on render and on every
+    // selection change, and connectFrom stays armed across both.
+    this.drawConnectSourceRing();
     // Extra (shift-selected) nodes: thin markers around each.
     for (const extra of this.extraSelections) {
       if (extra.kind !== "node") continue;
@@ -1160,7 +1200,11 @@ export class Canvas {
     ev.preventDefault();
     this.panning = null;
     if (this.connectMode) {
-      this.handleConnectPick(hit);
+      if (hit.kind === "node" && ev.button === 0) {
+        this.beginConnectGesture(hit.key, ev);
+      } else {
+        this.handleConnectPick(hit);
+      }
       return;
     }
     // Shift+click builds a multi-selection (never starts a drag).
@@ -1489,24 +1533,7 @@ export class Canvas {
     if (hit.kind !== "node") return;
     if (this.connectFrom === null) {
       this.connectFrom = hit.key;
-      const el = this.geom?.nodes.get(hit.key);
-      if (el) {
-        // el.bbox is pin-inclusive — never add baseDelta on top.
-        const box = {
-          x: el.bbox.x,
-          y: el.bbox.y,
-          w: el.bbox.w,
-          h: el.bbox.h,
-        };
-        const rect = document.createElementNS(SVG_NS, "rect");
-        rect.setAttribute("x", String(box.x - 5));
-        rect.setAttribute("y", String(box.y - 5));
-        rect.setAttribute("width", String(box.w + 10));
-        rect.setAttribute("height", String(box.h + 10));
-        rect.setAttribute("class", "me-connect-src");
-        this.svgHost?.appendChild(rect);
-        this.connectFromEl = rect;
-      }
+      this.drawConnectSourceRing();
       return;
     }
     const from = this.connectFrom;
@@ -1516,7 +1543,36 @@ export class Canvas {
     }
   }
 
+  /** Draw (or re-draw after an overlay rebuild) the armed connect-source
+   *  ring. Ring is pointer-events:none so it never steals a node click;
+   *  a source whose node no longer exists is disarmed. */
+  private drawConnectSourceRing(): void {
+    if (this.connectFromEl) {
+      this.connectFromEl.remove();
+      this.connectFromEl = null;
+    }
+    if (!this.connectMode || this.connectFrom === null) return;
+    const el = this.geom?.nodes.get(this.connectFrom);
+    if (!el) {
+      this.connectFrom = null;
+      return;
+    }
+    // el.bbox is pin-inclusive - never add baseDelta on top.
+    const box = el.bbox;
+    const rect = document.createElementNS(SVG_NS, "rect");
+    rect.setAttribute("x", String(box.x - 5));
+    rect.setAttribute("y", String(box.y - 5));
+    rect.setAttribute("width", String(box.w + 10));
+    rect.setAttribute("height", String(box.h + 10));
+    rect.setAttribute("class", "me-connect-src");
+    rect.style.pointerEvents = "none";
+    this.svgHost?.appendChild(rect);
+    this.connectFromEl = rect;
+  }
+
   private connectFrom: string | null = null;
+  /** Removes an in-flight connect gesture's window listeners and overlay. */
+  private connectDragCleanup: (() => void) | null = null;
 
   setConnectMode(on: boolean): void {
     this.connectMode = on;
@@ -1525,11 +1581,153 @@ export class Canvas {
   }
 
   private cancelConnect(): void {
+    this.connectDragCleanup?.();
     this.connectFrom = null;
     if (this.connectFromEl) {
       this.connectFromEl.remove();
       this.connectFromEl = null;
     }
+  }
+
+  /**
+   * Connect-mode press on a node: a plain click keeps click-A-then-click-B
+   * (delegated to handleConnectPick on release); dragging past the slop
+   * threshold draws a live arrow from the source's border to the hovered
+   * target's border (or the pointer) and connects on drop. Dropping on
+   * empty space or pressing Escape cancels without writing an edge.
+   */
+  private beginConnectGesture(key: string, ev: PointerEvent): void {
+    const geom = this.geom;
+    if (!geom || !geom.nodes.has(key)) {
+      this.handleConnectPick({ kind: "node", key });
+      return;
+    }
+    this.connectDragCleanup?.();
+    const startX = ev.clientX;
+    const startY = ev.clientY;
+    let moved = false;
+    let hoverKey: string | null = null;
+    let live = true;
+
+    const mk = (tag: string, cls: string): SVGElement => {
+      const el = document.createElementNS(SVG_NS, tag);
+      el.setAttribute("class", cls);
+      el.style.pointerEvents = "none";
+      return el;
+    };
+    const ring = mk("rect", "me-connect-src");
+    ring.setAttribute("stroke-width", "2.5");
+    ring.setAttribute("fill", "none");
+    const targetRing = mk("rect", "me-connect-target");
+    targetRing.setAttribute("stroke", "var(--me-accent)");
+    targetRing.setAttribute("stroke-width", "2.5");
+    targetRing.setAttribute("fill", "none");
+    const line = mk("path", "me-connect-preview");
+    line.setAttribute("fill", "none");
+    line.setAttribute("stroke", "var(--me-accent)");
+    line.setAttribute("stroke-width", "2");
+    line.setAttribute("stroke-dasharray", "6 4");
+    const head = mk("path", "me-connect-head");
+    head.setAttribute("fill", "var(--me-accent)");
+    head.setAttribute("stroke", "none");
+    const els: Element[] = [ring, targetRing, line, head];
+    let mounted = false;
+
+    const fmt = (n: number): string => String(Math.round(n * 100) / 100);
+    const drawPreview = (e: PointerEvent): void => {
+      if (!mounted) {
+        const host = this.geom?.svg ?? this.svgHost;
+        if (!host) return;
+        for (const el of els) host.appendChild(el);
+        mounted = true;
+      }
+      const curGeom = this.geom;
+      if (!curGeom) return;
+      const src = curGeom.nodes.get(key);
+      if (!src) return;
+      const sb: Box = src.bbox;
+      const p = this.svgPointFromClient(e.clientX, e.clientY);
+      const hit = this.hitFromEvent(e);
+      const overTarget =
+        hit && hit.kind === "node" && hit.key !== key && curGeom.nodes.get(hit.key) ? hit.key : null;
+      hoverKey = overTarget;
+      // Source ring around the box being dragged from.
+      ring.setAttribute("x", String(sb.x - 5));
+      ring.setAttribute("y", String(sb.y - 5));
+      ring.setAttribute("width", String(sb.w + 10));
+      ring.setAttribute("height", String(sb.h + 10));
+      if (overTarget) {
+        const tb = curGeom.nodes.get(overTarget)?.bbox;
+        if (tb) {
+          targetRing.setAttribute("display", "");
+          targetRing.setAttribute("x", String(tb.x - 5));
+          targetRing.setAttribute("y", String(tb.y - 5));
+          targetRing.setAttribute("width", String(tb.w + 10));
+          targetRing.setAttribute("height", String(tb.h + 10));
+          const r = routeEdge(sb, tb);
+          if (r) this.drawPreviewCurve(line, head, r.d, r.end.pt, r.end.dir, fmt);
+          return;
+        }
+      }
+      targetRing.setAttribute("display", "none");
+      const r = routeEdge(sb, p);
+      if (r) this.drawPreviewCurve(line, head, r.d, r.end.pt, r.end.dir, fmt);
+    };
+
+    const move = (e: PointerEvent): void => {
+      if (!live) return;
+      if (!moved && Math.hypot(e.clientX - startX, e.clientY - startY) > 4) moved = true;
+      if (moved) drawPreview(e);
+    };
+    const cleanup = (): void => {
+      if (!live) return;
+      live = false;
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      for (const el of els) el.remove();
+      this.connectDragCleanup = null;
+    };
+    const cancel = (): void => {
+      cleanup();
+    };
+    const up = (): void => {
+      const wasMoved = moved;
+      const target = hoverKey;
+      cleanup();
+      if (wasMoved) {
+        if (target !== null && target !== key) {
+          // Drop on a different box: write one edge from source to target.
+          this.cancelConnect();
+          this.handlers.onConnect(key, target);
+        }
+        return;
+      }
+      this.handleConnectPick({ kind: "node", key });
+    };
+    this.connectDragCleanup = cleanup;
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+  }
+
+  private drawPreviewCurve(
+    line: Element,
+    head: Element,
+    d: string,
+    tip: Pt,
+    dir: Pt,
+    fmt: (n: number) => string,
+  ): void {
+    line.setAttribute("d", d);
+    const bx = tip.x - dir.x * 11;
+    const by = tip.y - dir.y * 11;
+    const px = -dir.y;
+    const py = dir.x;
+    head.setAttribute(
+      "d",
+      `M${fmt(tip.x)} ${fmt(tip.y)}L${fmt(bx + px * 5)} ${fmt(by + py * 5)}L${fmt(bx - px * 5)} ${fmt(by - py * 5)}Z`,
+    );
   }
 
   // ----------------------------------------------------------- rename

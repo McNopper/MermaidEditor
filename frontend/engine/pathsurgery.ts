@@ -11,7 +11,7 @@ const NUM_RE = /-?(?:\d*\.\d+|\d+\.?)(?:[eE][+-]?\d+)?/g;
 
 /** A normalized absolute path segment. Arcs keep their raw numbers. */
 interface Seg {
-  cmd: string; // uppercase command (or original for A)
+  cmd: string; // uppercase command (H/V normalized to L, arcs to A)
   pts: Pt[]; // absolute coordinate pairs
   arc?: number[]; // raw arc parameters when cmd is A/a
 }
@@ -58,13 +58,6 @@ function absolutize(d: string): Seg[] {
     }
     return pts;
   };
-  const singles = (arr: number[], isX: boolean, rel: boolean): Pt[] => {
-    return arr.map((v) => ({
-      x: isX ? v + (rel ? cx : 0) : cx,
-      y: isX ? cy : v + (rel ? cy : 0),
-    }));
-  };
-
   for (let i = 0; i < cmds.length; i++) {
     const cmd = cmds[i] ?? "M";
     const arr = nums[i] ?? [];
@@ -80,33 +73,39 @@ function absolutize(d: string): Seg[] {
     }
 
     if (up === "A") {
-      const pts: Pt[] = [];
+      // One absolute segment per 7-parameter arc tuple (a single A command
+      // may carry several tuples, each relative to the previous endpoint).
+      // Normalize to uppercase A so endpoints can be shifted uniformly.
       for (let k = 0; k + 6 < arr.length; k += 7) {
-        pts.push({
-          x: (arr[k + 5] ?? 0) + (rel ? cx : 0),
-          y: (arr[k + 6] ?? 0) + (rel ? cy : 0),
+        const ax = (arr[k + 5] ?? 0) + (rel ? cx : 0);
+        const ay = (arr[k + 6] ?? 0) + (rel ? cy : 0);
+        cx = ax;
+        cy = ay;
+        segs.push({
+          cmd: "A",
+          pts: [{ x: ax, y: ay }],
+          arc: [arr[k] ?? 0, arr[k + 1] ?? 0, arr[k + 2] ?? 0, arr[k + 3] ?? 0, arr[k + 4] ?? 0, ax, ay],
         });
-      }
-      segs.push({ cmd: cmd, pts, arc: [...arr] });
-      const lastPt = pts[pts.length - 1];
-      if (lastPt) {
-        cx = lastPt.x;
-        cy = lastPt.y;
       }
       continue;
     }
 
+    if (up === "H" || up === "V") {
+      // Normalize to absolute L segments with one point each: H/V carry a
+      // single coordinate per value (emit writes x y pairs, so keeping H/V
+      // here emitted invalid `H x y` and never advanced cx/cy per value).
+      for (const v of arr) {
+        if (up === "H") cx = rel ? cx + v : v;
+        else cy = rel ? cy + v : v;
+        segs.push({ cmd: "L", pts: [{ x: cx, y: cy }] });
+      }
+      continue;
+    }
     let pts: Pt[];
     switch (up) {
       case "M":
       case "L":
         pts = pairs(arr, rel);
-        break;
-      case "H":
-        pts = singles(arr, true, rel);
-        break;
-      case "V":
-        pts = singles(arr, false, rel);
         break;
       case "C":
       case "S":
@@ -157,9 +156,12 @@ function emit(segs: Seg[]): string {
     out += seg.cmd;
     if (seg.arc) {
       const arc = seg.arc;
-      for (let k = 0; k + 6 < arc.length; k += 7) {
-        out += `${fmt(arc[k] ?? 0)} ${fmt(arc[k + 1] ?? 0)} ${fmt(arc[k + 2] ?? 0)} ${fmt(arc[k + 3] ?? 0)} ${fmt(arc[k + 4] ?? 0)} ${fmt(arc[k + 5] ?? 0)} ${fmt(arc[k + 6] ?? 0)} `;
-      }
+      // Emit the current endpoint from seg.pts (which shifts mutate), never
+      // a stale copy of the input numbers.
+      const end = seg.pts[seg.pts.length - 1];
+      const ex = end ? end.x : (arc[5] ?? 0);
+      const ey = end ? end.y : (arc[6] ?? 0);
+      out += `${fmt(arc[0] ?? 0)} ${fmt(arc[1] ?? 0)} ${fmt(arc[2] ?? 0)} ${fmt(arc[3] ?? 0)} ${fmt(arc[4] ?? 0)} ${fmt(ex)} ${fmt(ey)} `;
       out = out.trimEnd();
       continue;
     }
@@ -220,6 +222,23 @@ export function shiftPathD(d: string, shift: { start?: Pt; end?: Pt }): string {
     }
   }
   return emit(pointSegs);
+}
+
+/**
+ * Translate an entire path rigidly by `(dx, dy)`: every coordinate pair of
+ * every segment (including arc endpoints) moves by the same delta, so a
+ * self-loop keeps its exact shape when its node moves. Pure string math.
+ */
+export function translatePathD(d: string, dx: number, dy: number): string {
+  if (dx === 0 && dy === 0) return d;
+  const segs = absolutize(d);
+  for (const seg of segs) {
+    for (const p of seg.pts) {
+      p.x += dx;
+      p.y += dy;
+    }
+  }
+  return emit(segs);
 }
 
 /** First and last absolute points of a path (for anchor-in-box tests). */

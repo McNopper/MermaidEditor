@@ -7,7 +7,7 @@
 // adapts mermaid's LayoutGraph/LayoutModel shapes (which are structurally
 // compatible with the interfaces below).
 
-import { detourRoute, labelBoxAt, placeLabel, polylineMid, samplePolyline, type Box as PinBox } from "./routing";
+import { detourRoute, labelBoxAt, laneStepFor, placeLabel, polylineMid, samplePolyline, slideOnSide, type Box as PinBox, type SideName } from "./routing";
 
 export interface PinGraphNode {
   id: string;
@@ -169,6 +169,7 @@ export function applyPinsToModel(graph: PinGraph, model: PinModel): Set<string> 
   // Lanes for parallel edges (same undirected pair): zigzag around the
   // center line so they stay distinguishable.
   const lanes = new Map<string, number>();
+  const laneMaxById = new Map<string, number>();
   const pairs = new Map<string, string[]>();
   for (const e of graph.edges) {
     const k = e.source < e.target ? `${e.source}|${e.target}` : `${e.target}|${e.source}`;
@@ -178,6 +179,8 @@ export function applyPinsToModel(graph: PinGraph, model: PinModel): Set<string> 
   }
   for (const list of pairs.values()) {
     list.forEach((id, i) => lanes.set(id, i === 0 ? 0 : (i % 2 === 1 ? -1 : 1) * Math.ceil(i / 2)));
+    const lMax = list.length > 1 ? Math.ceil((list.length - 1) / 2) : 0;
+    for (const id of list) laneMaxById.set(id, lMax);
   }
 
   for (const e of graph.edges) {
@@ -208,24 +211,41 @@ export function applyPinsToModel(graph: PinGraph, model: PinModel): Set<string> 
     // Where each end goes: the node's border facing the other end, or the
     // engine's own route point when that end is not a node we know (a
     // group id, a missing box) and did not move.
-    const srcPt = src && (sMoved || tgt) ? borderPoint(src, tgt ?? (last ?? src)) : fallback(undefined, first);
-    const tgtPt = tgt && (tMoved || src) ? borderPoint(tgt, src ?? (first ?? tgt)) : fallback(undefined, last);
+    const srcBase = src && (sMoved || tgt) ? borderPoint(src, tgt ?? last ?? src) : fallback(undefined, first);
+    const tgtBase = tgt && (tMoved || src) ? borderPoint(tgt, src ?? first ?? tgt) : fallback(undefined, last);
     const lane = lanes.get(e.id) ?? 0;
+    // Parallel lanes slide ALONG each anchor's own box side (clamped inside
+    // the side span) rather than perpendicular off the box into space.
+    const toRoutePt = (p: { x: number; y: number }, side: SideName): PinRoutePoint => ({
+      x: p.x,
+      y: p.y,
+      axis: side === "left" || side === "right" ? "h" : "v",
+    });
+    let srcPt: PinRoutePoint = srcBase;
+    let tgtPt: PinRoutePoint = tgtBase;
+    const srcSide: SideName | null = src ? portOf(src, tgt ?? last ?? src) : null;
+    const tgtSide: SideName | null = tgt ? portOf(tgt, src ?? first ?? tgt) : null;
     if (lane !== 0) {
-      const len = Math.hypot(tgtPt.x - srcPt.x, tgtPt.y - srcPt.y) || 1;
-      const px = -(tgtPt.y - srcPt.y) / len;
-      const py = (tgtPt.x - srcPt.x) / len;
-      srcPt.x += px * lane * LANE_GAP;
-      srcPt.y += py * lane * LANE_GAP;
-      tgtPt.x += px * lane * LANE_GAP;
-      tgtPt.y += py * lane * LANE_GAP;
+      const laneMax = laneMaxById.get(e.id) ?? 0;
+      if (src && srcSide) {
+        const verticalSide = srcSide === "left" || srcSide === "right";
+        const step = laneStepFor(verticalSide ? src.height : src.width, LANE_GAP, laneMax, 4);
+        const s = slideOnSide(boxOf(src), srcSide, lane * step, END_GAP);
+        srcPt = toRoutePt(s.pt, s.side);
+      }
+      if (tgt && tgtSide) {
+        const verticalSide = tgtSide === "left" || tgtSide === "right";
+        const step = laneStepFor(verticalSide ? tgt.height : tgt.width, LANE_GAP, laneMax, 4);
+        const t = slideOnSide(boxOf(tgt), tgtSide, lane * step, END_GAP);
+        tgtPt = toRoutePt(t.pt, t.side);
+      }
     }
     me.points = [srcPt, tgtPt];
     if (me.label) me.label = { ...me.label, x: (srcPt.x + tgtPt.x) / 2, y: (srcPt.y + tgtPt.y) / 2 };
     if (src && tgt) {
       me.ports = {
-        source: portOf(src, tgt),
-        target: portOf(tgt, src),
+        source: srcSide ?? portOf(src, tgt),
+        target: tgtSide ?? portOf(tgt, src),
       };
       // Avoidance: a node on the straight route gets an orthogonal detour
       // (the same router the canvas uses live), re-anchored on the facing
@@ -234,7 +254,11 @@ export function applyPinsToModel(graph: PinGraph, model: PinModel): Set<string> 
       for (const [id, n] of model.nodes) {
         if (id !== e.source && id !== e.target) obstacles.push(boxOf(n));
       }
-      const detour = detourRoute(boxOf(src), boxOf(tgt), obstacles, { lane });
+      const detour = detourRoute(boxOf(src), boxOf(tgt), obstacles, {
+        lane,
+        laneMax: laneMaxById.get(e.id) ?? 0,
+        gap: END_GAP,
+      });
       if (detour) {
         me.points = detour.points.map((p, i) => {
           const prev = i === 0 ? detour.points[1] : detour.points[i - 1];
