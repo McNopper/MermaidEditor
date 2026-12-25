@@ -5,7 +5,7 @@ All notable changes to MermaidEditor, newest first. Versions follow
 one-file build per platform, built by the verification gate (Tauri bundling
 is off by design - there is no installer).
 
-## [Unreleased]
+## [0.1.14] - 2026-12-25
 
 Arrows connect to the shape itself - drawn by mermaid's own layout and
 renderer from the pin coordinates - and their endpoints can be dragged

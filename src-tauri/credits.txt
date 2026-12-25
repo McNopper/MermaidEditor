@@ -1,4 +1,4 @@
-MermaidEditor 0.1.13 - an offline see-what-you-get Mermaid diagram editor.
+MermaidEditor 0.1.14 - an offline see-what-you-get Mermaid diagram editor.
 Author: Norbert Nopper
 Bundled engines: mermaid 13.0.0
 Third-party components and their licenses, from the locked tree.
