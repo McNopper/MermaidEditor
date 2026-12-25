@@ -4,6 +4,8 @@
 
 import mermaid from "mermaid";
 import { ensureMermaid } from "./themes";
+import { setLayoutPortPins } from "./pinlayoutPlugin";
+import { extractPortPins } from "../engine";
 
 export interface OutputPaneHandlers {
   onRendered: (info: { ok: boolean }) => void;
@@ -41,6 +43,7 @@ export class OutputPane {
     const myGen = ++this.gen;
     ensureMermaid();
     try {
+      setLayoutPortPins(extractPortPins(text));
       const result = await mermaid.render(`me-out-${myGen}`, text);
       if (myGen !== this.gen) return;
       this.el.innerHTML = result.svg;

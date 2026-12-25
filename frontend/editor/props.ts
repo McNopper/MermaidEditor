@@ -2,9 +2,10 @@
 // becomes one op through the sync controller, so the mermaid text and the
 // canvas regenerate together.
 
-import type { ErAttr, ErCard, MeDoc, MeOp, QuadStyles, QuadrantModel, StyleDef } from "../engine/types";
+import type { ErAttr, ErCard, MeDoc, MeOp, PortSpec, QuadStyles, QuadrantModel, StyleDef } from "../engine/types";
 import type { ClassModel, FcHead, FcShape, FlowchartModel, SeqArrow, StateModel } from "../engine/types";
 import type { Selection } from "./canvas";
+import { portPinKeyOfEdge } from "../engine";
 import { FC_SHAPE_INFO, NAMED_SHAPES, namedShape } from "../engine/shapes";
 import {
   allItems,
@@ -293,6 +294,16 @@ export class PropsPanel {
       if (sel.kind === "edge") {
         const edge = m.edges.find((e) => e.id === sel.key);
         if (!edge) return null;
+        const pinKey = portPinKeyOfEdge(m.edges, edge.id);
+        const pin = (doc.portPins ?? []).find((p) => p.key === pinKey);
+        const sideOpts: Array<[string, string]> = [
+          ["auto", "Auto (mermaid)"],
+          ["top", "Top"],
+          ["right", "Right"],
+          ["bottom", "Bottom"],
+          ["left", "Left"],
+        ];
+        if (!edge) return null;
         return (
           head +
           `<span class="pf"><label>Connection</label><b>${escapeHtml(edge.from)} → ${escapeHtml(edge.to)}</b></span>` +
@@ -304,6 +315,8 @@ export class PropsPanel {
             edge.head,
           ) +
           this.select("p-line", "Line", FC_LINES, edge.line) +
+          this.select("p-pside-src", "Source side", sideOpts, pin?.source?.side ?? "auto") +
+          this.select("p-pside-tgt", "Target side", sideOpts, pin?.target?.side ?? "auto") +
           `<span class="pf wide"><label for="p-edgestyle">Style</label>` +
           `<input id="p-edgestyle" class="mono" value="${escapeAttr(edge.styleText ?? "")}" placeholder="stroke:#f66,stroke-width:2px" spellcheck="false" /></span>` +
           deleteBtn
@@ -773,6 +786,31 @@ export class PropsPanel {
         line: lineEl.value as "solid" | "dotted" | "thick",
       });
     });
+
+    // Where each end meets its shape (flowchart): "auto" is mermaid's own
+    // side choice; a side keeps its offset when the side did not change.
+    if (m.kind === "flowchart") {
+      const pinKey = portPinKeyOfEdge(m.edges, sel.key);
+      const current = () => (doc.portPins ?? []).find((p) => p.key === pinKey);
+      const pick = (value: string, prev: PortSpec | undefined): PortSpec | undefined => {
+        if (value === "auto") return undefined;
+        const side = value as PortSpec["side"];
+        return prev && prev.side === side && prev.offset !== undefined ? { side, offset: prev.offset } : { side };
+      };
+      const applySides = (): void => {
+        const srcVal = (document.getElementById("p-pside-src") as HTMLSelectElement | null)?.value ?? "auto";
+        const tgtVal = (document.getElementById("p-pside-tgt") as HTMLSelectElement | null)?.value ?? "auto";
+        const pin = current();
+        this.handlers.onOp({
+          op: "setPortPin",
+          key: pinKey,
+          source: pick(srcVal, pin?.source) ?? null,
+          target: pick(tgtVal, pin?.target) ?? null,
+        });
+      };
+      document.getElementById("p-pside-src")?.addEventListener("change", applySides);
+      document.getElementById("p-pside-tgt")?.addEventListener("change", applySides);
+    }
 
     const arrowEl = document.getElementById("p-arrow") as HTMLSelectElement | null;
     arrowEl?.addEventListener("change", () => {

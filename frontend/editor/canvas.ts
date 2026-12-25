@@ -12,17 +12,21 @@ import {
   routeEdge,
   segmentHitsBox,
   shiftBox,
+  sideOfPoint,
   unionBox,
   type Box,
   type DetourRoute,
 } from "../engine/routing";
 import { allItems } from "../engine/ops";
+import { setLayoutPortPins } from "./pinlayoutPlugin";
 import {
   blockMentionOf,
   blockStatements,
   chartPointOf,
   clampCoord,
+  extractPortPins,
   gTaskByKey,
+  portPinKeyOfEdge,
   quadAxisEnd,
   quadAxisStart,
   quadPointByKey,
@@ -44,7 +48,7 @@ import {
 } from "./edges";
 import { applySequenceShifts, collectSequenceFacts, type SequenceFacts } from "./seqdom";
 import { ensureMermaid } from "./themes";
-import type { MeDoc, MeOp, Pt } from "../engine/types";
+import type { MeDoc, MeOp, PortSpec, PortSide, Pt } from "../engine/types";
 
 export type SelectionKind = "node" | "edge" | "group";
 export interface Selection {
@@ -173,7 +177,7 @@ export class Canvas {
   private doc: MeDoc | null = null;
   private geom: Geom | null = null;
   private hitInfo = new Map<Element, { kind: SelectionKind; key: string }>();
-  private selRects: SVGRectElement[] = [];
+  private selRects: Element[] = [];
   /** Additional selected nodes (shift+click); `selection` stays the
    *  primary one the properties panel and delete act on. */
   extraSelections: Selection[] = [];
@@ -213,8 +217,9 @@ export class Canvas {
     try {
       // Pins stay in the rendered text: the pin-aware layout plugin
       // (pinlayoutPlugin.ts) positions pinned nodes and routes their edges
-      // at layout time — mermaid's stock engine would ignore the pins.
+      // at layout time - mermaid's stock engine would ignore the pins.
       const renderText = text;
+      setLayoutPortPins(extractPortPins(renderText));
       const result = await mermaid.render(`me-svg-${myGen}`, renderText);
       if (myGen !== this.gen) return;
       this.canvasEl.innerHTML = result.svg;
@@ -540,8 +545,19 @@ export class Canvas {
         endGap: e.endGap,
       });
     };
-    const inTheWay = (e: EdgeFacts): boolean => {
-      if (liveBoxes.length === 0) return false;
+    // Flowchart edges are mermaid's own at rest: the pin-aware layout
+    // routes them (honourSides) and flowchart's renderer draws path,
+    // arrowheads and labels, insetting ends onto each shape's outline -
+    // never re-drawn by DOM overrides at rest. Only `avoided` is recorded
+    // (for live drags to release a detour); live drags preview in the DOM.
+    if (!live && this.doc?.model.kind === "flowchart") {
+      for (const e of geom.edges.values()) {
+        if (e.touched || e.selfLoop || !(e.pathEl instanceof SVGPathElement)) continue;
+        e.avoided = detourFor(e) !== null;
+      }
+      return;
+    }
+    const inTheWay = (e: EdgeFacts): boolean => {      if (liveBoxes.length === 0) return false;
       const a = boxOf(e.from);
       const b = boxOf(e.to);
       if (!a || !b) return e.touched;
@@ -1025,6 +1041,31 @@ export class Canvas {
     }
     if (!box) return;
     this.addSelRect(box);
+    // Selected flowchart edges get endpoint handles: drag a handle to
+    // another shape (or another side/place on its shape) to choose where
+    // the arrow connects. Only flowchart (its pins/sides route through
+    // mermaid's layout).
+    if (sel.kind === "edge" && this.doc?.model.kind === "flowchart") {
+      const edge = this.geom.edges.get(sel.key);
+      const path = edge && edge.pathEl instanceof SVGPathElement ? edge.pathEl : null;
+      const points = path ? this.pathEndPoints(path) : null;
+      if (points) {
+        for (const [which, pt] of [
+          ["start", points[0]],
+          ["end", points[1]],
+        ] as const) {
+          const c = document.createElementNS(SVG_NS, "circle");
+          c.setAttribute("cx", String(pt.x));
+          c.setAttribute("cy", String(pt.y));
+          c.setAttribute("r", "6");
+          c.setAttribute("class", "me-edge-handle");
+          c.setAttribute("data-edge-key", sel.key);
+          c.setAttribute("data-handle-end", which);
+          this.svgHost?.appendChild(c);
+          this.selRects.push(c);
+        }
+      }
+    }
   }
 
   /** Shift+click: add/remove a node from the selection. */
@@ -1177,6 +1218,16 @@ export class Canvas {
   }
 
   private onPointerDown(ev: PointerEvent): void {
+    if (ev.target instanceof Element && ev.target.classList.contains("me-edge-handle")) {
+      const key = ev.target.getAttribute("data-edge-key");
+      const end = ev.target.getAttribute("data-handle-end");
+      if (key && (end === "start" || end === "end") && ev.button === 0) {
+        ev.preventDefault();
+        this.panning = null;
+        this.beginEndpointDrag(key, end, ev);
+        return;
+      }
+    }
     const hit = this.hitFromEvent(ev);
     if (!hit) {
       // Shift+drag on empty canvas: marquee selection (extends the current
@@ -1709,6 +1760,186 @@ export class Canvas {
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", cancel);
+  }
+
+  /** Edge endpoint handle points (start and end of the drawn path). */
+  private pathEndPoints(path: SVGPathElement): [Pt, Pt] | null {
+    const svg = this.geom?.svg;
+    const pm = path.getScreenCTM();
+    const sm = svg?.getScreenCTM();
+    if (!svg || !pm || !sm) return null;
+    const inv = sm.inverse();
+    const toRoot = (pt: DOMPoint): Pt => {
+      const q = new DOMPoint(pt.x, pt.y).matrixTransform(pm).matrixTransform(inv);
+      return { x: q.x, y: q.y };
+    };
+    const len = path.getTotalLength();
+    return [toRoot(path.getPointAtLength(0)), toRoot(path.getPointAtLength(len))];
+  }
+
+  /**
+   * Drag one end of an arrow to choose where it connects. The drop picks a
+   * shape (the shape under the pointer, else the nearest within snap
+   * reach, else the shape the end is already on - a connection is always
+   * to a shape) and a side plus a position along that side. Dropping on a
+   * different shape also rewrites the link's endpoint in the mermaid text.
+   */
+  private beginEndpointDrag(
+    edgeKey: string,
+    end: "start" | "end",
+    ev: PointerEvent,
+  ): void {
+    const doc = this.doc;
+    const geom = this.geom;
+    if (!doc || doc.model.kind !== "flowchart" || !geom) return;
+    const edge = geom.edges.get(edgeKey);
+    if (!edge || !(edge.pathEl instanceof SVGPathElement)) return;
+    const ends = this.pathEndPoints(edge.pathEl);
+    if (!ends) return;
+    const oldFrom = edge.from ?? "";
+    const oldTo = edge.to ?? "";
+    const fixedNode = end === "start" ? oldTo : oldFrom;
+    const fixedPt = end === "start" ? ends[1] : ends[0];
+
+    const mk = (tag: string, cls: string): SVGElement => {
+      const el = document.createElementNS(SVG_NS, tag);
+      el.setAttribute("class", cls);
+      el.setAttribute("pointer-events", "none");
+      return el;
+    };
+    const ring = mk("rect", "me-connect-ring");
+    ring.setAttribute("fill", "none");
+    ring.setAttribute("stroke", "var(--me-accent)");
+    ring.setAttribute("stroke-width", "2");
+    const line = mk("path", "me-connect-preview");
+    line.setAttribute("fill", "none");
+    line.setAttribute("stroke", "var(--me-accent)");
+    line.setAttribute("stroke-width", "2");
+    line.setAttribute("stroke-dasharray", "6 4");
+    const head = mk("path", "me-connect-head");
+    head.setAttribute("fill", "var(--me-accent)");
+    head.setAttribute("stroke", "none");
+    const els: Element[] = [ring, line, head];
+
+    const SNAP = 48;
+    const boxDist = (p: Pt, b: Box): number =>
+      Math.hypot(Math.max(b.x - p.x, 0, p.x - (b.x + b.w)), Math.max(b.y - p.y, 0, p.y - (b.y + b.h)));
+
+    /** Resolve a pointer position to a shape, a side and a side offset. */
+    const resolve = (
+      p: Pt,
+      ev: PointerEvent,
+    ): { node: string; side: PortSide; offset: number; point: Pt } | null => {
+      let nodeKey: string | null = null;
+      const hit = this.hitFromEvent(ev);
+      if (hit?.kind === "node" && geom.nodes.has(hit.key)) nodeKey = hit.key;
+      if (!nodeKey) {
+        let best = SNAP;
+        for (const [k, n] of geom.nodes) {
+          const d = boxDist(p, n.bbox);
+          if (d < best) {
+            best = d;
+            nodeKey = k;
+          }
+        }
+      }
+      // Always a shape: with nothing under/near the drop the end stays on
+      // the shape it is connected to.
+      if (!nodeKey) nodeKey = end === "start" ? oldFrom : oldTo;
+      if (!nodeKey || !geom.nodes.has(nodeKey)) nodeKey = fixedNode;
+      const n = nodeKey ? geom.nodes.get(nodeKey) : undefined;
+      if (!n) return null;
+      const b = n.bbox;
+      const side = sideOfPoint(b, p);
+      const vertical = side === "left" || side === "right";
+      const len = vertical ? b.h : b.w;
+      const corner = Math.min(12, len * 0.15);
+      const along = (vertical ? p.y : p.x) - (vertical ? b.y : b.x);
+      const offset = Math.round(Math.min(len - corner, Math.max(corner, along)) * 10) / 10;
+      const point: Pt = vertical
+        ? { x: side === "left" ? b.x : b.x + b.w, y: b.y + offset }
+        : { x: b.x + offset, y: side === "top" ? b.y : b.y + b.h };
+      return { node: nodeKey, side, offset, point };
+    };
+
+    let last: { node: string; side: PortSide; offset: number; point: Pt } | null = null;
+    let moved = false;
+    let live = true;
+    const startX = ev.clientX;
+    const startY = ev.clientY;
+
+    const drawPreview = (e: PointerEvent): void => {
+      if (!geom) return;
+      if (!els[0]?.parentNode) for (const el of els) geom.svg.appendChild(el);
+      const p = this.svgPointFromClient(e.clientX, e.clientY);
+      const r = resolve(p, e);
+      if (!r) return;
+      last = r;
+      const b = geom.nodes.get(r.node)?.bbox;
+      if (b) {
+        ring.setAttribute("x", String(b.x - 5));
+        ring.setAttribute("y", String(b.y - 5));
+        ring.setAttribute("width", String(b.w + 10));
+        ring.setAttribute("height", String(b.h + 10));
+      }
+      const fromPt = end === "start" ? r.point : fixedPt;
+      const toPt = end === "start" ? fixedPt : r.point;
+      const route = routeEdge(fromPt, toPt);
+      if (route) {
+        this.drawPreviewCurve(line, head, route.d, route.end.pt, route.end.dir, (n) =>
+          String(Math.round(n * 100) / 100),
+        );
+      }
+    };
+
+    const move = (e: PointerEvent): void => {
+      if (!live) return;
+      if (!moved && Math.hypot(e.clientX - startX, e.clientY - startY) > 4) moved = true;
+      if (moved) drawPreview(e);
+    };
+    const cleanup = (): void => {
+      if (!live) return;
+      live = false;
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cleanup);
+      for (const el of els) el.remove();
+    };
+    const up = (e: PointerEvent): void => {
+      if (!live) return;
+      if (moved) {
+        const p = this.svgPointFromClient(e.clientX, e.clientY);
+        last = resolve(p, e) ?? last;
+      }
+      cleanup();
+      if (!moved || !last) return;
+      const drop = last as { node: string; side: PortSide; offset: number; point: Pt };
+      const newFrom = end === "start" ? drop.node : oldFrom;
+      const newTo = end === "end" ? drop.node : oldTo;
+      const ops: MeOp[] = [];
+      if (doc.model.kind !== "flowchart") return;
+      if (newFrom !== oldFrom || newTo !== oldTo) {
+        ops.push({ op: "rewireEdge", key: edgeKey, from: newFrom, to: newTo });
+      }
+      const spec: PortSpec = { side: drop.side, offset: drop.offset };
+      const oldKey = portPinKeyOfEdge(doc.model.edges, edgeKey);
+      const prev = (doc.portPins ?? []).find((x) => x.key === oldKey);
+      const newKey = portPinKeyOfEdge(
+        doc.model.edges.map((x) => (x.id === edgeKey ? { ...x, from: newFrom, to: newTo } : x)),
+        edgeKey,
+      );
+      ops.push({
+        op: "setPortPin",
+        key: newKey,
+        source: end === "start" ? spec : (prev?.source ?? null),
+        target: end === "end" ? spec : (prev?.target ?? null),
+      });
+      this.handlers.onOps(ops);
+    };
+
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cleanup);
   }
 
   private drawPreviewCurve(

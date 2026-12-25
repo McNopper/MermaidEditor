@@ -405,3 +405,23 @@ arrows are correctly connected." Shipped in `v0.1.13` (`CHANGELOG.md`
 - [ ] Open follow-up (not in v0.1.13): arrow-endpoint re-targeting of an
       existing edge by dragging its head to another box (connect creates
       new edges; re-targeting is still a delete + new connect)
+
+## Unreleased - shape-true connections and endpoint manipulation
+
+Owner feedback on v0.1.13: "depending on the shape, that the arrow connects... a connection is always to the shape or to be precise, how the mermaid renderer would do it... mermaid v13 has exact layouting... we are just variating these x and y values. the rest should come automatically."
+
+- [x] Shape-true pinned flowchart connections via mermaid's own layout:
+      pins vary node `x`/`y` (`A@{ x, y }`); `layered` + mermaid's
+      `honourSides` side router + flowchart's own renderer (`inset` onto
+      shape outlines, `drawEdgeRoute` curves, mermaid marker tips and
+      labels) draw everything; committed flowchart edges are never
+      re-drawn by DOM overrides
+- [x] Endpoint manipulation: handles on selected flowchart arrows; drag
+      a handle to another shape (native link rewrite `rewireEdge`), a
+      chosen side and position along that side (`%% me-port` mermaid
+      comments, `setPortPin` op, plus Source/Target side selectors in the
+      link properties panel); connections always attach to a shape
+- [x] Tested against every shape: all 38 palette shapes x 6 placements
+      measured against the drawn shape outlines (never bounding boxes)
+      in `tests/edgeattach.test.mjs` with negative controls, and real
+      pointer drags in the `edgeattach` UI phase

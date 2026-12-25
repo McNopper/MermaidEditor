@@ -3,7 +3,7 @@
 // immutable-in / copy-out - headlessly testable.
 
 import { isPlainId, nextId } from "./text";
-import { headAllowedForLine } from "./flowchart";
+import { headAllowedForLine, portPinKeyOfEdge } from "./flowchart";
 import {
   blockLinkOf,
   blockMentionOf,
@@ -40,6 +40,7 @@ import type {
   GanttTask,
   MeDoc,
   MeOp,
+  PortPin,
   MindmapModel,
   PieModel,
   QuadLabel,
@@ -168,6 +169,15 @@ export function applyOp(doc: MeDoc, op: MeOp): MeDoc {
       if (d.model.kind === "flowchart") {
         for (const n of d.model.nodes) n.pin = null;
       }
+      return d;
+    }
+    case "setPortPin": {
+      const next = (d.portPins ?? []).filter((p) => p.key !== op.key);
+      const entry: PortPin = { key: op.key };
+      if (op.source) entry.source = op.source;
+      if (op.target) entry.target = op.target;
+      if (entry.source || entry.target) next.push(entry);
+      d.portPins = next.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
       return d;
     }
     default:
@@ -328,7 +338,7 @@ function applyStyles(
 // ---------------------------------------------------------------- flowchart
 
 function applyFlowchart(
-  _d: MeDoc,
+  d: MeDoc,
   m: FlowchartModel,
   op: MeOp,
 ): void {
@@ -352,6 +362,22 @@ function applyFlowchart(
     case "movePin": {
       const node = m.nodes.find((x) => x.id === op.key);
       if (node) node.pin = { x: op.pt.x, y: op.pt.y };
+      return;
+    }
+    case "rewireEdge": {
+      const edge = m.edges.find((x) => x.id === op.key);
+      if (!edge) return;
+      const from = op.from ?? edge.from;
+      const to = op.to ?? edge.to;
+      // a connection is always to a shape: both endpoints must be nodes
+      if (!m.nodes.some((x) => x.id === from) || !m.nodes.some((x) => x.id === to)) return;
+      const oldPinKey = portPinKeyOfEdge(m.edges, edge.id);
+      edge.from = from;
+      edge.to = to;
+      if (oldPinKey !== portPinKeyOfEdge(m.edges, edge.id)) {
+        // an old choice belonged to the old endpoints: drop it
+        d.portPins = (d.portPins ?? []).filter((p) => p.key !== oldPinKey);
+      }
       return;
     }
     case "unpin": {

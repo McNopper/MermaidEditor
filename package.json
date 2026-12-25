@@ -11,7 +11,7 @@
     "build": "node tools/gen-credits.mjs && node tools/build-frontend.mjs",
     "lint": "eslint . --max-warnings=0",
     "typecheck": "tsc --noEmit",
-    "test": "node tools/build-engine.mjs && node --test tests/engine.test.mjs tests/templates.test.mjs tests/fixtures.test.mjs tests/pinlayout.test.mjs tests/parity.test.mjs tests/links.test.mjs tests/quadrant.test.mjs tests/timeline.test.mjs tests/gantt.test.mjs tests/block.test.mjs tests/elements.test.mjs tests/uigate.test.mjs",
+    "test": "node tools/build-engine.mjs && node --test tests/engine.test.mjs tests/templates.test.mjs tests/fixtures.test.mjs tests/pinlayout.test.mjs tests/parity.test.mjs tests/links.test.mjs tests/quadrant.test.mjs tests/timeline.test.mjs tests/gantt.test.mjs tests/block.test.mjs tests/edgeattach.test.mjs tests/elements.test.mjs tests/uigate.test.mjs",
     "ui": "node tools/ui-run.mjs",
     "ui:phase1": "node tools/ui-run.mjs phase1",
     "ui:phase3": "node tools/ui-run.mjs phase3",
@@ -19,6 +19,7 @@
     "ui:renderall": "node tools/ui-run.mjs renderall",
     "ui:dragtest": "node tools/ui-run.mjs dragtest",
     "ui:arrowtest": "node tools/ui-run.mjs arrowtest",
+    "ui:edgeattach": "node tools/ui-run.mjs edgeattach",
     "gate": "node tools/verify.mjs",
     "ui:dragtest2": "node tools/ui-run.mjs dragtest2",
     "ui:edittest": "node tools/ui-run.mjs edittest"

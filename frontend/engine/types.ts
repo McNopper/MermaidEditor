@@ -707,7 +707,16 @@ export interface MeDoc {
    *  `%% me-pin key@{ x, y }` in svg user units, element top-left. Flowchart
    *  uses the official `A@{ x, y }` pin on its nodes instead. Kept sorted by
    *  key so serialization is deterministic. */
+  /** Flowchart: carries comment pins, not official ones, here. */
   pins: PinComment[];
+  /** Edge connection choices (`%% me-port from>to[@n] source=side[:offset]
+   *  target=side[:offset]`) - plain mermaid comments, so stock mermaid
+   *  renders the text as-is and draws the edges from the link endpoints.
+   *  A connection always belongs to a shape: `key` is `from>to` (with
+   *  `@2`, `@3`... for the 2nd/3rd parallel edge), `offset` is measured
+   *  along the side like mermaid's `EdgePort.offset` (from the box's top on
+   *  left/right sides, from its left on top/bottom). Sorted by `key`. */
+  portPins?: PortPin[];
   /** Full-line `%%` comments of the structured non-flowchart families,
    *  kept in order and re-emitted after the body (their parsers work on
    *  masked lines, so the comments would otherwise be lost on the next
@@ -721,6 +730,24 @@ export interface PinComment {
   key: string;
   x: number;
   y: number;
+}
+
+/** A side of a shape (`@mermaid-js/core` `Side`). */
+export type PortSide = "top" | "right" | "bottom" | "left";
+
+/** Where on a shape side a connection meets it: `side` plus the position
+ *  along the side in mermaid's `EdgePort.offset` convention (absent:
+ *  mermaid's own placement on that side). */
+export interface PortSpec {
+  side: PortSide;
+  offset?: number;
+}
+
+/** One `%% me-port` comment: the connection choices for one edge. */
+export interface PortPin {
+  key: string;
+  source?: PortSpec;
+  target?: PortSpec;
 }
 
 export interface ParseError {
@@ -737,7 +764,13 @@ export type ParseResult =
 export type MeOp =
   | { op: "rename"; key: string; label: string }
   | { op: "movePin"; key: string; pt: Pt }
-  | { op: "unpin"; key: string }
+  /** Flowchart: connect an edge's end to another shape's node id. Refused
+   *  when the target is no node in the diagram (a connection is always
+   *  to a shape). */
+  | { op: "rewireEdge"; key: string; from?: string; to?: string }
+  /** Choose where an edge's ends meet their shapes (`portPins`; both
+   *  `source` and `target` null: clear the edge's choice). */
+  | { op: "setPortPin"; key: string; source?: PortSpec | null; target?: PortSpec | null }  | { op: "unpin"; key: string }
   /** Comment-carried layout pin for families without official pin syntax
    *  (sequence participants, class/state/ER entities, mindmap nodes). */
   | { op: "setPinComment"; key: string; pt: Pt }

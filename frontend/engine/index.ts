@@ -22,6 +22,9 @@ import type {
   MeOp,
   ParseResult,
   PinComment,
+  PortPin,
+  PortSide,
+  PortSpec,
   Pt,
 } from "./types";
 import { applyOp, docStats, classDefNameFor, classDefNameForModel, styleDefNameFor, CLASS_DEF_STARTER } from "./ops";
@@ -156,6 +159,7 @@ export function parseDiagram(text: string): ParseResult {
     const detected = detectType(afterFrontmatter.join("\n"));
     const keepsCommentsInPlace = detected === "flowchart" || detected === "generic";
     const pins: PinComment[] = [];
+    const portPins: PortPin[] = [];
     const comments: string[] = [];
     const contentLines: string[] = [];
     for (const line of afterFrontmatter) {
@@ -164,13 +168,23 @@ export function parseDiagram(text: string): ParseResult {
         const at = pins.findIndex((p) => p.key === pin.key);
         if (at >= 0) pins[at] = pin;
         else pins.push(pin);
-      } else if (!keepsCommentsInPlace && /^\s*%%(?!\{)/.test(line)) {
+        continue;
+      }
+      const portPin = parsePortPinComment(line);
+      if (portPin) {
+        const at = portPins.findIndex((p) => p.key === portPin.key);
+        if (at >= 0) portPins[at] = portPin;
+        else portPins.push(portPin);
+        continue;
+      }
+      if (!keepsCommentsInPlace && /^\s*%%(?!\{)/.test(line)) {
         comments.push(line);
       } else {
         contentLines.push(line);
       }
     }
     pins.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    portPins.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 
     // 3. Detect + parse. Flowchart positions persist as official mermaid
     //    v13 pin syntax (`A@{ x: 40, y: 120 }`); every other visual family
@@ -277,6 +291,7 @@ export function parseDiagram(text: string): ParseResult {
       model,
       degraded,
       pins,
+      portPins,
       comments,
     };
     return { ok: true, doc };
@@ -306,6 +321,57 @@ export function parsePinComment(line: string): PinComment | null {
 export function pinCommentLine(pin: PinComment): string {
   return `%% me-pin ${pin.key}@{ x: ${pin.x}, y: ${pin.y} }`;
 }
+
+/** `%% me-port <key> source=<side>[:offset] target=<side>[:offset]` - the
+ *  connection choice of one edge (`offset` optional: mermaid's own side
+ *  placement). */
+const PORT_COMMENT_RE = /^\s*%%\s*me-port\s+(\S+)\s+(.*?)\s*$/u;
+const PORT_SPEC_PART = (name: string): RegExp =>
+  new RegExp(`(?:^|\\s)${name}=(top|right|bottom|left)(?::(-?\\d+(?:\\.\\d+)?))?(?=\\s|$)`, "u");
+
+export function parsePortPinComment(line: string): PortPin | null {
+  const m = PORT_COMMENT_RE.exec(line);
+  if (!m) return null;
+  const rest = m[2] ?? "";
+  const spec = (name: string): PortPin["source"] => {
+    const hit = PORT_SPEC_PART(name).exec(rest);
+    if (!hit) return undefined;
+    const side = hit[1] as PortSide;
+    return hit[2] !== undefined ? { side, offset: Number(hit[2]) } : { side };
+  };
+  const source = spec("source");
+  const target = spec("target");
+  if (!source && !target) return null;
+  return {
+    key: m[1] ?? "",
+    ...(source ? { source } : {}),
+    ...(target ? { target } : {}),
+  };
+}
+
+export function portPinCommentLine(pin: PortPin): string {
+  const part = (name: string, s: PortSpec | undefined): string =>
+    s ? ` ${name}=${s.side}${s.offset !== undefined ? `:${Math.round(s.offset * 100) / 100}` : ""}` : "";
+  return `%% me-port ${pin.key}${part("source", pin.source)}${part("target", pin.target)}`;
+}
+
+/** All `%% me-port` lines of a text, sorted by key (last occurrence of a
+ *  key wins). Used by `parseDiagram` and by the renderers that feed the
+ *  pin-aware layout before `mermaid.render`. */
+export function extractPortPins(text: string): PortPin[] {
+  const out: PortPin[] = [];
+  for (const line of text.replace(/\r\n?/g, "\n").split("\n")) {
+    const p = parsePortPinComment(line);
+    if (!p) continue;
+    const at = out.findIndex((q) => q.key === p.key);
+    if (at >= 0) out[at] = p;
+    else out.push(p);
+  }
+  out.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  return out;
+}
+
+export { portPinKey, portPinKeyOfEdge } from "./flowchart";
 
 /** Serialize the document back to editor text. Deterministic. */export function serializeDiagram(doc: MeDoc): string {
   const out: string[] = [];
@@ -356,6 +422,10 @@ export function pinCommentLine(pin: PinComment): string {
   // the comment-carried layout pins, sorted by key.
   if (doc.comments.length > 0) out.push(...doc.comments);
   for (const pin of doc.pins) out.push(pinCommentLine(pin));
+  const portPins = [...(doc.portPins ?? [])].sort((a, b) =>
+    a.key < b.key ? -1 : a.key > b.key ? 1 : 0,
+  );
+  for (const p of portPins) out.push(portPinCommentLine(p));
 
   // No unconditional trailing newline: round-trip identity holds for text
   // with or without one (file writes add it when saving).

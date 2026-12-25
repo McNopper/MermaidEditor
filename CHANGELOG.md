@@ -5,6 +5,50 @@ All notable changes to MermaidEditor, newest first. Versions follow
 one-file build per platform, built by the verification gate (Tauri bundling
 is off by design - there is no installer).
 
+## [Unreleased]
+
+Arrows connect to the shape itself - drawn by mermaid's own layout and
+renderer from the pin coordinates - and their endpoints can be dragged
+to choose where they connect.
+
+### Added
+
+- **Endpoint handles on selected flowchart arrows**: selecting a link on
+  the canvas shows a handle on each end. Dragging a handle chooses which
+  shape it connects to (the shape under the drop, else the nearest within
+  reach, else the shape it already belongs to - a connection never floats
+  in space), which side of that shape and the position along that side.
+  Dropping on a different shape also rewrites the link's endpoints in
+  mermaid's own syntax (`A --> B` becomes `A --> C`). The side/position on
+  a shape travels as a plain mermaid comment (`%% me-port from>to
+  target=right:30`), which stock mermaid ignores (render parity
+  unchanged); the link properties panel gained **Source side** and
+  **Target side** selectors for the same choice without dragging.
+
+### Changed
+
+- **Shape-true arrow connections from mermaid's own layout**: for pinned
+  flowcharts the editor now varies node `x`/`y` (`A@{ x, y }` pins) and
+  lets mermaid's own layout pipeline do the rest - `layered` plus
+  `honourSides` (mermaid's side router: perpendicular side stubs,
+  right-angle wall-avoiding runs, label placement, parallel-end
+  spreading) followed by flowchart's own renderer, which draws curves
+  with mermaid's pen, places arrowheads at mermaid's computed tips and
+  insets route ends from box sides **onto each shape's drawn outline**
+  (diamond slants, circle arcs, stadium curves). The editor no longer
+  re-draws committed flowchart edge paths with DOM overrides at rest.
+
+### Tests
+
+- `tests/edgeattach.test.mjs` + `tests/svggeo.mjs` measure arrowheads and
+  path ends against the drawn shape outlines (full SVG path/circle/
+  polygon sampling, never bounding boxes), across all **38 palette
+  shapes** from 6 directions (228 cases), with negative controls.
+- New real-pointer UI phase `npm run ui:edgeattach` (`tools/ui-run.mjs
+  edgeattach`): drags the starter's `Start` block around `Decision` and
+  verifies the arrow on the diamond's slanted outline, then drags arrow
+  endpoints to another shape and to chosen sides.
+
 ## [0.1.13] - 2026-12-24
 
 Arrow connection and graphical connect: arrowheads land on their named

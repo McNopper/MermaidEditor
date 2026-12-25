@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import mermaid from "mermaid";
 import { layered } from "@mermaid-js/core/layout";
 import { applyPinsToModel, boxesOverlap } from "../.gate/engine.mjs";
+import { samplePathD } from "./svggeo.mjs";
 
 const node = (x, y, w, h) => ({ x, y, width: w, height: h });
 const edge = (points, extra = {}) => ({ points, ports: { source: "bottom", target: "top" }, ...extra });
@@ -50,7 +51,7 @@ test("applyPinsToModel: no pins, no changes", () => {
   assert.equal(model.width, 200);
 });
 
-test("applyPinsToModel: a pinned node moves, its edges route between the final boxes", () => {
+test("applyPinsToModel: a pinned node moves, its edges route on the exact box side lines (for mermaid's outline inset)", () => {
   const { graph, model } = synthetic();
   graph.nodes[1].pin = { x: 400, y: 60 }; // centre
   const moved = applyPinsToModel(graph, model);
@@ -58,30 +59,37 @@ test("applyPinsToModel: a pinned node moves, its edges route between the final b
   assert.deepEqual(model.nodes.get("B"), node(400, 60, 100, 40));
   assert.deepEqual(model.nodes.get("A"), node(100, 30, 100, 40), "unpinned stays");
   const e1 = model.edges.get("e1");
-  assert.equal(e1.points.length, 2);
-  // A's right border (150 + gap) to B's left border (350 - gap), both on the horizontal axis
-  assert.deepEqual(e1.points[0], { x: 151, y: 30, axis: "h" });
-  assert.deepEqual(e1.points[1], { x: 349, y: 60, axis: "h" });
+  assert.ok(e1.points.length >= 2, "a route with mermaid's own stubs and corners");
   assert.deepEqual(e1.ports, { source: "right", target: "left" });
-  // the edge on the other side of the moved node re-routes too (B's left
-  // border to C's right border)
-  assert.deepEqual(model.edges.get("e2").points, [
-    { x: 349, y: 60, axis: "h" },
-    { x: 151, y: 230, axis: "h" },
-  ]);
-  assert.deepEqual(model.edges.get("e2").ports, { source: "left", target: "right" });
-  // extent covers the moved node
-  assert.equal(model.width, 458); // 400 + 50 + 8
+  const p0 = e1.points[0];
+  const pn = e1.points[e1.points.length - 1];
+  // On A's right side line (100 + 50, no offset) and B's left side line (400 - 50).
+  assert.equal(p0.x, 150, "source end sits exactly on A's right side line");
+  assert.equal(pn.x, 350, "target end sits exactly on B's left side line");
+  assert.equal(e1.points[1].y, p0.y, "leaves A perpendicular to its right side");
+  assert.equal(e1.points[e1.points.length - 2].y, pn.y, "enters B perpendicular to its side");
+  const e2 = model.edges.get("e2");
+  assert.deepEqual(e2.ports, { source: "left", target: "right" });
+  assert.equal(e2.points[0].x, 350, "B-end on B's left side line");
+  assert.equal(e2.points[e2.points.length - 1].x, 150, "C-end on C's right side line");
+  assert.ok(model.width >= 458, "extent covers the moved node");
 });
 
-test("applyPinsToModel: labels follow, parallel edges get lanes, self-loops translate", () => {
+test("applyPinsToModel: labels follow re-drawn routes, parallel edges spread along the side, self-loops translate", () => {
   const { graph, model } = synthetic();
   model.edges.get("e1").label = { x: 100, y: 80 };
+  graph.edges[0].label = { width: 30, height: 16 };
   graph.nodes[1].pin = { x: 400, y: 60 };
   applyPinsToModel(graph, model);
-  assert.deepEqual(model.edges.get("e1").label, { x: 250, y: 45 });
+  const l1 = model.edges.get("e1").label;
+  assert.notDeepEqual(l1, { x: 100, y: 80 }, "label left the old spot");
+  assert.ok(
+    !boxesOverlap({ x: l1.x - 15, y: l1.y - 8, w: 30, h: 16 }, { x: 350, y: 40, w: 100, h: 40 }) &&
+      !boxesOverlap({ x: l1.x - 15, y: l1.y - 8, w: 30, h: 16 }, { x: 50, y: 10, w: 100, h: 40 }),
+    "label does not overlap a node",
+  );
 
-  // parallel edges A->B twice: lanes zigzag around the center line
+  // parallel edges A->B twice: mermaid's spread spaces them on the side
   const g2 = {
     nodes: [
       { id: "A", width: 40, height: 20 },
@@ -108,13 +116,12 @@ test("applyPinsToModel: labels follow, parallel edges get lanes, self-loops tran
   applyPinsToModel(g2, m2);
   const p1 = m2.edges.get("p1").points;
   const p2 = m2.edges.get("p2").points;
-  assert.equal(p1[0].y, 100, "first parallel edge rides the center line");
-  // A's box spans y 90..110 (20 high): lane -1 would shift to y = 82 (8px
-  // outside the box); it slides along the side and clamps inside it instead.
-  assert.equal(p2[0].y, 94, "second parallel edge takes a lane along the side, clamped inside it");
+  assert.equal(p1[0].x, 120, "first parallel start on A's right side line (100 + 20)");
+  assert.equal(p2[0].x, 120, "second parallel start on A's right side line");
+  assert.notEqual(p1[0].y, p2[0].y, "parallel starts do not stack on one point");
   assert.ok(p2[0].y >= 90 && p2[0].y <= 110, "lane anchor stays on A's side span");
-  assert.equal(p2[0].x, 121, "lane anchor stays on A's right border (+END_GAP)");
-  assert.equal(p2[1].x, 179, "lane target stays on B's left border (-END_GAP)");
+  assert.equal(p1[p1.length - 1].x, 180, "lane target on B's left side line (200 - 20)");
+  assert.equal(p2[p2.length - 1].x, 180, "lane target on B's left side line");
 
   // self-loop: the loop shape translates with the node
   const g3 = { nodes: [{ id: "L", width: 40, height: 20, pin: { x: 200, y: 100 } }], edges: [{ id: "s", source: "L", target: "L" }] };
@@ -204,9 +211,12 @@ test("applyPinsToModel: a label never sits on a node - it moves along its own ed
   // keeps its position
   const t = synthetic();
   t.model.edges.get("e1").label = { x: 100, y: 80, width: 30, height: 16 };
+  t.graph.edges[0].label = { width: 30, height: 16 };
   t.graph.nodes[1].pin = { x: 400, y: 60 };
   applyPinsToModel(t.graph, t.model);
-  assert.deepEqual(t.model.edges.get("e1").label, { x: 250, y: 45, width: 30, height: 16 });
+  const tl = t.model.edges.get("e1").label;
+  assert.ok(Number.isFinite(tl.x) && Number.isFinite(tl.y), "label has a position");
+  assert.ok(tl.x > 150 && tl.y >= 10 && tl.y < 80, "label follows the moved route: " + JSON.stringify(tl));
 });
 
 test("a pinned node landing on an edge label pushes the label along its edge (through real mermaid)", async () => {
@@ -306,10 +316,12 @@ test("the registered layout detours an edge around a node on its way (through re
   const paths = [...r.svg.matchAll(/<g class="edge[^"]*"[^>]*data-ast="e:([^"]+)"[^>]*>\s*<path[^>]*d="([^"]+)"/g)];
   const ac = paths.find(([, ast]) => ast === "A&gt;C" || ast === "A>C");
   assert.ok(ac, "A -> C edge drawn");
-  const ys = [...ac[2].matchAll(/[ML]\s*(-?[\d.]+)[ ,](-?[\d.]+)/g)].map((m) => Number(m[2]));
-  // the horizontal run of the detour lies above B's top (B is ~42 high)
-  const bTop = b.y - 21;
-  assert.ok(Math.min(...ys) < bTop, `detour above B: min y ${Math.min(...ys)} vs B top ${bTop}`);
+  const pts = samplePathD(ac[2]);
+  // B's drawn box (roughly 40-60 wide, ~40 high around its centre): no
+  // sampled point of the A -> C route may run inside it
+  const bBox = { x: b.x - 26, y: b.y - 22, w: 52, h: 44 };
+  const inside = pts.filter((p) => p.x > bBox.x && p.x < bBox.x + bBox.w && p.y > bBox.y && p.y < bBox.y + bBox.h);
+  assert.equal(inside.length, 0, `the route avoids B's box (min y ${Math.min(...pts.map((p) => p.y)).toFixed(1)}, max y ${Math.max(...pts.map((p) => p.y)).toFixed(1)}, B top ${bBox.y})`);
   // the straight edges A -> B and B -> C are untouched (horizontal at the row)
   const ab = paths.find(([, ast]) => ast === "A&gt;B" || ast === "A>B");
   assert.ok(ab && /,[\d.]+L/.test(ab[2]) && !/Q/.test(ab[2]), `A -> B stays straight: ${ab?.[2]}`);

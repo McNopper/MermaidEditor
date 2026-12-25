@@ -8,12 +8,23 @@
 
 import { layered, type LayoutEngine, type LayoutGraph } from "@mermaid-js/core/layout";
 import { applyPinsToModel } from "../engine/pinlayout";
+import type { PortPin } from "../engine/types";
 
 export const PIN_LAYOUT = "mermaid-editor-pin";
 
+/** Connection choices (`%% me-port` comments) for the document being
+ *  rendered. Mermaid's own parser does not carry comments into the layout
+ *  graph, so the renderers hand them over here right before
+ *  `mermaid.render` (canvas and output pane alike). */
+let currentPortPins: readonly PortPin[] = [];
+
+export function setLayoutPortPins(pins: readonly PortPin[]): void {
+  currentPortPins = pins;
+}
+
 const engine: LayoutEngine = (graph: LayoutGraph, ctx) => {
   const model = layered(graph, ctx);
-  applyPinsToModel(graph, model);
+  applyPinsToModel(graph, model, currentPortPins);
   return model;
 };
 

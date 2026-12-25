@@ -93,6 +93,15 @@ gantt and block diagrams have a structured model behind the canvas:
   token), composites and space cells edit in the panel and from the
   palette (every shape plus Block Arrow, Space Block, Composite Block);
   connect-by-drag writes the edge
+- **Shape-true arrows and connection handles**: pinned flowcharts vary
+  the official pin coordinates and let mermaid's own layout and renderer
+  route and draw everything (side stubs, rounded routes and arrowheads
+  on the shape's outline - diamond slants, circle arcs, rounded edges),
+  never an editor-drawn line off the shape. Selecting a flowchart arrow
+  shows **endpoint handles**: drag an end to another shape to rewire it in
+  the mermaid text, or to a chosen side and position on a shape. The
+  connection choice is stored in plain mermaid comments (`%% me-port`)
+  and the link panel also offers **Source side** / **Target side**.
 - **Rename** by double-click; **delete** with the Del key (deleting a node
   removes its edges)
 - A properties panel edits labels, shapes, arrowheads (the whole **mermaid
@@ -230,6 +239,7 @@ node tools/ui-run.mjs quadtest   # quadrant charts: a point dragged to its coord
 node tools/ui-run.mjs timelinetest  # timelines: periods, events, sections and the title edited in their own forms
 node tools/ui-run.mjs gantttest  # gantt: tasks with mermaid's own task data, sections and the title
 node tools/ui-run.mjs blocktest  # block: shapes, links, composites, space cells - and drags as cell moves
+node tools/ui-run.mjs edgeattach  # arrows attach on shape outlines; drag endpoint handles to choose connections
 node tools/ui-run.mjs tabtest  # tabs: per-document state, switching, closing with unsaved changes
 $env:ME_UI_LAUNCH_FILE = "diagram.mmd"; node tools/ui-run.mjs launchtest  # a file named on the command line; a second launch hands over its file
 node tools/ui-run.mjs renderall  # all 48 fixtures render; the editor canvas matches the plain mermaid render

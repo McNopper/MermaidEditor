@@ -1157,20 +1157,28 @@ if (phase === "dragtest") {
       const g = window.__meCanvas.geom;
       const e = [...g.edges.values()].find((x) => x.from === "A" && x.to === "C");
       if (!e) return null;
-      // Sample the path in svg user units (the layout's detour uses arcs,
-      // the live one quadratics - geometry is the honest oracle).
+      // A detour AROUND B (above or below, never through): the route stays
+      // clear of B's box and deviates from the straight chord A -> C.
+      // Sampled geometry is the honest oracle (rounded curves and arcs).
       const m = e.pathEl.getScreenCTM();
       const inv = g.svg.getScreenCTM().inverse();
       const len = e.pathEl.getTotalLength();
-      let minY = Infinity;
-      for (let i = 0; i <= 24; i++) {
-        const p = e.pathEl.getPointAtLength((len * i) / 24);
-        const q = new DOMPoint(p.x, p.y).matrixTransform(m).matrixTransform(inv);
-        minY = Math.min(minY, q.y);
+      const pts = [];
+      for (let i = 0; i <= 60; i++) {
+        const p = e.pathEl.getPointAtLength((len * i) / 60);
+        pts.push(new DOMPoint(p.x, p.y).matrixTransform(m).matrixTransform(inv));
       }
-      return minY < g.nodes.get("B").bbox.y - 2;
+      const aN = g.nodes.get("A"), cN = g.nodes.get("C"), bN = g.nodes.get("B");
+      const ac = aN.bbox.x + aN.bbox.w / 2, cc = cN.bbox.x + cN.bbox.w / 2;
+      const ay = aN.bbox.y + aN.bbox.h / 2, cy = cN.bbox.y + cN.bbox.h / 2;
+      const vx = cc - ac, vy = cy - ay;
+      const vlen = Math.hypot(vx, vy) || 1;
+      const maxDev = Math.max(...pts.map((p) => Math.abs((p.x - ac) * vy - (p.y - ay) * vx) / vlen));
+      const b = bN.bbox;
+      const hitsB = pts.some((p) => p.x > b.x - 2 && p.x < b.x + b.w + 2 && p.y > b.y - 2 && p.y < b.y + b.h + 2);
+      return maxDev > 14 && !hitsB;
     })()`);
-  assert((await acDetoured()) === true, "AC-23 the layout detours A -> C over B");
+  assert((await acDetoured()) === true, "AC-23 the layout detours A -> C around B");
   const dAway = await dragNode("B", 0, 170, { steps: 10, atStep: 10, probe: acDetoured });
   assert(dAway === false, "AC-23 dragging B away releases the detour live", String(dAway));
   await screenshot("32-avoid-released.png");
@@ -1258,24 +1266,32 @@ if (phase === "dragtest") {
   );
   await settle();
   await sleep(400);
-  // AC-8: the edge label sits on the re-routed curve's midpoint (measured
-  // in screen px: label center vs the path's point at half its length).
+  // AC-8: the label rides with its re-routed edge and sits on/beside its
+  // route (mermaid places labels along the line or beside a leg, D718).
   const labelProbe = `(() => {
     const e = window.__meCanvas.geom.edges.get("E1");
     const l = e?.labelEl;
     if (!l || !(e.pathEl instanceof SVGPathElement)) return null;
-    const p = e.pathEl.getPointAtLength(e.pathEl.getTotalLength() / 2);
     const m = e.pathEl.getScreenCTM();
+    const len = e.pathEl.getTotalLength();
     const r = l.getBoundingClientRect();
-    return { moved: p.x !== 0, labelX: r.left + r.width / 2, pathX: m.a * p.x + m.e };
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    let minD = Infinity;
+    for (let i = 0; i <= 60; i++) {
+      const q = e.pathEl.getPointAtLength((len * i) / 60);
+      const sx = m.a * q.x + m.c * q.y + m.e, sy = m.b * q.x + m.d * q.y + m.f;
+      minD = Math.min(minD, Math.hypot(cx - sx, cy - sy));
+    }
+    const mid = e.pathEl.getPointAtLength(len / 2);
+    return { moved: true, labelDist: Math.round(minD * 10) / 10, pathX: m.a * mid.x + m.e };
   })()`;
   const labelBefore = await evalJs(labelProbe);
   assert(labelBefore && labelBefore.pathX !== undefined, "AC-8 edge label element mapped");
   await dragNode("A", 60, 0);
   const labelAfter = await evalJs(labelProbe);
   assert(
-    labelAfter && Math.abs(labelAfter.labelX - labelAfter.pathX) <= 12,
-    "AC-8 label sits on the re-routed curve's midpoint (mermaid's label box)",
+    labelAfter && labelAfter.labelDist <= 30,
+    "AC-8 label rides on/beside the re-routed edge's route (mermaid's label box)",
     JSON.stringify({ labelAfter }),
   );
 
@@ -4757,6 +4773,200 @@ if (phase === "arrowtest") {
   const failed = results.filter(([status]) => status === "FAIL");
   console.log(`ARROWTEST ${failed.length === 0 ? "PASS" : "FAIL"} (${results.length - failed.length}/${results.length})`);
   exitPhase();
+}
+
+if (phase === "edgeattach") {
+  // Arrows attach to the SHAPE (how mermaid's own renderer draws them),
+  // and their endpoints can be dragged to choose where they connect -
+  // verified with real pointer input on the live canvas, measuring the
+  // arrowheads against the drawn shape outlines (never bounding boxes).
+  let booted = false;
+  for (let i = 0; i < 40; i++) {
+    booted = await evalJs("!!document.querySelector('#me-canvas svg') && document.readyState === 'complete'");
+    if (booted) break;
+    await sleep(250);
+  }
+  assert(booted, "boot: canvas rendered");
+
+  const starter = "flowchart TD\n    A[Start] --> B{Decision}\n    B -- Yes --> C[Do it]\n    B -- No --> D[Stop]\n    C --> D\n";
+  await evalJs(`window.__meSync.loadText(${JSON.stringify(starter)}); "loaded"`);
+  await settle();
+  await sleep(600);
+  await clickElement("#tb-fit");
+  await settle();
+  await sleep(400);
+
+  // Outline-based attachment measurement in root user units: every drawn
+  // shape outline of the node (multi-part shapes give several outlines),
+  // and an edge's path start and arrowhead tip.
+  const attach = (edgeAst, fromId, toId) =>
+    evalJs(`(() => {
+      const svg = window.__meCanvas.geom.svg;
+      const inv = svg.getScreenCTM().inverse();
+      const toRoot = (el, p) => {
+        const m = el.getScreenCTM();
+        const q = new DOMPoint(p.x, p.y).matrixTransform(m).matrixTransform(inv);
+        return { x: q.x, y: q.y };
+      };
+      const outlinesOf = (id) => {
+        const g = [...svg.querySelectorAll('g[data-ast]')].find((e) => e.getAttribute('data-ast') === 'n:' + id);
+        if (!g) return [];
+        const outs = [];
+        for (const s of g.querySelectorAll('rect, polygon, circle, ellipse, path')) {
+          if (s.closest('foreignObject')) continue;
+          const pts = [];
+          if (s.tagName.toLowerCase() === 'rect') {
+            const x = +s.getAttribute('x'), y = +s.getAttribute('y'), w = +s.getAttribute('width'), h = +s.getAttribute('height');
+            pts.push({x, y}, {x: x + w, y}, {x: x + w, y: y + h}, {x, y: y + h});
+            outs.push(pts.map((p) => toRoot(s, p)));
+          } else if (s.tagName.toLowerCase() === 'polygon') {
+            const raw = (s.getAttribute('points') || '').split(/[\\s,]+/).filter(Boolean).map(Number);
+            for (let i = 0; i + 1 < raw.length; i += 2) pts.push({ x: raw[i], y: raw[i + 1] });
+            outs.push(pts.map((p) => toRoot(s, p)));
+          } else if (s.tagName.toLowerCase() === 'circle' || s.tagName.toLowerCase() === 'ellipse') {
+            const cx = +(s.getAttribute('cx') || 0), cy = +(s.getAttribute('cy') || 0);
+            const r0 = s.getAttribute('r') !== null ? +s.getAttribute('r') : null;
+            const rx = r0 !== null ? r0 : +s.getAttribute('rx'), ry = r0 !== null ? r0 : +s.getAttribute('ry');
+            for (let k = 0; k < 64; k++) { const a = k / 64 * 2 * Math.PI; pts.push({ x: cx + rx * Math.cos(a), y: cy + ry * Math.sin(a) }); }
+            outs.push(pts.map((p) => toRoot(s, p)));
+          } else if (s.getAttribute('d')) {
+            const len = s.getTotalLength();
+            const n = Math.max(48, Math.min(240, Math.ceil(len)));
+            for (let k = 0; k <= n; k++) pts.push(s.getPointAtLength((len * k) / n));
+            outs.push(pts.map((p) => toRoot(s, p)));
+          }
+        }
+        return outs;
+      };
+      const distToSeg = (p, a, b) => {
+        const vx = b.x - a.x, vy = b.y - a.y, wx = p.x - a.x, wy = p.y - a.y;
+        const l2 = vx * vx + vy * vy || 1;
+        const t = Math.max(0, Math.min(1, (wx * vx + wy * vy) / l2));
+        return Math.hypot(p.x - (a.x + t * vx), p.y - (a.y + t * vy));
+      };
+      const distToOuts = (p, outs) => Math.min(...outs.map((o) => {
+        let best = Infinity;
+        for (let i = 0; i < o.length; i++) best = Math.min(best, distToSeg(p, o[i], o[(i + 1) % o.length]));
+        return best;
+      }));
+      const all = [...svg.querySelectorAll('g.edge')];
+      const group = all.find((g) => (g.getAttribute('data-ast') || '').replace(/&gt;/g, '>') === ${JSON.stringify(edgeAst)});
+      if (!group) return { ok: false, why: 'edge group not found: ' + ${JSON.stringify(edgeAst)} };
+      const path = group.querySelector('path');
+      if (!path) return { ok: false, why: 'no path' };
+      const start = toRoot(path, path.getPointAtLength(0));
+      const marks = [...group.querySelectorAll('path.marker')];
+      const lastM = marks[marks.length - 1];
+      const tip = lastM ? toRoot(lastM, lastM.getPointAtLength(0)) : toRoot(path, path.getPointAtLength(path.getTotalLength()));
+      const dS = distToOuts(start, outlinesOf(${JSON.stringify(fromId)}));
+      const dT = distToOuts(tip, outlinesOf(${JSON.stringify(toId)}));
+      return { ok: dS <= 6 && dT <= 6, dS: +dS.toFixed(2), dT: +dT.toFixed(2), start, tip };
+    })()`);
+
+  // E1: default starter flowchart (A -> B{Decision} diamond) before and
+  // after dragging A left and right with real pointer events.
+  let r = await attach("e:A>B", "A", "B");
+  assert(r.ok === true, "E1: stock arrow A->B lands on the diamond outline", JSON.stringify(r));
+  await dragNode("A", -180, 0);
+  await settle();
+  await sleep(600);
+  r = await attach("e:A>B", "A", "B");
+  assert(r.ok === true, "E1: after dragging A left the arrow still lands on the diamond outline", JSON.stringify(r));
+
+  await dragNode("A", 360, 0);
+  await settle();
+  await sleep(600);
+  r = await attach("e:A>B", "A", "B");
+  assert(r.ok === true, "E1: after dragging A right the arrow lands on the diamond outline", JSON.stringify(r));
+
+  // E2: select the edge -> endpoint handles appear on the path ends
+  assert(await clickEdgeByAst("e:A>B"), "E2: the A->B edge is clicked");
+  const handleCount = await evalJs("document.querySelectorAll('.me-edge-handle').length");
+  assert(handleCount === 2, "E2: two endpoint handles appear on the selected edge", String(handleCount));
+
+  // E3: drag the TARGET handle onto C[Do it]: the arrow reconnects to C
+  // in the mermaid text and lands on C's shape outline.
+  const handlePos = (which) =>
+    evalJs(`(() => {
+      const h = document.querySelector('.me-edge-handle[data-handle-end="${which}"]');
+      if (!h) return null;
+      const r = h.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    })()`);
+  const cPos = await evalJs(`(() => {
+    const e = [...(window.__meCanvas.hitInfo ?? new Map()).entries()].find(([, i]) => i.kind === 'node' && i.key === 'C');
+    if (!e) return null;
+    const r = e[0].getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  })()`);
+  assert(cPos, "E3: node C is on the canvas");
+  const hPos = await handlePos("end");
+  assert(hPos, "E3: target handle found");
+  await send("Input.dispatchMouseEvent", { type: "mousePressed", x: hPos.x, y: hPos.y, button: "left", clickCount: 1 });
+  for (let i = 1; i <= 8; i++) {
+    await send("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: hPos.x + ((cPos.x - hPos.x) * i) / 8,
+      y: hPos.y + ((cPos.y - hPos.y) * i) / 8,
+      button: "left",
+    });
+    await sleep(15);
+  }
+  await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: cPos.x, y: cPos.y, button: "left", clickCount: 1 });
+  await settle();
+  await sleep(800);
+  let text = await textOf();
+  assert(/A --> C/.test(text), "E3: the link was reconnected to C in the mermaid text", text);
+  r = await attach("e:A>C", "A", "C");
+  assert(r.ok === true, "E3: the reconnected arrow lands on C's outline", JSON.stringify(r));
+
+  // E4: choose a side via the panel (target side = right on C): the arrow
+  // lands on C's right side and the choice survives as a mermaid comment.
+  await clickEdgeByAst("e:A>C");
+  await evalJs(`(() => {
+    const s = document.getElementById('p-pside-tgt');
+    s.value = 'right';
+    s.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await settle();
+  await sleep(700);
+  text = await textOf();
+  assert(/%% me-port .*target=right/.test(text), "E4: side choice stored as a mermaid comment", text);
+  r = await attach("e:A>C", "A", "C");
+  assert(r.ok === true, "E4: arrow lands on C's outline for the chosen side", JSON.stringify(r));
+
+  // E5: drag the target handle back onto a specific spot on B (diamond):
+  // a connection is always to a shape and lands on its outline.
+  const bBox = await evalJs(`(() => {
+    const e = [...(window.__meCanvas.hitInfo ?? new Map()).entries()].find(([, i]) => i.kind === 'node' && i.key === 'B');
+    if (!e) return null;
+    const r = e[0].getBoundingClientRect();
+    return { x: r.left + r.width * 0.75, y: r.top + r.height * 0.5 };
+  })()`);
+  assert(bBox, "E5: node B found");
+  await clickEdgeByAst("e:A>C");
+  const hPos2 = await handlePos("end");
+  await send("Input.dispatchMouseEvent", { type: "mousePressed", x: hPos2.x, y: hPos2.y, button: "left", clickCount: 1 });
+  for (let i = 1; i <= 8; i++) {
+    await send("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: hPos2.x + ((bBox.x - hPos2.x) * i) / 8,
+      y: hPos2.y + ((bBox.y - hPos2.y) * i) / 8,
+      button: "left",
+    });
+    await sleep(15);
+  }
+  await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: bBox.x, y: bBox.y, button: "left", clickCount: 1 });
+  await settle();
+  await sleep(800);
+  text = await textOf();
+  assert(/A --> B/.test(text), "E5: the arrow is connected back to B", text);
+  r = await attach("e:A>B", "A", "B");
+  assert(r.ok === true, "E5: after endpoint drags the arrow lands on B's diamond outline", JSON.stringify(r));
+
+  await screenshot("67-edge-attach.png");
+  console.log("EDGEATTACH DONE");
+  process.exit(0);
 }
 
 console.log(`unknown phase: ${phase}`);

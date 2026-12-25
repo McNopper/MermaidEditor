@@ -74,13 +74,20 @@ exposes are experimental and may change in any release.
   - a dropped comment form, a reordered statement, a renamed token - fails
   the gate; never relax the comparison, fix the engine.
 - **Arrows attach where they are named.** Text round-trips and identical
-  markup do not prove an edge lands on its blocks: a family's tests also
-  measure the drawn geometry - every edge's start touches the box its
-  `from` names, its end (with the arrowhead) the `to` box, and no other
-  box is closer (the attachment oracle in `tests/block.test.mjs`, and the
-  same check on the live canvas in `blocktest`). Any transform that moves
-  blocks (a cell move) or writes edges (connect) proves attachment in the
-  same run that claims it.
+  markup do not prove an edge lands on its shape: a family's tests also
+  measure the drawn geometry against the SHAPE'S DRAWN OUTLINE (its
+  polygon/path/circle geometry - never just its bounding box, which a
+  diamond corner passes while floating in space). Every edge's start
+  touches the `from` shape's outline, its arrowhead tip touches the `to`
+  shape's outline, and negative controls prove the oracle fails on
+  displaced points (`tests/edgeattach.test.mjs` covers every palette
+  shape from six directions; `tests/svggeo.mjs` is the shared outline
+  sampler). Any transform that moves shapes or writes/rewires edges
+  proves attachment in the same run that claims it. Routing for pinned
+  flowcharts belongs to mermaid's own layout and renderer: vary node
+  `x`/`y` pins and let `honourSides` + flowchart's `inset` draw routes,
+  arrowheads and labels - never re-draw flowchart paths with DOM
+  overrides at rest.
 - **Every element is used** (`tests/elements.test.mjs`): a new element the
   editor offers (a shape, an arrow, a frame, a cardinality ...) gets a line
   in the matching `testdata/diagrams/elements-*.mmd` fixture and an

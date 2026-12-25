@@ -22,6 +22,28 @@ import type {
   ParseError,
 } from "./types";
 
+/** The key of an edge's port pin: `from>to` for the first edge of that
+ *  pair, `from>to@2` for the second, and so on (mermaid's `@n` style). */
+export function portPinKey(from: string, to: string, occurrence = 0): string {
+  const base = `${from}>${to}`;
+  return occurrence > 0 ? `${base}@${occurrence + 1}` : base;
+}
+
+/** The port-pin key of model edge `id` in an ordered flowchart edge list. */
+export function portPinKeyOfEdge(
+  edges: readonly { id: string; from: string; to: string }[],
+  id: string,
+): string {
+  const target = edges.find((x) => x.id === id);
+  if (!target) return id;
+  let occ = 0;
+  for (const x of edges) {
+    if (x.id === id) return portPinKey(x.from, x.to, occ);
+    if (x.from === target.from && x.to === target.to) occ += 1;
+  }
+  return id;
+}
+
 export const FC_DIRECTIONS = new Set([
   "TD",
   "TB",

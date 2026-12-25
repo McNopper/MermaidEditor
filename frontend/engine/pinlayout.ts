@@ -7,7 +7,11 @@
 // adapts mermaid's LayoutGraph/LayoutModel shapes (which are structurally
 // compatible with the interfaces below).
 
-import { detourRoute, labelBoxAt, laneStepFor, placeLabel, polylineMid, samplePolyline, slideOnSide, type Box as PinBox, type SideName } from "./routing";
+import { labelBoxAt, placeLabel, polylineMid, samplePolyline, type Box as PinBox } from "./routing";
+import type { LayoutGraph, LayoutModel } from "@mermaid-js/core/layout";
+import { honourSides } from "@mermaid-js/core/layout/sides";
+import { portPinKey } from "./flowchart";
+import type { PortPin, PortSide, PortSpec } from "./types";
 
 export interface PinGraphNode {
   id: string;
@@ -28,6 +32,9 @@ export interface PinGraphEdge {
   /** Measured size of the edge's label (mermaid's layout graph carries it;
    *  the layout model only returns the label's centre). */
   label?: { width: number; height: number };
+  /** The side each end leaves/enters by (mermaid's `LayoutEdge.sides` -
+   *  read by `honourSides`). */
+  sides?: { source?: PinSide; target?: PinSide };
 }
 
 export interface PinGraph {
@@ -75,10 +82,6 @@ export interface PinModel {
   groups: Map<string, PinModelGroup>;
 }
 
-/** Room the routed edge ends keep from the box (the arrowhead's length). */
-const END_GAP = 1;
-/** Lateral distance between parallel edges' routes. */
-const LANE_GAP = 18;
 /** Room a group keeps around its members. */
 const GROUP_PAD = 8;
 /** Room the drawing keeps around its outermost boxes. */
@@ -86,22 +89,34 @@ const DRAW_PAD = 8;
 /** How far a label that cannot sit on its route is placed beside it. */
 const LABEL_SIDE_GAP = 6;
 
+/** Translate every element of a pin model rigidly (nodes, groups,
+ *  labels and route points), undoing `grow`'s margin shift. */
+function translatePinModel(model: PinModel, dx: number, dy: number): void {
+  if (Math.abs(dx) < 1e-9 && Math.abs(dy) < 1e-9) return;
+  for (const n of model.nodes.values()) {
+    n.x += dx;
+    n.y += dy;
+  }
+  for (const g of model.groups.values()) {
+    g.x += dx;
+    g.y += dy;
+    g.title = { ...g.title, x: g.title.x + dx, y: g.title.y + dy };
+  }
+  for (const e of model.edges.values()) {
+    for (const p of e.points) {
+      p.x += dx;
+      p.y += dy;
+    }
+    if (e.label) e.label = { ...e.label, x: e.label.x + dx, y: e.label.y + dy };
+    const ext = e as unknown as { startLabel?: { x: number; y: number }; endLabel?: { x: number; y: number } };
+    if (ext.startLabel) ext.startLabel = { ...ext.startLabel, x: ext.startLabel.x + dx, y: ext.startLabel.y + dy };
+    if (ext.endLabel) ext.endLabel = { ...ext.endLabel, x: ext.endLabel.x + dx, y: ext.endLabel.y + dy };
+  }
+}
+
 /** A node's axis-aligned box (its x/y is the centre). */
 function boxOf(n: PinModelNode): PinBox {
   return { x: n.x - n.width / 2, y: n.y - n.height / 2, w: n.width, h: n.height };
-}
-
-/** Point on `node`'s border on the side facing `toward` (a centre). */
-function borderPoint(node: PinModelNode, toward: { x: number; y: number }): PinRoutePoint {
-  const dx = toward.x - node.x;
-  const dy = toward.y - node.y;
-  const horizontal = Math.abs(dx) >= Math.abs(dy);
-  if (horizontal) {
-    const sx = dx >= 0 ? 1 : -1;
-    return { x: node.x + sx * (node.width / 2 + END_GAP), y: node.y, axis: "h" };
-  }
-  const sy = dy >= 0 ? 1 : -1;
-  return { x: node.x, y: node.y + sy * (node.height / 2 + END_GAP), axis: "v" };
 }
 
 function portOf(node: PinModelNode, toward: { x: number; y: number }): PinSide {
@@ -118,7 +133,11 @@ function portOf(node: PinModelNode, toward: { x: number; y: number }): PinSide {
  * on lanes), self-loops translate, groups grow around moved members, and
  * the drawing extent covers everything.
  */
-export function applyPinsToModel(graph: PinGraph, model: PinModel): Set<string> {
+export function applyPinsToModel(
+  graph: PinGraph,
+  model: PinModel,
+  portPins: readonly PortPin[] = [],
+): Set<string> {
   // Per group: the rooms the engine kept around its members (title room
   // above, padding around), measured BEFORE any pin moves a member, so a
   // group whose members all move travels with the same margins.
@@ -164,35 +183,31 @@ export function applyPinsToModel(graph: PinGraph, model: PinModel): Set<string> 
     mn.y = n.pin.y;
     moved.add(n.id);
   }
-  if (moved.size === 0) return moved;
-
-  // Lanes for parallel edges (same undirected pair): zigzag around the
-  // center line so they stay distinguishable.
-  const lanes = new Map<string, number>();
-  const laneMaxById = new Map<string, number>();
-  const pairs = new Map<string, string[]>();
+  // Side and port choices for edges that must be re-drawn. A connection
+  // always lands on its node's border; only edges that touch a moved node
+  // (or carry an explicit connection choice) are re-drawn - every other
+  // edge keeps the engine's own route, label and ports.
+  const specByKey = new Map<string, PortPin>();
+  for (const p of portPins) specByKey.set(p.key, p);
+  const specs = new Map<string, PortPin>();
+  const pairCounts = new Map<string, number>();
   for (const e of graph.edges) {
-    const k = e.source < e.target ? `${e.source}|${e.target}` : `${e.target}|${e.source}`;
-    const list = pairs.get(k) ?? [];
-    list.push(e.id);
-    pairs.set(k, list);
+    const pair = `${e.source}>${e.target}`;
+    const occ = pairCounts.get(pair) ?? 0;
+    pairCounts.set(pair, occ + 1);
+    const key = portPinKey(e.source, e.target, occ);
+    const spec = specByKey.get(key);
+    if (spec) specs.set(e.id, spec);
   }
-  for (const list of pairs.values()) {
-    list.forEach((id, i) => lanes.set(id, i === 0 ? 0 : (i % 2 === 1 ? -1 : 1) * Math.ceil(i / 2)));
-    const lMax = list.length > 1 ? Math.ceil((list.length - 1) / 2) : 0;
-    for (const id of list) laneMaxById.set(id, lMax);
-  }
+  const anyPorts = specs.size > 0;
+  if (moved.size === 0 && !anyPorts) return moved;
 
   for (const e of graph.edges) {
     const me = model.edges.get(e.id);
     if (!me) continue;
-    const sMoved = moved.has(e.source);
-    const tMoved = moved.has(e.target);
-    if (!sMoved && !tMoved) continue;
-    const src = model.nodes.get(e.source);
-    const tgt = model.nodes.get(e.target);
     if (e.source === e.target) {
       // Self-loop: keep the engine's loop shape, translated with the node.
+      if (!moved.has(e.source)) continue;
       const d = delta.get(e.source) ?? { x: 0, y: 0 };
       for (const p of me.points) {
         p.x += d.x;
@@ -202,74 +217,120 @@ export function applyPinsToModel(graph: PinGraph, model: PinModel): Set<string> 
         me.label.x += d.x;
         me.label.y += d.y;
       }
-      continue;
     }
-    const first = me.points[0];
-    const last = me.points[me.points.length - 1];
-    const fallback = (n: PinModelNode | undefined, other: PinRoutePoint | undefined): PinRoutePoint =>
-      n ? borderPoint(n, other ?? n) : (other ?? { x: 0, y: 0, axis: "v" as const });
-    // Where each end goes: the node's border facing the other end, or the
-    // engine's own route point when that end is not a node we know (a
-    // group id, a missing box) and did not move.
-    const srcBase = src && (sMoved || tgt) ? borderPoint(src, tgt ?? last ?? src) : fallback(undefined, first);
-    const tgtBase = tgt && (tMoved || src) ? borderPoint(tgt, src ?? first ?? tgt) : fallback(undefined, last);
-    const lane = lanes.get(e.id) ?? 0;
-    // Parallel lanes slide ALONG each anchor's own box side (clamped inside
-    // the side span) rather than perpendicular off the box into space.
-    const toRoutePt = (p: { x: number; y: number }, side: SideName): PinRoutePoint => ({
-      x: p.x,
-      y: p.y,
-      axis: side === "left" || side === "right" ? "h" : "v",
-    });
-    let srcPt: PinRoutePoint = srcBase;
-    let tgtPt: PinRoutePoint = tgtBase;
-    const srcSide: SideName | null = src ? portOf(src, tgt ?? last ?? src) : null;
-    const tgtSide: SideName | null = tgt ? portOf(tgt, src ?? first ?? tgt) : null;
-    if (lane !== 0) {
-      const laneMax = laneMaxById.get(e.id) ?? 0;
-      if (src && srcSide) {
-        const verticalSide = srcSide === "left" || srcSide === "right";
-        const step = laneStepFor(verticalSide ? src.height : src.width, LANE_GAP, laneMax, 4);
-        const s = slideOnSide(boxOf(src), srcSide, lane * step, END_GAP);
-        srcPt = toRoutePt(s.pt, s.side);
-      }
-      if (tgt && tgtSide) {
-        const verticalSide = tgtSide === "left" || tgtSide === "right";
-        const step = laneStepFor(verticalSide ? tgt.height : tgt.width, LANE_GAP, laneMax, 4);
-        const t = slideOnSide(boxOf(tgt), tgtSide, lane * step, END_GAP);
-        tgtPt = toRoutePt(t.pt, t.side);
-      }
+  }
+
+  const edgesForSides = graph.edges.map((e) => {
+    const copy = { ...e };
+    if (e.source === e.target) return copy;
+    const src = model.nodes.get(e.source);
+    const tgt = model.nodes.get(e.target);
+    const sMoved = moved.has(e.source);
+    const tMoved = moved.has(e.target);
+    const spec = specs.get(e.id);
+    if (!sMoved && !tMoved && !spec) return copy;
+    if (!src && !spec?.source) return copy;
+    const sSide: PortSide =
+      spec?.source?.side ?? (src && tgt ? portOf(src, tgt) : "right");
+    const tSide: PortSide =
+      spec?.target?.side ?? (src && tgt ? portOf(tgt, src) : "left");
+    copy.sides = { source: sSide, target: tSide };
+    return copy;
+  });
+  const anySides = edgesForSides.some((e) => e.sides !== undefined);
+  const redrawnIds = new Set(
+    edgesForSides.filter((e) => e.sides !== undefined).map((e) => e.id),
+  );
+  if (anySides) {
+    // mermaid's own side router (D503, D718): stubs out of each side,
+    // right angles around walls, labels beside the routes, ends ON the
+    // exact box side lines so flowchart's renderer insets them onto the
+    // shape's own outline (diamond slants, circle arcs, stadium curves).
+    // honourSides's "keep layered's route" check compares layered's OLD
+    // route (from before we moved the nodes!) against the new boxes and
+    // would keep a route that no longer touches its nodes: clear `ports`
+    // on the model routes we are replacing so every named-side route is
+    // freshly drawn.
+    for (const e of graph.edges) {
+      const id = edgesForSides.find((x) => x.id === e.id)?.sides;
+      if (!id) continue;
+      const me = model.edges.get(e.id);
+      if (me) (me as { ports: unknown }).ports = {};
     }
-    me.points = [srcPt, tgtPt];
-    if (me.label) me.label = { ...me.label, x: (srcPt.x + tgtPt.x) / 2, y: (srcPt.y + tgtPt.y) / 2 };
-    if (src && tgt) {
-      me.ports = {
-        source: srcSide ?? portOf(src, tgt),
-        target: tgtSide ?? portOf(tgt, src),
-      };
-      // Avoidance: a node on the straight route gets an orthogonal detour
-      // (the same router the canvas uses live), re-anchored on the facing
-      // sides; `axis` tells the renderer how the route runs into a point.
-      const obstacles: PinBox[] = [];
-      for (const [id, n] of model.nodes) {
-        if (id !== e.source && id !== e.target) obstacles.push(boxOf(n));
-      }
-      const detour = detourRoute(boxOf(src), boxOf(tgt), obstacles, {
-        lane,
-        laneMax: laneMaxById.get(e.id) ?? 0,
-        gap: END_GAP,
-      });
-      if (detour) {
-        me.points = detour.points.map((p, i) => {
-          const prev = i === 0 ? detour.points[1] : detour.points[i - 1];
-          const horizontal = prev ? p.x !== prev.x : true;
-          return { x: p.x, y: p.y, axis: horizontal ? "h" : "v" };
-        });
-        me.ports = { source: detour.startSide, target: detour.endSide };
-        const detourMid = polylineMid(detour.points).mid;
-        if (me.label) me.label = { ...me.label, x: detourMid.x, y: detourMid.y };
-      }
+    const g = {
+      ...graph,
+      groups: (graph as { groups?: unknown[] }).groups ?? [],
+      edges: edgesForSides,
+    };
+    // honourSides's internal `grow` rigidly translates the whole model to
+    // keep route points inside its margin. Undo that translation so the
+    // model stays in the pin coordinate frame: pinned nodes sit AT their
+    // pins (no DOM wraps needed to pull them back) and every route stays
+    // attached to its nodes.
+    const refNode = model.nodes.values().next().value as PinModelNode | undefined;
+    const refBefore = refNode ? { x: refNode.x, y: refNode.y } : null;
+    honourSides(g as unknown as LayoutGraph, model as unknown as LayoutModel);
+    const afterNode = refNode ? model.nodes.values().next().value as PinModelNode | undefined : undefined;
+    if (refBefore && afterNode) {
+      translatePinModel(model, refBefore.x - afterNode.x, refBefore.y - afterNode.y);
     }
+  }
+
+  // Explicit lateral position along a side: shift the end AND its stub
+  // point together along the side's own axis, so the leg into the side
+  // stays perpendicular (mermaid's drawRoute draws its S-curve from
+  // there) and the end stays on the side line (so mermaid's renderer
+  // still insets it onto the shape outline at that offset).
+  const cornerRoom = Number(
+    (graph as { metrics?: { corner?: number } }).metrics?.corner ?? 10,
+  );
+  const shiftEnd = (pts: PinRoutePoint[], endIndex: number, node: PinModelNode, spec: PortSpec, isSource: boolean): void => {
+    const side = spec.side;
+    const vertical = side === "left" || side === "right";
+    const sideLen = vertical ? node.height : node.width;
+    const ins = Math.min(Math.max(0, cornerRoom), sideLen / 4);
+    const along = Math.min(sideLen - ins, Math.max(ins, spec.offset as number));
+    const origin = vertical ? node.y - node.height / 2 : node.x - node.width / 2;
+    const first = pts[endIndex];
+    const second = pts[isSource ? endIndex + 1 : endIndex - 1];
+    if (!first || !second) return;
+    const cur = (vertical ? first.y : first.x) - origin;
+    const d = along - cur;
+    if (Math.abs(d) < 0.01) return;
+    if (vertical) {
+      first.y += d;
+      second.y += d;
+    } else {
+      first.x += d;
+      second.x += d;
+    }
+  };
+  for (const e of graph.edges) {
+    const spec = specs.get(e.id);
+    if (!spec) continue;
+    const me = model.edges.get(e.id);
+    if (!me || me.points.length < 2) continue;
+    const src = model.nodes.get(e.source);
+    const tgt = model.nodes.get(e.target);
+    if (src && spec.source?.offset !== undefined) {
+      shiftEnd(me.points, 0, src, spec.source, true);
+    }
+    if (tgt && spec.target?.offset !== undefined) {
+      shiftEnd(me.points, me.points.length - 1, tgt, spec.target, false);
+    }
+  }
+
+  // Labels on re-routed edges stay on their route: mermaid's router places
+  // them beside the new route when the graph carries the label's size
+  // (flowchart always does); without a size, put the label at the new
+  // route's own midpoint first, then keep clear of node boxes below.
+  for (const e of graph.edges) {
+    if (!redrawnIds.has(e.id)) continue;
+    const me = model.edges.get(e.id);
+    if (!me?.label || e.source === e.target) continue;
+    if (e.label && e.label.width > 0) continue;
+    const mid = polylineMid(me.points).mid;
+    me.label = { ...me.label, x: mid.x, y: mid.y };
   }
 
   // Labels stay on their edge and off the nodes: a moved node can land on a
